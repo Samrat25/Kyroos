@@ -1,0 +1,147 @@
+import { DatabaseSync } from "node:sqlite";
+
+export type KeeperState =
+  | "WATCH"
+  | "WARN"
+  | "ACT"
+  | "COOLDOWN"
+  | "REFUSED_THIN_POOL"
+  | "PAUSED_ORACLE_HALT";
+
+export interface VaultSnapshotRecord {
+  smartAccount: string;
+  ledger: number;
+  hf7: string;
+  state: KeeperState;
+  pRef14: string;
+  pSec14: string;
+  timestamp: number;
+}
+
+export interface KeeperEventRecord {
+  id?: number;
+  actionId: string;
+  smartAccount: string;
+  ledger: number;
+  kind: string;
+  detail: string;
+  createdAt: number;
+}
+
+export class KeeperDb {
+  private readonly db: DatabaseSync;
+
+  constructor(dbPath = ":memory:") {
+    this.db = new DatabaseSync(dbPath);
+    if (dbPath !== ":memory:") {
+      this.db.exec("PRAGMA journal_mode = WAL;");
+    }
+    this.db.exec(`
+      CREATE TABLE IF NOT EXISTS snapshots (
+        smart_account TEXT PRIMARY KEY,
+        ledger INTEGER NOT NULL,
+        hf7 TEXT NOT NULL,
+        state TEXT NOT NULL,
+        p_ref14 TEXT NOT NULL,
+        p_sec14 TEXT NOT NULL,
+        updated_at INTEGER NOT NULL
+      );
+      CREATE TABLE IF NOT EXISTS actions (
+        action_id TEXT PRIMARY KEY,
+        smart_account TEXT NOT NULL,
+        ledger INTEGER NOT NULL,
+        status TEXT NOT NULL,
+        tx_hash TEXT,
+        created_at INTEGER NOT NULL
+      );
+      CREATE TABLE IF NOT EXISTS events (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        action_id TEXT NOT NULL,
+        smart_account TEXT NOT NULL,
+        ledger INTEGER NOT NULL,
+        kind TEXT NOT NULL,
+        detail TEXT NOT NULL,
+        created_at INTEGER NOT NULL
+      );
+    `);
+  }
+
+  upsertSnapshot(rec: VaultSnapshotRecord): void {
+    const stmt = this.db.prepare(`
+      INSERT INTO snapshots (smart_account, ledger, hf7, state, p_ref14, p_sec14, updated_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(smart_account) DO UPDATE SET
+        ledger = excluded.ledger,
+        hf7 = excluded.hf7,
+        state = excluded.state,
+        p_ref14 = excluded.p_ref14,
+        p_sec14 = excluded.p_sec14,
+        updated_at = excluded.updated_at
+    `);
+    stmt.run(
+      rec.smartAccount,
+      rec.ledger,
+      rec.hf7,
+      rec.state,
+      rec.pRef14,
+      rec.pSec14,
+      rec.timestamp,
+    );
+  }
+
+  getSnapshots(): VaultSnapshotRecord[] {
+    const rows = this.db.prepare("SELECT * FROM snapshots ORDER BY updated_at DESC").all() as Array<
+      Record<string, unknown>
+    >;
+    return rows.map((r) => ({
+      smartAccount: String(r.smart_account),
+      ledger: Number(r.ledger),
+      hf7: String(r.hf7),
+      state: String(r.state) as KeeperState,
+      pRef14: String(r.p_ref14),
+      pSec14: String(r.p_sec14),
+      timestamp: Number(r.updated_at),
+    }));
+  }
+
+  tryReserveAction(actionId: string, smartAccount: string, ledger: number): boolean {
+    const stmt = this.db.prepare(`
+      INSERT OR IGNORE INTO actions (action_id, smart_account, ledger, status, created_at)
+      VALUES (?, ?, ?, 'PENDING', ?)
+    `);
+    const info = stmt.run(actionId, smartAccount, ledger, Date.now());
+    return info.changes > 0;
+  }
+
+  markAction(actionId: string, status: "CONFIRMED" | "FAILED" | "REFUSED", txHash?: string): void {
+    const stmt = this.db.prepare("UPDATE actions SET status = ?, tx_hash = ? WHERE action_id = ?");
+    stmt.run(status, txHash ?? null, actionId);
+  }
+
+  appendEvent(evt: KeeperEventRecord): void {
+    const stmt = this.db.prepare(`
+      INSERT INTO events (action_id, smart_account, ledger, kind, detail, created_at)
+      VALUES (?, ?, ?, ?, ?, ?)
+    `);
+    stmt.run(evt.actionId, evt.smartAccount, evt.ledger, evt.kind, evt.detail, evt.createdAt);
+  }
+
+  getRecentEvents(limit = 50): KeeperEventRecord[] {
+    const rows = this.db
+      .prepare("SELECT * FROM events ORDER BY id DESC LIMIT ?")
+      .all(limit) as Array<Record<string, unknown>>;
+    return rows.map((r) => ({
+      id: Number(r.id),
+      actionId: String(r.action_id),
+      smartAccount: String(r.smart_account),
+      ledger: Number(r.ledger),
+      kind: String(r.kind),
+      detail: String(r.detail),
+      createdAt: Number(r.created_at),
+    }));
+  }
+
+  close(): void {
+    this.db.close();
+  }
+}
