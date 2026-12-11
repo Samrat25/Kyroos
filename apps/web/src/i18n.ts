@@ -9,6 +9,7 @@ export interface TranslationDict {
   tabSimulator: string;
   tabWizard: string;
   tabActivity: string;
+  tabRegistry: string;
   healthMeterTitle: string;
   oracleBarTitle: string;
   costSafetyTitle: string;
@@ -34,6 +35,7 @@ export const TRANSLATIONS: Record<Locale, TranslationDict> = {
     tabSimulator: "Crash Simulator",
     tabWizard: "Policy Wizard",
     tabActivity: "Keeper Feed",
+    tabRegistry: "Testnet Registry",
     healthMeterTitle: "Pool-Wide Health Factor",
     oracleBarTitle: "Dual Oracle Guard (Reflector vs RedStone)",
     costSafetyTitle: "Reserve-First Cost of Safety",
@@ -57,6 +59,7 @@ export const TRANSLATIONS: Record<Locale, TranslationDict> = {
     tabSimulator: "क्रैश सिम्युलेटर",
     tabWizard: "पॉलिसी विज़ार्ड",
     tabActivity: "कीपर फ़ीड",
+    tabRegistry: "टेस्टनेट रजिस्ट्री",
     healthMeterTitle: "पूल हेल्थ फैक्टर",
     oracleBarTitle: "डुअल ऑरेकल गार्ड (Reflector बनाम RedStone)",
     costSafetyTitle: "रिज़र्व-फर्स्ट सुरक्षा लागत",
@@ -80,6 +83,7 @@ export const TRANSLATIONS: Record<Locale, TranslationDict> = {
     tabSimulator: "ক্র্যাশ সিমুলেটর",
     tabWizard: "পলিসি উইজার্ড",
     tabActivity: "কিপার ফিড",
+    tabRegistry: "টেস্টনেট রেজিস্ট্রি",
     healthMeterTitle: "পুল হেলথ ফ্যাক্টর",
     oracleBarTitle: "ডুয়াল ওরাকল গার্ড (Reflector বনাম RedStone)",
     costSafetyTitle: "রিজার্ভ-ফার্স্ট সুরক্ষা ব্যয়",
