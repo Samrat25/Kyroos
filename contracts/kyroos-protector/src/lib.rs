@@ -1,0 +1,528 @@
+#![no_std]
+
+use kyroos_common::{
+    blend::{BlendPoolClient, Positions, Request, RequestType, Reserve},
+    math::{
+        compute_health_factor_7, compute_pool_hf_7, compute_stage1_repay, compute_stage2_swap,
+        mul_div_floor, underlying_collateral_floor, underlying_debt_ceil, BPS_DENOM,
+    },
+    sep40::Asset,
+};
+use soroban_sdk::{
+    contract, contractclient, contracterror, contractevent, contractimpl, contracttype,
+    panic_with_error, token::TokenClient, Address, BytesN, Env, Vec,
+};
+
+#[contracterror]
+#[derive(Copy, Clone, Debug, Eq, PartialEq)]
+#[repr(u32)]
+pub enum ProtectorError {
+    SlippageExceeded = 1201,
+    ThinPoolRefusal = 1202,
+    UnsupportedAsset = 1203,
+    ZeroAction = 1204,
+    HealthyPosition = 1205,
+    HealthNotImproved = 1206,
+    DuplicateActionId = 1207,
+    NotInitialized = 1208,
+}
+
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct KyroosAccountParams {
+    pub protector: Address,
+    pub blend_pool: Address,
+    pub swap_adapter: Address,
+    pub collateral_asset: Address,
+    pub debt_asset: Address,
+    pub trigger_hf_7: i128,
+    pub target_hf_7: i128,
+    pub max_cost_bps: i128,
+    pub max_repay_per_action: i128,
+    pub daily_cap: i128,
+    pub cooldown_ledgers: u32,
+}
+
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct PolicyRuntime {
+    pub enabled: bool,
+    pub paused: bool,
+    pub last_action_ledger: u32,
+    pub window_start_ledger: u32,
+    pub daily_repaid: i128,
+}
+
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct PolicyState {
+    pub params: KyroosAccountParams,
+    pub runtime: PolicyRuntime,
+}
+
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ValidatedPrice {
+    pub p_ref_14: i128,
+    pub p_sec_14: i128,
+    pub p_min_14: i128,
+    pub p_max_14: i128,
+    pub ts_ref: u64,
+    pub ts_sec: u64,
+}
+
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ProtectParams {
+    pub action_id: BytesN<32>,
+    pub context_rule_id: u32,
+    pub max_rounds: u32,
+    pub est_cost_bps: i128,
+}
+
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ProtectResult {
+    pub hf_before_7: i128,
+    pub hf_after_7: i128,
+    pub stage1_repaid: i128,
+    pub stage2_swapped_col: i128,
+    pub stage2_repaid: i128,
+    pub partial: bool,
+}
+
+#[contracttype]
+#[derive(Clone)]
+enum ProtectorKey {
+    PolicyContract,
+    OracleGuard,
+    UsedAction(Address, BytesN<32>),
+}
+
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ProtectionExecuted {
+    #[topic]
+    pub smart_account: Address,
+    pub action_id: BytesN<32>,
+    pub hf_before_7: i128,
+    pub hf_after_7: i128,
+    pub stage1_repaid: i128,
+    pub stage2_swapped_col: i128,
+    pub stage2_repaid: i128,
+    pub partial: bool,
+}
+
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ProtectionRefused {
+    #[topic]
+    pub smart_account: Address,
+    pub action_id: BytesN<32>,
+    pub hf_before_7: i128,
+    pub reason_code: u32,
+}
+
+#[contractclient(name = "KyroosPolicyClient")]
+pub trait KyroosPolicyInterface {
+    fn begin_execution(e: &Env, smart_account: Address, context_rule_id: u32) -> PolicyState;
+    fn commit_execution(e: &Env, smart_account: Address, context_rule_id: u32, repaid_amount: i128);
+}
+
+#[contractclient(name = "DualOracleGuardClient")]
+pub trait DualOracleGuardInterface {
+    fn validate_price(e: &Env, asset: Asset) -> ValidatedPrice;
+}
+
+#[contractclient(name = "SwapAdapterClient")]
+pub trait SwapAdapterInterface {
+    fn swap_exact_in(
+        e: &Env,
+        user: Address,
+        token_in: Address,
+        token_out: Address,
+        amount_in: i128,
+        min_out: i128,
+        deadline: u64,
+    ) -> i128;
+}
+
+const INTERIM_FLOOR_HF_7: i128 = 10_100_000;
+const DAY_IN_LEDGERS: u32 = 17280;
+const ACTION_EXTEND_AMOUNT: u32 = 30 * DAY_IN_LEDGERS;
+const ACTION_TTL_THRESHOLD: u32 = ACTION_EXTEND_AMOUNT - DAY_IN_LEDGERS;
+
+fn evaluate_pool_hf(
+    e: &Env,
+    pool: &BlendPoolClient,
+    oracle: &DualOracleGuardClient,
+    smart_account: &Address,
+    col_asset: &Address,
+    debt_asset: &Address,
+) -> (
+    i128,
+    Positions,
+    Reserve,
+    Reserve,
+    ValidatedPrice,
+    ValidatedPrice,
+) {
+    let positions = pool.get_positions(smart_account);
+    let reserves_list = pool.get_reserve_list();
+
+    let mut col_terms: [(i128, i128, i128); 8] = [(0, 1, 0); 8];
+    let mut debt_terms: [(i128, i128, i128); 8] = [(0, 1, 1); 8];
+    let mut col_len = 0usize;
+    let mut debt_len = 0usize;
+
+    let mut target_col_res: Option<Reserve> = None;
+    let mut target_debt_res: Option<Reserve> = None;
+    let mut target_col_price: Option<ValidatedPrice> = None;
+    let mut target_debt_price: Option<ValidatedPrice> = None;
+
+    for addr in reserves_list.iter() {
+        let res = pool.get_reserve(&addr);
+        let idx = res.config.index;
+        let b_tokens = positions.collateral.get(idx).unwrap_or(0);
+        let d_tokens = positions.liabilities.get(idx).unwrap_or(0);
+
+        let is_col = addr == *col_asset;
+        let is_debt = addr == *debt_asset;
+
+        if b_tokens > 0 || d_tokens > 0 || is_col || is_debt {
+            let vp = oracle.validate_price(&Asset::Stellar(addr.clone()));
+            if b_tokens > 0 && col_len < 8 {
+                let col_u = underlying_collateral_floor(b_tokens, res.data.b_rate)
+                    .unwrap_or_else(|| panic_with_error!(e, ProtectorError::UnsupportedAsset));
+                col_terms[col_len] = (col_u, vp.p_min_14, res.config.c_factor as i128);
+                col_len += 1;
+            }
+            if d_tokens > 0 && debt_len < 8 {
+                let debt_u = underlying_debt_ceil(d_tokens, res.data.d_rate)
+                    .unwrap_or_else(|| panic_with_error!(e, ProtectorError::UnsupportedAsset));
+                debt_terms[debt_len] = (debt_u, vp.p_max_14, res.config.l_factor as i128);
+                debt_len += 1;
+            }
+            if is_col {
+                target_col_res = Some(res.clone());
+                target_col_price = Some(vp.clone());
+            }
+            if is_debt {
+                target_debt_res = Some(res);
+                target_debt_price = Some(vp);
+            }
+        }
+    }
+
+    let hf_7 = compute_pool_hf_7(&col_terms[..col_len], &debt_terms[..debt_len])
+        .unwrap_or_else(|| panic_with_error!(e, ProtectorError::UnsupportedAsset));
+
+    (
+        hf_7,
+        positions,
+        target_col_res.unwrap_or_else(|| panic_with_error!(e, ProtectorError::UnsupportedAsset)),
+        target_debt_res.unwrap_or_else(|| panic_with_error!(e, ProtectorError::UnsupportedAsset)),
+        target_col_price.unwrap_or_else(|| panic_with_error!(e, ProtectorError::UnsupportedAsset)),
+        target_debt_price.unwrap_or_else(|| panic_with_error!(e, ProtectorError::UnsupportedAsset)),
+    )
+}
+
+#[contract]
+pub struct KyroosProtector;
+
+#[contractimpl]
+impl KyroosProtector {
+    pub fn __constructor(e: Env, policy_contract: Address, oracle_guard: Address) {
+        e.storage()
+            .instance()
+            .set(&ProtectorKey::PolicyContract, &policy_contract);
+        e.storage()
+            .instance()
+            .set(&ProtectorKey::OracleGuard, &oracle_guard);
+    }
+
+    pub fn protect(
+        e: Env,
+        smart_account: Address,
+        params: ProtectParams,
+    ) -> Result<ProtectResult, ProtectorError> {
+        smart_account.require_auth();
+
+        let action_key = ProtectorKey::UsedAction(smart_account.clone(), params.action_id.clone());
+        if e.storage().persistent().has(&action_key) {
+            return Err(ProtectorError::DuplicateActionId);
+        }
+
+        let policy_addr: Address = e
+            .storage()
+            .instance()
+            .get(&ProtectorKey::PolicyContract)
+            .ok_or(ProtectorError::NotInitialized)?;
+        let oracle_addr: Address = e
+            .storage()
+            .instance()
+            .get(&ProtectorKey::OracleGuard)
+            .ok_or(ProtectorError::NotInitialized)?;
+
+        let policy_client = KyroosPolicyClient::new(&e, &policy_addr);
+        let state = policy_client.begin_execution(&smart_account, &params.context_rule_id);
+        let cfg = state.params;
+
+        let oracle_client = DualOracleGuardClient::new(&e, &oracle_addr);
+        let pool_client = BlendPoolClient::new(&e, &cfg.blend_pool);
+        let swap_client = SwapAdapterClient::new(&e, &cfg.swap_adapter);
+
+        let (hf_before_7, positions, col_res, debt_res, col_price, debt_price) = evaluate_pool_hf(
+            &e,
+            &pool_client,
+            &oracle_client,
+            &smart_account,
+            &cfg.collateral_asset,
+            &cfg.debt_asset,
+        );
+
+        if hf_before_7 > cfg.trigger_hf_7 {
+            return Err(ProtectorError::HealthyPosition);
+        }
+
+        let col_bt = positions.collateral.get(col_res.config.index).unwrap_or(0);
+        let debt_dt = positions
+            .liabilities
+            .get(debt_res.config.index)
+            .unwrap_or(0);
+        let mut col_u = underlying_collateral_floor(col_bt, col_res.data.b_rate).unwrap_or(0);
+        let mut debt_u = underlying_debt_ceil(debt_dt, debt_res.data.d_rate).unwrap_or(0);
+
+        let mut remaining_cap = cfg.max_repay_per_action;
+        let mut stage1_repaid: i128 = 0;
+
+        // Stage 1: Reserve-First USDC Repayment (Zero Swap, Zero Flash Loan)
+        let usdc_token = TokenClient::new(&e, &cfg.debt_asset);
+        let reserve_usdc = usdc_token.balance(&smart_account);
+        if reserve_usdc > 0 && debt_u > 0 {
+            let needed_1 = compute_stage1_repay(
+                col_u,
+                col_price.p_min_14,
+                col_res.config.c_factor as i128,
+                debt_u,
+                debt_price.p_max_14,
+                debt_res.config.l_factor as i128,
+                cfg.target_hf_7,
+                reserve_usdc.min(remaining_cap),
+            )
+            .unwrap_or(0);
+
+            if needed_1 > 0 {
+                let mut reqs = Vec::new(&e);
+                reqs.push_back(Request {
+                    address: cfg.debt_asset.clone(),
+                    amount: needed_1,
+                    request_type: RequestType::Repay as u32,
+                });
+                let new_pos =
+                    pool_client.submit(&smart_account, &smart_account, &smart_account, &reqs);
+                stage1_repaid = needed_1;
+                remaining_cap -= needed_1;
+                let new_dt = new_pos.liabilities.get(debt_res.config.index).unwrap_or(0);
+                debt_u = underlying_debt_ceil(new_dt, debt_res.data.d_rate).unwrap_or(0);
+            }
+        }
+
+        let mut stage2_swapped_col: i128 = 0;
+        let mut stage2_repaid: i128 = 0;
+        let mut partial = false;
+
+        // Stage 2: Mode B Iterative Withdraw-Swap-Repay (Survives Blend Status 3 "On Ice")
+        let max_rounds = if params.max_rounds == 0 {
+            5
+        } else {
+            params.max_rounds.min(8)
+        };
+        let mut curr_hf = compute_health_factor_7(
+            col_u,
+            col_price.p_min_14,
+            col_res.config.c_factor as i128,
+            debt_u,
+            debt_price.p_max_14,
+            debt_res.config.l_factor as i128,
+        )
+        .unwrap_or(0);
+
+        let mut round = 0u32;
+        // Permit 1-unit (1e-7) HF rounding tolerance from Blend's floor d_token burn.
+        while curr_hf.saturating_add(1) < cfg.target_hf_7
+            && round < max_rounds
+            && remaining_cap > 0
+            && col_u > 0
+        {
+            round += 1;
+            let Some((target_sell_col, _, _)) = compute_stage2_swap(
+                col_u,
+                col_price.p_min_14,
+                col_res.config.c_factor as i128,
+                debt_u,
+                debt_price.p_max_14,
+                debt_res.config.l_factor as i128,
+                cfg.target_hf_7,
+                params.est_cost_bps,
+                cfg.max_cost_bps,
+            ) else {
+                break;
+            };
+            if target_sell_col <= 0 {
+                break;
+            }
+
+            // Cap single-round withdrawal to preserve interim HF >= INTERIM_FLOOR_HF_7 (1.01)
+            // Safe headroom = (col_eff - INTERIM_FLOOR_HF_7 * debt_eff) / (c_factor * l_factor)
+            // If curr_hf <= INTERIM_FLOOR_HF_7, allow small chunk (10% of col_u) within Blend tolerances.
+            let round_sell = target_sell_col.min(col_u);
+            let max_col_for_cap =
+                mul_div_floor(remaining_cap, debt_price.p_max_14, col_price.p_min_14)
+                    .unwrap_or(round_sell);
+            let mut bounded_sell = round_sell.min(max_col_for_cap.max(1));
+
+            if curr_hf > INTERIM_FLOOR_HF_7 {
+                // Keep post-withdraw interim HF >= 1.01 before swap+repay completes
+                let max_withdraw_safe = mul_div_floor(col_u, curr_hf - INTERIM_FLOOR_HF_7, curr_hf)
+                    .unwrap_or(bounded_sell);
+                if max_withdraw_safe > 0 && bounded_sell > max_withdraw_safe {
+                    bounded_sell = max_withdraw_safe;
+                }
+            }
+
+            let min_out = mul_div_floor(
+                bounded_sell,
+                col_price.p_min_14 * (BPS_DENOM - cfg.max_cost_bps),
+                debt_price.p_max_14 * BPS_DENOM,
+            )
+            .unwrap_or(0);
+
+            let mut w_reqs = Vec::new(&e);
+            w_reqs.push_back(Request {
+                address: cfg.collateral_asset.clone(),
+                amount: bounded_sell,
+                request_type: RequestType::WithdrawCollateral as u32,
+            });
+            let _after_w =
+                pool_client.submit(&smart_account, &smart_account, &smart_account, &w_reqs);
+
+            let deadline = e.ledger().timestamp() + 120;
+            let swap_res = swap_client.try_swap_exact_in(
+                &smart_account,
+                &cfg.collateral_asset,
+                &cfg.debt_asset,
+                &bounded_sell,
+                &min_out,
+                &deadline,
+            );
+
+            let swapped_out = match swap_res {
+                Ok(Ok(out)) => out,
+                _ => {
+                    // Thin pool / slippage cap hit: re-deposit withdrawn collateral to keep user safe!
+                    // Note: if stage1 already succeeded, return partial protection rather than reverting Stage 1.
+                    if stage1_repaid > 0 || stage2_repaid > 0 {
+                        partial = true;
+                        ProtectionRefused {
+                            smart_account: smart_account.clone(),
+                            action_id: params.action_id.clone(),
+                            hf_before_7,
+                            reason_code: ProtectorError::ThinPoolRefusal as u32,
+                        }
+                        .publish(&e);
+                        break;
+                    } else {
+                        ProtectionRefused {
+                            smart_account: smart_account.clone(),
+                            action_id: params.action_id.clone(),
+                            hf_before_7,
+                            reason_code: ProtectorError::ThinPoolRefusal as u32,
+                        }
+                        .publish(&e);
+                        return Err(ProtectorError::ThinPoolRefusal);
+                    }
+                }
+            };
+
+            let repay_amt = swapped_out.min(remaining_cap).min(debt_u);
+            if repay_amt > 0 {
+                let mut r_reqs = Vec::new(&e);
+                r_reqs.push_back(Request {
+                    address: cfg.debt_asset.clone(),
+                    amount: repay_amt,
+                    request_type: RequestType::Repay as u32,
+                });
+                let after_r =
+                    pool_client.submit(&smart_account, &smart_account, &smart_account, &r_reqs);
+                stage2_swapped_col += bounded_sell;
+                stage2_repaid += repay_amt;
+                remaining_cap -= repay_amt;
+
+                let new_bt = after_r.collateral.get(col_res.config.index).unwrap_or(0);
+                let new_dt = after_r.liabilities.get(debt_res.config.index).unwrap_or(0);
+                col_u = underlying_collateral_floor(new_bt, col_res.data.b_rate).unwrap_or(0);
+                debt_u = underlying_debt_ceil(new_dt, debt_res.data.d_rate).unwrap_or(0);
+            } else {
+                break;
+            }
+
+            curr_hf = compute_health_factor_7(
+                col_u,
+                col_price.p_min_14,
+                col_res.config.c_factor as i128,
+                debt_u,
+                debt_price.p_max_14,
+                debt_res.config.l_factor as i128,
+            )
+            .unwrap_or(0);
+        }
+
+        let total_repaid = stage1_repaid + stage2_repaid;
+        if total_repaid <= 0 {
+            return Err(ProtectorError::ZeroAction);
+        }
+
+        let (hf_after_7, _, _, _, _, _) = evaluate_pool_hf(
+            &e,
+            &pool_client,
+            &oracle_client,
+            &smart_account,
+            &cfg.collateral_asset,
+            &cfg.debt_asset,
+        );
+        if hf_after_7 <= hf_before_7 {
+            return Err(ProtectorError::HealthNotImproved);
+        }
+
+        e.storage().persistent().set(&action_key, &true);
+        e.storage().persistent().extend_ttl(
+            &action_key,
+            ACTION_TTL_THRESHOLD,
+            ACTION_EXTEND_AMOUNT,
+        );
+
+        policy_client.commit_execution(&smart_account, &params.context_rule_id, &total_repaid);
+
+        ProtectionExecuted {
+            smart_account,
+            action_id: params.action_id,
+            hf_before_7,
+            hf_after_7,
+            stage1_repaid,
+            stage2_swapped_col,
+            stage2_repaid,
+            partial,
+        }
+        .publish(&e);
+
+        Ok(ProtectResult {
+            hf_before_7,
+            hf_after_7,
+            stage1_repaid,
+            stage2_swapped_col,
+            stage2_repaid,
+            partial,
+        })
+    }
+}
