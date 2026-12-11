@@ -1,0 +1,38 @@
+# Target & Build Artifacts
+target/
+dist/
+build/
+.turbo/
+.vite/
+test_snapshots/
+
+# Dependencies
+node_modules/
+.pnpm-store/
+
+# Environment & Secrets
+.env
+.env.*
+!.env.example
+*.pem
+*.keystore
+*.jks
+
+# Local Runtime State (Zero-SaaS Keeper & Lab)
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm
+*.db
+*.db-wal
+*.db-shm
+.stellar/
+lab/deployments/*.local.json
+
+# Local Reference Pack
+Kyroos Finance Engineering Pack.pdf
+
+# OS / IDE
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

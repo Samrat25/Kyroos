@@ -1,0 +1,59 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main, "feat/**"]
+
+jobs:
+  rust:
+    name: Rust & Soroban Contracts
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32v1-none
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+      - name: Check formatting
+        run: cargo fmt --check
+      - name: Run Clippy
+        run: cargo clippy --workspace --all-targets -- -D warnings
+      - name: Run unit, real-auth, and exploit regression tests
+        run: cargo test --workspace
+      - name: Build production Soroban WASMs
+        env:
+          SOROBAN_SDK_BUILD_SYSTEM_SUPPORTS_SPEC_SHAKING_V2: "1"
+          RUSTFLAGS: "-D warnings"
+        run: |
+          cargo build --release --target wasm32v1-none \
+            -p kyroos-policy \
+            -p kyroos-protector \
+            -p dual-oracle-guard \
+            -p redstone-sep40-adapter \
+            -p swap-adapter
+
+  typescript:
+    name: SDK, Keeper, Web & Lab
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 12.29.0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: pnpm
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+      - name: Typecheck
+        run: pnpm typecheck
+      - name: Build
+        run: pnpm build
+      - name: Run tests
+        run: pnpm test
+      - name: Run deterministic Lab Scenarios A-G
+        run: pnpm lab:run-all

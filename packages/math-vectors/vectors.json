@@ -1,0 +1,106 @@
+{
+  "constants": {
+    "SCALAR_7": "10000000",
+    "SCALAR_12": "1000000000000",
+    "SCALAR_14": "100000000000000",
+    "BPS_DENOM": "10000",
+    "DEFAULT_MAX_COST_BPS": "200",
+    "DEFAULT_MAX_DEV_BPS": "200",
+    "DEFAULT_MAX_AGE_SECS": "600",
+    "DEFAULT_COOLDOWN_LEDGERS": "12"
+  },
+  "blendParams": {
+    "c_factor_7": "7500000",
+    "l_factor_7": "9500000",
+    "b_rate_12": "1020000000000",
+    "d_rate_12": "1050000000000",
+    "p_usdc_14": "100000000000000"
+  },
+  "healthVectors": {
+    "V1_healthy_hf": {
+      "col_bt_7": "1600000000000",
+      "debt_dt_7": "140000000000",
+      "p_col_14": "15000000000000",
+      "p_debt_14": "100000000000000",
+      "expected_col_u_7": "1632000000000",
+      "expected_debt_u_7": "147000000000",
+      "expected_hf_7": "11865306"
+    },
+    "V2_stage1_reserve_repay": {
+      "col_bt_7": "1600000000000",
+      "debt_dt_7": "140000000000",
+      "p_col_14": "13800000000000",
+      "p_debt_14": "100000000000000",
+      "trigger_hf_7": "11500000",
+      "target_hf_7": "13000000",
+      "reserve_usdc_7": "30000000000",
+      "expected_hf_before_7": "10916081",
+      "expected_repay_usdc_7": "23564307693",
+      "expected_d_burned_7": "22442197802",
+      "expected_hf_after_7": "12999999"
+    },
+    "V3_hybrid_reserve_plus_swap": {
+      "col_bt_7": "1600000000000",
+      "debt_dt_7": "140000000000",
+      "p_col_14": "13800000000000",
+      "p_debt_14": "100000000000000",
+      "trigger_hf_7": "11500000",
+      "target_hf_7": "13000000",
+      "reserve_usdc_7": "10000000000",
+      "max_cost_bps": "200",
+      "est_cost_bps": "50",
+      "expected_mid_hf_7": "11712875",
+      "expected_sell_xlm_7": "219930654311",
+      "expected_min_out_7": "29743421689",
+      "expected_actual_out_7": "30198678143",
+      "expected_hf_after_7": "12999999"
+    }
+  },
+  "oracleVectors": {
+    "O1_within_band": {
+      "max_age_secs": "600",
+      "max_dev_bps": "200",
+      "now_secs": "1796995421",
+      "p_ref_14": "13800000000000",
+      "ts_ref": "1796995400",
+      "p_red_14": "13900000000000",
+      "ts_red": "1796995410",
+      "expected_ok": true,
+      "expected_p_min_14": "13800000000000",
+      "expected_p_max_14": "13900000000000"
+    },
+    "O2_divergent_217bps": {
+      "max_age_secs": "600",
+      "max_dev_bps": "200",
+      "now_secs": "1796995421",
+      "p_ref_14": "13800000000000",
+      "ts_ref": "1796995400",
+      "p_red_14": "14100000000000",
+      "ts_red": "1796995410",
+      "expected_ok": false,
+      "expected_error": "OracleDivergence"
+    },
+    "O3_reflector_stale_601s": {
+      "max_age_secs": "600",
+      "max_dev_bps": "200",
+      "now_secs": "1796996001",
+      "p_ref_14": "13800000000000",
+      "ts_ref": "1796995400",
+      "p_red_14": "13800000000000",
+      "ts_red": "1796995990",
+      "expected_ok": false,
+      "expected_error": "ReflectorStale"
+    },
+    "O4_yieldblox_100x_spike": {
+      "max_age_secs": "600",
+      "max_dev_bps": "200",
+      "now_secs": "1796995421",
+      "p_ref_14": "10674000000000000",
+      "ts_ref": "1796995400",
+      "p_red_14": "106000000000000",
+      "ts_red": "1796995410",
+      "expected_ok": false,
+      "expected_error": "OracleDivergence"
+    }
+  }
+}
