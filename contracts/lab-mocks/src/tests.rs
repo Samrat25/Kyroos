@@ -1,0 +1,698 @@
+extern crate std;
+
+use crate::{
+    MockAmm, MockBlendPool, MockRedStoneMultiFeed, MockRedStoneMultiFeedClient, MockSep40Oracle,
+    MockSep40OracleClient, TestSmartAccount, TestSmartAccountClient,
+};
+use dual_oracle_guard::{DualOracleGuard, DualOracleGuardClient};
+use kyroos_common::{
+    blend::{Positions, Request, RequestType, Reserve, ReserveConfig, ReserveData},
+    math::{SCALAR_12, SCALAR_14, SCALAR_7},
+    sep40::{Asset, PriceData},
+};
+use kyroos_policy::{KyroosAccountParams, KyroosPolicy};
+use kyroos_protector::{KyroosProtector, KyroosProtectorClient, ProtectParams};
+use redstone_sep40_adapter::RedStoneSep40Adapter;
+use soroban_sdk::{
+    testutils::{Address as _, Ledger},
+    token::{StellarAssetClient, TokenClient},
+    xdr::{
+        InvokeContractArgs, Limits, ScVal, SorobanAddressCredentials, SorobanAuthorizationEntry,
+        SorobanAuthorizedFunction, SorobanAuthorizedInvocation, SorobanCredentials, ToXdr, VecM,
+        WriteXdr,
+    },
+    Address, Bytes, BytesN, Env, IntoVal, Map, String, TryFromVal, Val, Vec,
+};
+use stellar_accounts::smart_account::{AuthDigestPreimage, AuthPayload, ContextRuleType, Signer};
+use swap_adapter::{SwapAdapter, SwapAdapterClient, SwapBackend};
+
+#[allow(dead_code)]
+struct TestFixture<'a> {
+    e: Env,
+    xlm: Address,
+    usdc: Address,
+    reflector: Address,
+    redstone_raw: Address,
+    redstone_sep40: Address,
+    oracle_guard: Address,
+    pool: Address,
+    amm: Address,
+    swap_adapter: Address,
+    policy: Address,
+    protector: Address,
+    smart_account: Address,
+    rule_protector: u32,
+    rule_pool: u32,
+    rule_swap: u32,
+    rule_xlm: u32,
+    rule_usdc: u32,
+    _marker: core::marker::PhantomData<&'a ()>,
+}
+
+fn setup_fixture<'a>() -> TestFixture<'a> {
+    let e = Env::default();
+    e.cost_estimate().budget().reset_unlimited();
+    e.ledger().with_mut(|l| {
+        l.sequence_number = 1000;
+        l.timestamp = 1_796_995_500;
+    });
+
+    let admin = Address::generate(&e);
+    let xlm = e
+        .register_stellar_asset_contract_v2(admin.clone())
+        .address();
+    let usdc = e
+        .register_stellar_asset_contract_v2(admin.clone())
+        .address();
+
+    let reflector = e.register(
+        MockSep40Oracle,
+        (Asset::Other(soroban_sdk::symbol_short!("USD")),),
+    );
+    let redstone_raw = e.register(MockRedStoneMultiFeed, ());
+
+    let mut feeds: Map<Address, String> = Map::new(&e);
+    feeds.set(xlm.clone(), String::from_str(&e, "XLM"));
+    feeds.set(usdc.clone(), String::from_str(&e, "USDC"));
+    let redstone_sep40 = e.register(RedStoneSep40Adapter, (redstone_raw.clone(), 8u32, feeds));
+
+    let oracle_guard = e.register(
+        DualOracleGuard,
+        (
+            reflector.clone(),
+            redstone_sep40.clone(),
+            600u64,
+            200i128,
+            3u32,
+        ),
+    );
+
+    let pool = e.register(MockBlendPool, (reflector.clone(),));
+
+    // Seed deep AMM: 100,000,000 XLM and 13,800,000 USDC (~$0.138/XLM, 0 fee for deterministic testing)
+    let amm = e.register(
+        MockAmm,
+        (
+            xlm.clone(),
+            usdc.clone(),
+            1_000_000_000_000_000i128,
+            138_000_000_000_000i128,
+            30i128,
+        ),
+    );
+    let swap_adapter = e.register(SwapAdapter, (SwapBackend::MockAmm, amm.clone()));
+    let policy = e.register(KyroosPolicy, ());
+    let protector = e.register(KyroosProtector, (policy.clone(), oracle_guard.clone()));
+    let smart_account = e.register(TestSmartAccount, ());
+
+    // Mint initial tokens to pool, AMM, and smart account
+    e.mock_all_auths();
+    StellarAssetClient::new(&e, &xlm).mint(&pool, &10_000_000_000_000i128);
+    StellarAssetClient::new(&e, &usdc).mint(&pool, &10_000_000_000_000i128);
+    StellarAssetClient::new(&e, &xlm).mint(&amm, &1_000_000_000_000_000i128);
+    StellarAssetClient::new(&e, &usdc).mint(&amm, &138_000_000_000_000i128);
+    // $3,000 USDC idle reserve in SmartAccount
+    StellarAssetClient::new(&e, &usdc).mint(&smart_account, &30_000_000_000i128);
+
+    // Configure Blend pool reserves (XLM idx 0, USDC idx 1)
+    let pool_client = crate::MockBlendPoolClient::new(&e, &pool);
+    pool_client.add_reserve(&Reserve {
+        asset: xlm.clone(),
+        config: ReserveConfig {
+            c_factor: 7_500_000,
+            decimals: 7,
+            enabled: true,
+            index: 0,
+            l_factor: 9_500_000,
+            max_util: 9_500_000,
+            r_base: 0,
+            r_one: 0,
+            r_three: 0,
+            r_two: 0,
+            reactivity: 0,
+            supply_cap: i128::MAX,
+            util: 0,
+        },
+        data: ReserveData {
+            b_rate: 1_020_000_000_000,
+            b_supply: 0,
+            backstop_credit: 0,
+            d_rate: 1_000_000_000_000,
+            d_supply: 0,
+            ir_mod: 0,
+            last_time: 0,
+        },
+        scalar: SCALAR_7,
+    });
+    pool_client.add_reserve(&Reserve {
+        asset: usdc.clone(),
+        config: ReserveConfig {
+            c_factor: 9_000_000,
+            decimals: 7,
+            enabled: true,
+            index: 1,
+            l_factor: 9_500_000,
+            max_util: 9_500_000,
+            r_base: 0,
+            r_one: 0,
+            r_three: 0,
+            r_two: 0,
+            reactivity: 0,
+            supply_cap: i128::MAX,
+            util: 0,
+        },
+        data: ReserveData {
+            b_rate: SCALAR_12,
+            b_supply: 0,
+            backstop_credit: 0,
+            d_rate: 1_050_000_000_000,
+            d_supply: 0,
+            ir_mod: 0,
+            last_time: 0,
+        },
+        scalar: SCALAR_7,
+    });
+
+    // Seed SmartAccount position matching Golden Vector V2/V3: 160,000 bTokens XLM, 14,000 dTokens USDC
+    let mut col_map = Map::new(&e);
+    col_map.set(0u32, 1_600_000_000_000i128);
+    let mut liab_map = Map::new(&e);
+    liab_map.set(1u32, 140_000_000_000i128);
+    pool_client.seed_positions(
+        &smart_account,
+        &Positions {
+            collateral: col_map,
+            liabilities: liab_map,
+            supply: Map::new(&e),
+        },
+    );
+
+    // Seed both oracles at $0.138 XLM / $1.00 USDC
+    set_dual_prices(
+        &e,
+        &reflector,
+        &redstone_raw,
+        &xlm,
+        &usdc,
+        13_800_000_000_000,
+        13_800_000,
+    );
+
+    // Install KyroosPolicy on zero-signer CallContract context rules for SmartAccount
+    let sa_client = TestSmartAccountClient::new(&e, &smart_account);
+    let k_params = KyroosAccountParams {
+        protector: protector.clone(),
+        blend_pool: pool.clone(),
+        swap_adapter: swap_adapter.clone(),
+        collateral_asset: xlm.clone(),
+        debt_asset: usdc.clone(),
+        trigger_hf_7: 11_500_000,
+        target_hf_7: 13_000_000,
+        max_cost_bps: 200,
+        max_repay_per_action: 50_000_000_000, // $5,000
+        daily_cap: 100_000_000_000,           // $10,000
+        cooldown_ledgers: 12,
+    };
+    let val_params: Val = k_params.into_val(&e);
+    let mut policies: Map<Address, Val> = Map::new(&e);
+    policies.set(policy.clone(), val_params);
+    let empty_signers: Vec<Signer> = Vec::new(&e);
+
+    let r_prot = sa_client
+        .add_context_rule(
+            &ContextRuleType::CallContract(protector.clone()),
+            &String::from_str(&e, "protector"),
+            &None,
+            &empty_signers,
+            &policies,
+        )
+        .id;
+    let r_pool = sa_client
+        .add_context_rule(
+            &ContextRuleType::CallContract(pool.clone()),
+            &String::from_str(&e, "blend_pool"),
+            &None,
+            &empty_signers,
+            &policies,
+        )
+        .id;
+    let r_swap = sa_client
+        .add_context_rule(
+            &ContextRuleType::CallContract(swap_adapter.clone()),
+            &String::from_str(&e, "swap_adapter"),
+            &None,
+            &empty_signers,
+            &policies,
+        )
+        .id;
+    let r_xlm = sa_client
+        .add_context_rule(
+            &ContextRuleType::CallContract(xlm.clone()),
+            &String::from_str(&e, "xlm_token"),
+            &None,
+            &empty_signers,
+            &policies,
+        )
+        .id;
+    let r_usdc = sa_client
+        .add_context_rule(
+            &ContextRuleType::CallContract(usdc.clone()),
+            &String::from_str(&e, "usdc_token"),
+            &None,
+            &empty_signers,
+            &policies,
+        )
+        .id;
+
+    TestFixture {
+        e,
+        xlm,
+        usdc,
+        reflector,
+        redstone_raw,
+        redstone_sep40,
+        oracle_guard,
+        pool,
+        amm,
+        swap_adapter,
+        policy,
+        protector,
+        smart_account,
+        rule_protector: r_prot,
+        rule_pool: r_pool,
+        rule_swap: r_swap,
+        rule_xlm: r_xlm,
+        rule_usdc: r_usdc,
+        _marker: core::marker::PhantomData,
+    }
+}
+
+fn set_dual_prices(
+    e: &Env,
+    reflector: &Address,
+    redstone_raw: &Address,
+    xlm: &Address,
+    usdc: &Address,
+    xlm_14: i128,
+    xlm_8: u128,
+) {
+    let now = e.ledger().timestamp();
+    let ref_client = MockSep40OracleClient::new(e, reflector);
+    let mut xlm_ticks = Vec::new(e);
+    let mut usdc_ticks = Vec::new(e);
+    for i in 0..6u64 {
+        let ts = now - (5 - i) * 300;
+        xlm_ticks.push_back(PriceData {
+            price: xlm_14,
+            timestamp: ts,
+        });
+        usdc_ticks.push_back(PriceData {
+            price: SCALAR_14,
+            timestamp: ts,
+        });
+    }
+    ref_client.set_prices(&Asset::Stellar(xlm.clone()), &xlm_ticks);
+    ref_client.set_prices(&Asset::Stellar(usdc.clone()), &usdc_ticks);
+
+    let rs_client = MockRedStoneMultiFeedClient::new(e, redstone_raw);
+    rs_client.set_feed(&String::from_str(e, "XLM"), &xlm_8, &(now * 1000));
+    rs_client.set_feed(
+        &String::from_str(e, "USDC"),
+        &100_000_000u128,
+        &(now * 1000),
+    );
+}
+
+fn to_scval<T: IntoVal<Env, Val>>(e: &Env, v: T) -> ScVal {
+    ScVal::try_from_val(e, &v.into_val(e)).unwrap()
+}
+
+fn fn_inv(
+    contract: &Address,
+    name: &str,
+    args: std::vec::Vec<ScVal>,
+    subs: std::vec::Vec<SorobanAuthorizedInvocation>,
+) -> SorobanAuthorizedInvocation {
+    SorobanAuthorizedInvocation {
+        function: SorobanAuthorizedFunction::ContractFn(InvokeContractArgs {
+            contract_address: contract.into(),
+            function_name: name.try_into().unwrap(),
+            args: args.try_into().unwrap(),
+        }),
+        sub_invocations: subs.try_into().unwrap_or_else(|_| VecM::default()),
+    }
+}
+
+#[test]
+fn real_auth_stage1_reserve_first_zero_signer_policy_succeeds() {
+    let f = setup_fixture();
+    let e = &f.e;
+
+    // Clear mock_all_auths and construct REAL SorobanAuthorizationEntry with empty signer map!
+    e.set_auths(&[]);
+
+    let action_id = BytesN::from_array(e, &[1u8; 32]);
+    let protect_params = ProtectParams {
+        action_id: action_id.clone(),
+        context_rule_id: f.rule_protector,
+        max_rounds: 5,
+        est_cost_bps: 50,
+    };
+
+    // Build expected auth tree for Stage 1 Reserve-First Repay:
+    // 1. protector.protect(smart_account, protect_params) -> rule_protector
+    // 2. pool.submit(sa, sa, sa, [Repay(usdc, 23_564_307_693)]) -> rule_pool
+    // 3. usdc.transfer(sa, pool, 23_564_307_693) -> rule_usdc
+    let repay_amt: i128 = 23_564_307_693;
+    let mut repay_reqs = Vec::new(e);
+    repay_reqs.push_back(Request {
+        address: f.usdc.clone(),
+        amount: repay_amt,
+        request_type: RequestType::Repay as u32,
+    });
+
+    let inv_usdc = fn_inv(
+        &f.usdc,
+        "transfer",
+        std::vec![
+            to_scval(e, &f.smart_account),
+            to_scval(e, &f.pool),
+            to_scval(e, repay_amt)
+        ],
+        std::vec![],
+    );
+    let inv_pool = fn_inv(
+        &f.pool,
+        "submit",
+        std::vec![
+            to_scval(e, &f.smart_account),
+            to_scval(e, &f.smart_account),
+            to_scval(e, &f.smart_account),
+            to_scval(e, repay_reqs),
+        ],
+        std::vec![inv_usdc],
+    );
+    let inv_protect = fn_inv(
+        &f.protector,
+        "protect",
+        std::vec![to_scval(e, &f.smart_account), to_scval(e, &protect_params)],
+        std::vec![inv_pool],
+    );
+
+    let payload = AuthPayload {
+        signers: Map::new(e), // ZERO signers: permissionless keeper trigger enforced solely by KyroosPolicy!
+        context_rule_ids: Vec::from_array(e, [f.rule_protector, f.rule_pool, f.rule_usdc]),
+    };
+
+    let auth_entry = SorobanAuthorizationEntry {
+        credentials: SorobanCredentials::Address(SorobanAddressCredentials {
+            address: (&f.smart_account).into(),
+            nonce: 42,
+            signature_expiration_ledger: 2000,
+            signature: to_scval(e, payload),
+        }),
+        root_invocation: inv_protect,
+    };
+
+    e.set_auths(&[auth_entry]);
+    let client = KyroosProtectorClient::new(e, &f.protector);
+    let res = client.protect(&f.smart_account, &protect_params);
+
+    assert_eq!(res.hf_before_7, 10_916_081);
+    assert_eq!(res.stage1_repaid, 23_564_307_693);
+    assert_eq!(res.stage2_swapped_col, 0);
+    assert_eq!(res.stage2_repaid, 0);
+    assert_eq!(res.hf_after_7, 12_999_999);
+    assert!(!res.partial);
+}
+
+#[test]
+fn regression_blend_on_ice_status3_mode_b_succeeds_while_flash_loan_reverts() {
+    let f = setup_fixture();
+    let e = &f.e;
+
+    // Reduce USDC reserve to $1,000 so Stage 2 Mode B swap is required
+    let usdc_client = TokenClient::new(e, &f.usdc);
+    let burn_target = Address::generate(e);
+    usdc_client.transfer(&f.smart_account, &burn_target, &20_000_000_000i128);
+
+    // Freeze Blend pool to Status 3 ("On Ice")
+    let pool_client = crate::MockBlendPoolClient::new(e, &f.pool);
+    pool_client.set_status(&3u32);
+
+    // Verify flash_loan is blocked under Status 3 ("On Ice")
+    let fl_res = pool_client.try_flash_loan(
+        &f.smart_account,
+        &kyroos_common::blend::FlashLoan {
+            amount: 100,
+            asset: f.usdc.clone(),
+            contract: f.protector.clone(),
+        },
+        &Vec::new(e),
+    );
+    assert!(fl_res.is_err());
+
+    // Now run KyroosProtector: Stage 1 + Stage 2 Mode B Iterative Unwind succeeds cleanly!
+    let client = KyroosProtectorClient::new(e, &f.protector);
+    let res = client.protect(
+        &f.smart_account,
+        &ProtectParams {
+            action_id: BytesN::from_array(e, &[2u8; 32]),
+            context_rule_id: f.rule_protector,
+            max_rounds: 5,
+            est_cost_bps: 50,
+        },
+    );
+    assert!(res.stage1_repaid == 10_000_000_000);
+    assert!(res.stage2_swapped_col > 0);
+    assert!(res.stage2_repaid > 0);
+    assert!(res.hf_after_7 >= 12_999_990);
+}
+
+#[test]
+fn regression_yieldblox_2tick_100x_spike_and_staleness_fail_closed() {
+    let f = setup_fixture();
+    let e = &f.e;
+    let guard = DualOracleGuardClient::new(e, &f.oracle_guard);
+    let now = e.ledger().timestamp();
+
+    // Case A: 2 poisoned 100x ticks out of 6 on Reflector are trimmed by median/TWAP -> still passes!
+    let ref_client = MockSep40OracleClient::new(e, &f.reflector);
+    let mut ticks = Vec::new(e);
+    for i in 0..4u64 {
+        ticks.push_back(PriceData {
+            price: 13_800_000_000_000,
+            timestamp: now - (5 - i) * 300,
+        });
+    }
+    ticks.push_back(PriceData {
+        price: 1_380_000_000_000_000, // 100x spike tick 5
+        timestamp: now - 300,
+    });
+    ticks.push_back(PriceData {
+        price: 1_380_000_000_000_000, // 100x spike tick 6
+        timestamp: now,
+    });
+    ref_client.set_prices(&Asset::Stellar(f.xlm.clone()), &ticks);
+
+    let vp = guard.validate_price(&Asset::Stellar(f.xlm.clone()));
+    assert_eq!(vp.p_ref_14, 13_800_000_000_000);
+
+    // Case B: Full 6 ticks poisoned 100x ($106.74 vs $1.06 RedStone) -> OracleDivergence (#1105)
+    let mut poisoned = Vec::new(e);
+    for i in 0..6u64 {
+        poisoned.push_back(PriceData {
+            price: 10_674_000_000_000_000,
+            timestamp: now - (5 - i) * 300,
+        });
+    }
+    ref_client.set_prices(&Asset::Stellar(f.xlm.clone()), &poisoned);
+    let rs_client = MockRedStoneMultiFeedClient::new(e, &f.redstone_raw);
+    rs_client.set_feed(&String::from_str(e, "XLM"), &106_000_000, &(now * 1000));
+    let div_res = guard.try_validate_price(&Asset::Stellar(f.xlm.clone()));
+    assert!(div_res.is_err());
+
+    // Case C: Stale 601s -> ReflectorStale (#1101)
+    set_dual_prices(
+        e,
+        &f.reflector,
+        &f.redstone_raw,
+        &f.xlm,
+        &f.usdc,
+        13_800_000_000_000,
+        13_800_000,
+    );
+    e.ledger().with_mut(|l| l.timestamp = now + 601);
+    let stale_res = guard.try_validate_price(&Asset::Stellar(f.xlm.clone()));
+    assert!(stale_res.is_err());
+}
+
+#[test]
+fn regression_comet_same_asset_swap_reverts() {
+    let f = setup_fixture();
+    let swap = SwapAdapterClient::new(&f.e, &f.swap_adapter);
+    let res = swap.try_swap_exact_in(
+        &f.smart_account,
+        &f.xlm,
+        &f.xlm,
+        &1_000_000,
+        &1,
+        &9999999999,
+    );
+    assert!(res.is_err());
+}
+
+#[test]
+fn regression_ghsa_jpg9_m7w4_c7wc_delegated_context_contract_rejected() {
+    let e = Env::default();
+    let sa = e.register(TestSmartAccount, ());
+    let probe = e.register(MockAmm, (sa.clone(), sa.clone(), 100i128, 100i128, 0i128));
+    e.mock_all_auths();
+
+    let sa_client = TestSmartAccountClient::new(&e, &sa);
+    let rule = sa_client.add_context_rule(
+        &ContextRuleType::CallContract(probe.clone()),
+        &String::from_str(&e, "bad_delegated"),
+        &None,
+        &Vec::from_array(&e, [Signer::Delegated(probe.clone())]),
+        &Map::new(&e),
+    );
+
+    e.set_auths(&[]);
+    let inv = fn_inv(
+        &probe,
+        "set_reserves",
+        std::vec![to_scval(&e, 1i128), to_scval(&e, 1i128)],
+        std::vec![],
+    );
+    let payload = AuthPayload {
+        signers: Map::from_array(&e, [(Signer::Delegated(probe.clone()), Bytes::new(&e))]),
+        context_rule_ids: Vec::from_array(&e, [rule.id]),
+    };
+    let entry = SorobanAuthorizationEntry {
+        credentials: SorobanCredentials::Address(SorobanAddressCredentials {
+            address: (&sa).into(),
+            nonce: 1,
+            signature_expiration_ledger: 1000,
+            signature: to_scval(&e, payload.clone()),
+        }),
+        root_invocation: inv,
+    };
+    e.set_auths(&[entry]);
+
+    // Invoke __check_auth directly on SmartAccount: rejects #3017 DelegatedSignerIsContextContract
+    let ctx = soroban_sdk::auth::Context::Contract(soroban_sdk::auth::ContractContext {
+        contract: probe,
+        fn_name: soroban_sdk::symbol_short!("set_res"),
+        args: Vec::new(&e),
+    });
+    let res = e.try_invoke_contract::<(), stellar_accounts::smart_account::SmartAccountError>(
+        &sa,
+        &soroban_sdk::Symbol::new(&e, "__check_auth"),
+        Vec::from_array(
+            &e,
+            [
+                BytesN::from_array(&e, &[7u8; 32]).into_val(&e),
+                payload.into_val(&e),
+                Vec::from_array(&e, [ctx]).into_val(&e),
+            ],
+        ),
+    );
+    assert!(res.is_err());
+}
+
+#[test]
+fn regression_duplicate_action_id_and_cooldown_blocked() {
+    let f = setup_fixture();
+    let e = &f.e;
+    let client = KyroosProtectorClient::new(e, &f.protector);
+
+    let aid = BytesN::from_array(e, &[9u8; 32]);
+    let _ = client.protect(
+        &f.smart_account,
+        &ProtectParams {
+            action_id: aid.clone(),
+            context_rule_id: f.rule_protector,
+            max_rounds: 5,
+            est_cost_bps: 50,
+        },
+    );
+
+    // Same action_id rejected
+    let dup = client.try_protect(
+        &f.smart_account,
+        &ProtectParams {
+            action_id: aid,
+            context_rule_id: f.rule_protector,
+            max_rounds: 5,
+            est_cost_bps: 50,
+        },
+    );
+    assert!(dup.is_err());
+
+    // Different action_id inside cooldown window rejected
+    let cool = client.try_protect(
+        &f.smart_account,
+        &ProtectParams {
+            action_id: BytesN::from_array(e, &[10u8; 32]),
+            context_rule_id: f.rule_protector,
+            max_rounds: 5,
+            est_cost_bps: 50,
+        },
+    );
+    assert!(cool.is_err());
+}
+
+#[test]
+fn regression_standalone_transfer_without_protector_blocked() {
+    let f = setup_fixture();
+    let e = &f.e;
+    e.set_auths(&[]);
+
+    let attacker = Address::generate(e);
+    let inv = fn_inv(
+        &f.usdc,
+        "transfer",
+        std::vec![
+            to_scval(e, &f.smart_account),
+            to_scval(e, &attacker),
+            to_scval(e, 1_000_000i128)
+        ],
+        std::vec![],
+    );
+    let payload = AuthPayload {
+        signers: Map::new(e),
+        context_rule_ids: Vec::from_array(e, [f.rule_usdc]),
+    };
+    let entry = SorobanAuthorizationEntry {
+        credentials: SorobanCredentials::Address(SorobanAddressCredentials {
+            address: (&f.smart_account).into(),
+            nonce: 77,
+            signature_expiration_ledger: 2000,
+            signature: to_scval(e, payload),
+        }),
+        root_invocation: inv,
+    };
+    e.set_auths(&[entry]);
+
+    let usdc_client = TokenClient::new(e, &f.usdc);
+    let res = usdc_client.try_transfer(&f.smart_account, &attacker, &1_000_000i128);
+    assert!(res.is_err());
+}
+
+#[test]
+fn verify_auth_digest_preimage_determinism() {
+    let e = Env::default();
+    let sa = e.register(TestSmartAccount, ());
+    let sa_client = TestSmartAccountClient::new(&e, &sa);
+    let preimage = AuthDigestPreimage {
+        account: sa.clone(),
+        signature_payload: BytesN::from_array(&e, &[3u8; 32]),
+        context_rule_ids: Vec::from_array(&e, [1u32, 2u32]),
+    };
+    let on_chain = sa_client.auth_digest(&preimage);
+    let xdr_bytes = preimage.to_xdr(&e);
+    let local = e.crypto().sha256(&xdr_bytes).to_bytes();
+    assert_eq!(on_chain, local);
+    let _ = WriteXdr::to_xdr(&soroban_sdk::xdr::ScVal::Void, Limits::none());
+}
