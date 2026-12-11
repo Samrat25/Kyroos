@@ -1,0 +1,20 @@
+{
+  "name": "@kyroos/lab",
+  "version": "0.1.0",
+  "type": "module",
+  "main": "./dist/runAll.js",
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "run-all": "node --experimental-strip-types src/runAll.ts",
+    "test": "node --experimental-strip-types --test test/*.test.ts"
+  },
+  "dependencies": {
+    "@kyroos/keeper": "workspace:*",
+    "@kyroos/sdk": "workspace:*"
+  },
+  "devDependencies": {
+    "@types/node": ">=22.0.0",
+    "typescript": "^5.7.2"
+  }
+}
