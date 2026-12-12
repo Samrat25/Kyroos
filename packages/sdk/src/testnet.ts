@@ -940,6 +940,26 @@ export async function isContractDeployed(contractId: string, rpcUrl?: string): P
 }
 
 /**
+ * Fetches live native XLM SAC and Blend USDC balances (7-decimal fixed-point) for any `G...` or `C...` address.
+ */
+export async function fetchTokenBalances7(
+  accountAddress: string,
+  rpcUrl?: string,
+): Promise<{ xlm7: bigint; usdc7: bigint }> {
+  const cfg = getTestnetConfig();
+  const server = new rpc.Server(rpcUrl ?? cfg.sorobanRpc);
+  const addrVal = Address.fromString(accountAddress).toScVal();
+  const [xlmRaw, usdcRaw] = await Promise.all([
+    simulateRead(server, cfg.tokens.xlmSac, "balance", [addrVal]).catch(() => 0n),
+    simulateRead(server, cfg.tokens.blendUsdc, "balance", [addrVal]).catch(() => 0n),
+  ]);
+  return {
+    xlm7: BigInt((xlmRaw as bigint | number | string) ?? 0n),
+    usdc7: BigInt((usdcRaw as bigint | number | string) ?? 0n),
+  };
+}
+
+/**
  * Rediscovers a user's previously deployed Kyroos v0.8.0 Delegated Smart Account (`C...`) on Testnet.
  */
 export async function discoverDelegatedSmartAccount(

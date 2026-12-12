@@ -27,7 +27,7 @@ export function CrashLab({ t, session, onTxSuccess }: Props) {
   const runLiveProtectProbe = async () => {
     const activeSa = getActiveSmartAccountAddress(session);
     if (!activeSa) {
-      setProtectLog("Deploy a Smart Account (C...) via Wallet Popup or Passkey in the header first.");
+      setProtectLog("Open a Protected Position or Arm Shield first to activate your Personal Vault.");
       return;
     }
     setBusy(true);

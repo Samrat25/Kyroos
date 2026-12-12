@@ -28,8 +28,6 @@ import { TxPreviewModal, type TxPreviewSpec } from "./components/TxPreviewModal"
 import {
   connectExternalStellarWallet,
   createAndFundPasskeyAccount,
-  deployLinkedSmartAccountWithWallet,
-  depositXlmToSmartAccountWithWallet,
   disconnectWallet,
   fetchHorizonNativeBalance7,
   fundSessionAccount,
@@ -152,84 +150,6 @@ export function App() {
     }
   };
 
-  const handleDeploySmartAccountWithWallet = () => {
-    if (!session || session.kind !== "external") return;
-    setTxPreview({
-      title: "Deploy OpenZeppelin v0.8.0 Smart Account (Wallet Popup)",
-      contractId: "Soroban Custom Contract Deploy",
-      method: "create_custom_contract",
-      summaryLines: [
-        `Deploys your isolated Kyroos Smart Account (C...) controlled by ${session.address.slice(0, 6)}...${session.address.slice(-4)}`,
-        "Authorizes Signer::Delegated(your wallet) so every future action uses your wallet extension popup",
-      ],
-      bounds: [
-        "100% non-custodial: only your connected Stellar wallet owns this Smart Account",
-        "Auto-registers C... with the 5s Keeper once armed",
-      ],
-      worstCaseCost: `Real XLM deploy & storage fee (~0.25–0.45 XLM) deducted from Wallet ${session.address.slice(0, 6)}...`,
-      rawArgsJson: JSON.stringify(
-        {
-          owner_wallet: session.address,
-          signer_variant: "Delegated(owner_wallet)",
-          account_version: "stellar-accounts v0.8.0",
-        },
-        null,
-        2,
-      ),
-      onConfirm: async () => {
-        const res = await deployLinkedSmartAccountWithWallet(session);
-        setSession(res.session);
-        setToast({
-          text: `Deployed v0.8.0 Smart Account ${res.contractId.slice(0, 6)}...${res.contractId.slice(-4)} (real XLM deducted)`,
-          txHash: res.txHash !== "already-deployed" ? res.txHash : undefined,
-        });
-        await refreshLive();
-      },
-    });
-  };
-
-  const handleDepositXlmWithWallet = (amountXlmStr = "1000") => {
-    if (!session || session.kind !== "external" || !session.linkedSmartAccount) return;
-    const cleaned = amountXlmStr.trim();
-    if (!/^\d+(\.\d+)?$/.test(cleaned)) return;
-    const [w = "0", f = ""] = cleaned.split(".");
-    const amountXlm7 = BigInt(w) * 10_000_000n + BigInt((f + "0000000").slice(0, 7));
-    if (amountXlm7 <= 0n) return;
-    const targetSa = session.linkedSmartAccount;
-
-    setTxPreview({
-      title: `Transfer ${amountXlmStr} XLM from Wallet -> Smart Account`,
-      contractId: "native XLM SAC",
-      method: "transfer",
-      summaryLines: [
-        `Transfers ${amountXlmStr} real Testnet XLM from your wallet (${session.address.slice(0, 6)}...) into your Smart Account (${targetSa.slice(0, 6)}...)`,
-        "Deducts both the XLM amount and Soroban network fee directly from your connected wallet",
-      ],
-      bounds: [
-        "Tokens remain inside your own deployed OZ v0.8.0 Smart Account",
-        "Withdraw back to your wallet anytime",
-      ],
-      worstCaseCost: `${amountXlmStr} XLM + ~0.02 XLM Soroban fee deducted from Wallet ${session.address.slice(0, 6)}...`,
-      rawArgsJson: JSON.stringify(
-        {
-          from_wallet: session.address,
-          to_smart_account: targetSa,
-          amount_xlm_7: amountXlm7.toString(),
-        },
-        null,
-        2,
-      ),
-      onConfirm: async () => {
-        const res = await depositXlmToSmartAccountWithWallet(session.address, targetSa, amountXlm7);
-        setToast({
-          text: `Deposited ${amountXlmStr} XLM from Wallet to Smart Account!`,
-          txHash: res.hash,
-        });
-        await refreshLive();
-      },
-    });
-  };
-
   const handleDisconnect = async () => {
     await disconnectWallet();
     setSession(null);
@@ -252,6 +172,7 @@ export function App() {
       setTxPreview(null);
     } finally {
       setTxBusy(false);
+      setBusyMsg(null);
     }
   };
 
@@ -315,19 +236,9 @@ export function App() {
                   <Copy size={11} /> {copiedId === session.address ? "✓" : ""}
                 </button>
               </div>
-              {session.kind === "external" && !session.linkedSmartAccount && (
-                <button
-                  className="safe-btn"
-                  style={{ minHeight: 34, padding: "4px 12px", fontSize: 12 }}
-                  onClick={handleDeploySmartAccountWithWallet}
-                  disabled={Boolean(busyMsg)}
-                >
-                  + Deploy Smart Account (Popup)
-                </button>
-              )}
               {session.kind === "external" && session.linkedSmartAccount && (
                 <div className="mono-row" style={{ padding: "5px 10px", gap: 6 }}>
-                  <span className="pill pill-ok">SA</span>
+                  <span className="pill pill-ok">VAULT</span>
                   <a
                     href={stellarExpertAccountUrl(session.linkedSmartAccount)}
                     target="_blank"
@@ -346,16 +257,6 @@ export function App() {
               {session.kind === "smart-account" && (
                 <button className="chip-btn compact" onClick={() => void handleFriendbotTopup()} disabled={Boolean(busyMsg)}>
                   <Coins size={13} /> +Friendbot XLM
-                </button>
-              )}
-              {session.kind === "external" && session.linkedSmartAccount && (
-                <button
-                  className="chip-btn compact"
-                  onClick={() => handleDepositXlmWithWallet("500")}
-                  disabled={Boolean(busyMsg)}
-                  title="Transfer 500 XLM from your connected wallet to your Smart Account via wallet popup"
-                >
-                  <Coins size={13} /> Deposit 500 XLM
                 </button>
               )}
               <button className="chip-btn compact" onClick={() => void handleDisconnect()} title="Disconnect">
@@ -450,8 +351,8 @@ export function App() {
             snapshot={snapshot}
             recentEvents={recentEvents}
             onGoArmRule={() => setView("arm")}
-            onDeploySmartAccount={handleDeploySmartAccountWithWallet}
-            onDepositXlmFromWallet={handleDepositXlmWithWallet}
+            onSessionUpdated={setSession}
+            onProgress={setBusyMsg}
             onRequestPreview={setTxPreview}
             onTxSuccess={(msg, hash) => {
               setToast({ text: msg, txHash: hash });
@@ -467,7 +368,8 @@ export function App() {
           signLabel={session?.kind === "external" ? "Wallet Popup" : t.signPasskey}
           session={session}
           snapshot={snapshot}
-          onDeploySmartAccount={handleDeploySmartAccountWithWallet}
+          onSessionUpdated={setSession}
+          onProgress={setBusyMsg}
           onRequestPreview={setTxPreview}
           onTxSuccess={(msg, hash) => {
             setToast({ text: msg, txHash: hash });

@@ -36,8 +36,8 @@ interface Props {
   snapshot: LiveTestnetSnapshot | null;
   recentEvents: OnChainKyroosEvent[];
   onGoArmRule: () => void;
-  onDeploySmartAccount?: () => void;
-  onDepositXlmFromWallet?: (amountStr?: string) => void;
+  onSessionUpdated: (session: ActiveSession) => void;
+  onProgress: (msg: string | null) => void;
   onRequestPreview: (spec: TxPreviewSpec) => void;
   onTxSuccess: (msg: string, hash?: string) => void;
 }
@@ -48,8 +48,8 @@ export function ShieldCommandCenter({
   snapshot,
   recentEvents,
   onGoArmRule,
-  onDeploySmartAccount,
-  onDepositXlmFromWallet,
+  onSessionUpdated,
+  onProgress,
   onRequestPreview,
   onTxSuccess,
 }: Props) {
@@ -220,30 +220,12 @@ export function ShieldCommandCenter({
         </div>
 
         <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
-          {session?.kind === "external" && !activeSa && onDeploySmartAccount && (
-            <button
-              className="primary-btn"
-              style={{ minHeight: 34, padding: "4px 12px", fontSize: 12 }}
-              onClick={onDeploySmartAccount}
-            >
-              1. Deploy Smart Account (Wallet Popup)
-            </button>
-          )}
-          {session?.kind === "external" && activeSa && onDepositXlmFromWallet && (
-            <button
-              className="chip-btn compact"
-              onClick={() => onDepositXlmFromWallet("1000")}
-              title="Transfer 1,000 real XLM from your connected wallet to Smart Account"
-            >
-              +1,000 XLM from Wallet
-            </button>
-          )}
           {policy ? (
             <button className="chip-btn compact" onClick={handleTogglePause}>
               {policy.paused ? <Play size={13} /> : <Pause size={13} />} {policy.paused ? "Resume Shield" : "Pause Shield"}
             </button>
           ) : (
-            activeSa && (
+            session && (
               <button className="safe-btn" style={{ minHeight: 34, padding: "4px 12px", fontSize: 12 }} onClick={onGoArmRule}>
                 Arm Shield Now
               </button>
@@ -364,6 +346,8 @@ export function ShieldCommandCenter({
       <BlendPositionPanel
         session={session}
         snapshot={snapshot}
+        onSessionUpdated={onSessionUpdated}
+        onProgress={onProgress}
         onRequestPreview={onRequestPreview}
         onTxSuccess={onTxSuccess}
       />

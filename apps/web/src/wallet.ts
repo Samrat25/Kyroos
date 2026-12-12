@@ -16,6 +16,8 @@ import {
   deployAndFundPasskeySmartAccount,
   discoverDelegatedSmartAccount,
   executeSmartAccountContractCall,
+  fetchTokenBalances7,
+  formatFixed7,
   fundViaFriendbot,
   getTestnetConfig,
   isContractDeployed,
@@ -254,6 +256,48 @@ export async function depositXlmToSmartAccountWithWallet(
   const parsed = TransactionBuilder.fromXDR(signedTxXdr, cfg.networkPassphrase);
   const res = await submitAndPoll(server, parsed as never);
   return { hash: res.hash, feePaidXlm7: estimatedFeeXlm7 };
+}
+
+/**
+ * Ensures an external wallet user has an active non-custodial Personal Vault (OZ v0.8.0 Smart Account)
+ * and moves only the exact XLM shortfall (`requiredXlm7 - currentVaultXlm7`) from their connected wallet.
+ */
+export async function ensureProtectedVaultAndBalance(
+  session: ExternalWalletSession,
+  requiredXlm7: bigint,
+  onProgress?: (status: string) => void,
+): Promise<{
+  session: ExternalWalletSession;
+  vaultAddress: string;
+  createdVault: boolean;
+  depositedXlm7: bigint;
+}> {
+  let current = session;
+  let createdVault = false;
+
+  if (!current.linkedSmartAccount || !(await isContractDeployed(current.linkedSmartAccount))) {
+    onProgress?.("Activating your non-custodial Personal Vault (approve wallet popup)...");
+    const deployed = await deployLinkedSmartAccountWithWallet(current);
+    current = deployed.session;
+    createdVault = deployed.txHash !== "already-deployed";
+  }
+
+  const vaultAddress = current.linkedSmartAccount!;
+  let depositedXlm7 = 0n;
+
+  if (requiredXlm7 > 0n) {
+    const balances = await fetchTokenBalances7(vaultAddress);
+    if (balances.xlm7 < requiredXlm7) {
+      const shortfall7 = requiredXlm7 - balances.xlm7;
+      onProgress?.(
+        `Moving ${formatFixed7(shortfall7, 2)} XLM from Wallet to your Personal Vault (approve wallet popup)...`,
+      );
+      await depositXlmToSmartAccountWithWallet(current.address, vaultAddress, shortfall7);
+      depositedXlm7 = shortfall7;
+    }
+  }
+
+  return { session: current, vaultAddress, createdVault, depositedXlm7 };
 }
 
 export async function fetchHorizonNativeBalance7(address: string): Promise<bigint> {

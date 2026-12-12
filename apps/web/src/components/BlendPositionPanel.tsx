@@ -9,6 +9,7 @@ import {
   type LiveTestnetSnapshot,
 } from "@kyroos/sdk";
 import {
+  ensureProtectedVaultAndBalance,
   getActivePositionAddress,
   stellarExpertTxUrl,
   submitSessionContractCall,
@@ -27,11 +28,20 @@ function parseFixed7(value: string): bigint {
 interface Props {
   session: ActiveSession;
   snapshot: LiveTestnetSnapshot | null;
+  onSessionUpdated: (session: ActiveSession) => void;
+  onProgress: (msg: string | null) => void;
   onRequestPreview: (spec: TxPreviewSpec) => void;
   onTxSuccess: (msg: string, hash?: string) => void;
 }
 
-export function BlendPositionPanel({ session, snapshot, onRequestPreview, onTxSuccess }: Props) {
+export function BlendPositionPanel({
+  session,
+  snapshot,
+  onSessionUpdated,
+  onProgress,
+  onRequestPreview,
+  onTxSuccess,
+}: Props) {
   const cfg = getTestnetConfig();
   const targetAddr = getActivePositionAddress(session);
   const [supplyXlm, setSupplyXlm] = useState("2500");
@@ -78,39 +88,52 @@ export function BlendPositionPanel({ session, snapshot, onRequestPreview, onTxSu
     const reqs: Array<{ address: string; amount7: bigint; requestType: 2 | 4 }> = [];
     if (col7 > 0n) reqs.push({ address: cfg.tokens.xlmSac, amount7: col7, requestType: 2 });
     if (debt7 > 0n) reqs.push({ address: cfg.tokens.blendUsdc, amount7: debt7, requestType: 4 });
-    const userVal = Address.fromString(targetAddr).toScVal();
 
     onRequestPreview({
-      title: "Blend TestnetV2: Supply XLM & Borrow USDC",
+      title: "Open Protected Position (Blend TestnetV2)",
       contractId: cfg.blendV2.pool,
       method: "submit",
       summaryLines: [
-        `Supply ${supplyXlm} XLM collateral to Blend TestnetV2 from ${targetAddr.slice(0, 6)}...`,
-        `Borrow ${borrowUsdc} Blend USDC into your account (acts as Stage 1 Emergency Cash Buffer)`,
+        `Supply ${supplyXlm} XLM collateral to Blend TestnetV2 & borrow ${borrowUsdc} Blend USDC`,
+        session.kind === "external"
+          ? `Uses your non-custodial Personal Vault (auto-activated if first time) & transfers needed ${supplyXlm} XLM directly from Wallet ${session.address.slice(0, 6)}...`
+          : `Collateral & borrowed USDC remain inside your biometric Smart Account (${targetAddr.slice(0, 6)}...)`,
         `Projected Safety Score after tx: ${previewHf7 ? formatFixed7(previewHf7, 2) : "∞"}`,
       ],
       bounds: [
-        "Direct pool.submit(you, you, you, requests) — non-custodial ownership stays with your account",
-        "Borrowed USDC stays in your own Smart Account until repaid",
+        "Direct pool.submit(vault, vault, vault, requests) — 100% isolated non-custodial ownership",
+        "Borrowed USDC acts as your Stage 1 zero-slippage Emergency Cash Buffer",
       ],
       worstCaseCost:
         session.kind === "external"
-          ? `~0.02 XLM Soroban fee deducted from Wallet ${session.address.slice(0, 6)}...`
+          ? `${supplyXlm} XLM (shortfall) + ~0.04 XLM Testnet fees deducted from Wallet ${session.address.slice(0, 6)}...`
           : "~0.02 XLM Soroban network fee",
-      rawArgsJson: JSON.stringify({ account: targetAddr, requests: reqs.map((r) => ({ ...r, amount7: r.amount7.toString() })) }, null, 2),
+      rawArgsJson: JSON.stringify({ vault: targetAddr, requests: reqs.map((r) => ({ ...r, amount7: r.amount7.toString() })) }, null, 2),
       onConfirm: async () => {
         try {
-          const res = await submitSessionContractCall(session, cfg.blendV2.pool, "submit", [
-            userVal,
-            userVal,
-            userVal,
+          let activeSession: ActiveSession = session;
+          let vaultId = targetAddr;
+          if (session.kind === "external") {
+            const ensured = await ensureProtectedVaultAndBalance(session, col7, onProgress);
+            activeSession = ensured.session;
+            vaultId = ensured.vaultAddress;
+            onSessionUpdated(ensured.session);
+          }
+          onProgress("Submitting Supply & Borrow on Blend TestnetV2 (approve wallet popup)...");
+          const vaultVal = Address.fromString(vaultId).toScVal();
+          const res = await submitSessionContractCall(activeSession, cfg.blendV2.pool, "submit", [
+            vaultVal,
+            vaultVal,
+            vaultVal,
             encodeBlendRequests(reqs),
           ]);
-          setLastTx({ label: "Blend V2 Position Updated", hash: res.hash });
-          onTxSuccess(`Blend V2 position confirmed (${supplyXlm} XLM / $${borrowUsdc} USDC)`, res.hash);
+          setLastTx({ label: "Protected Position Opened", hash: res.hash });
+          onTxSuccess(`Opened Blend V2 position (${supplyXlm} XLM / $${borrowUsdc} USDC)`, res.hash);
         } catch (err) {
           setErrorMsg(err instanceof Error ? err.message : String(err));
           throw err;
+        } finally {
+          onProgress(null);
         }
       },
     });
@@ -128,29 +151,42 @@ export function BlendPositionPanel({ session, snapshot, onRequestPreview, onTxSu
       method: "swap_exact_in",
       summaryLines: [
         `Swap ${swapXlm} XLM into Blend USDC via Soroswap Testnet Router`,
-        "USDC settles directly back into your own account for 0-slippage Stage 1 protection",
+        "USDC settles directly back into your own vault for 0-slippage Stage 1 protection",
       ],
       bounds: [
-        "Enforces balance-delta output verification back to your account",
+        "Enforces balance-delta output verification back to your vault",
         "Never grants unlimited allowance to third-party routers",
       ],
       worstCaseCost:
         session.kind === "external"
-          ? `~0.02 XLM Soroban fee deducted from Wallet ${session.address.slice(0, 6)}... + AMM pool spread`
+          ? `${swapXlm} XLM (shortfall) + ~0.02 XLM Soroban fee deducted from Wallet ${session.address.slice(0, 6)}...`
           : "~0.02 XLM Soroban network fee + AMM pool spread",
-      rawArgsJson: JSON.stringify({ user: targetAddr, token_in: "XLM", token_out: "Blend USDC", amount_in: in7.toString() }, null, 2),
+      rawArgsJson: JSON.stringify({ vault: targetAddr, token_in: "XLM", token_out: "Blend USDC", amount_in: in7.toString() }, null, 2),
       onConfirm: async () => {
-        const deadline = Math.floor(Date.now() / 1000) + 300;
-        const res = await submitSessionContractCall(session, cfg.kyroos.swapAdapter, "swap_exact_in", [
-          Address.fromString(targetAddr).toScVal(),
-          Address.fromString(cfg.tokens.xlmSac).toScVal(),
-          Address.fromString(cfg.tokens.blendUsdc).toScVal(),
-          nativeToScVal(in7, { type: "i128" }),
-          nativeToScVal(1n, { type: "i128" }),
-          nativeToScVal(BigInt(deadline), { type: "u64" }),
-        ]);
-        setLastTx({ label: "Emergency Buffer Swapped", hash: res.hash });
-        onTxSuccess(`Added Blend USDC to Emergency Cash Buffer`, res.hash);
+        try {
+          let activeSession: ActiveSession = session;
+          let vaultId = targetAddr;
+          if (session.kind === "external") {
+            const ensured = await ensureProtectedVaultAndBalance(session, in7, onProgress);
+            activeSession = ensured.session;
+            vaultId = ensured.vaultAddress;
+            onSessionUpdated(ensured.session);
+          }
+          onProgress("Swapping XLM -> Blend USDC via Soroswap (approve wallet popup)...");
+          const deadline = Math.floor(Date.now() / 1000) + 300;
+          const res = await submitSessionContractCall(activeSession, cfg.kyroos.swapAdapter, "swap_exact_in", [
+            Address.fromString(vaultId).toScVal(),
+            Address.fromString(cfg.tokens.xlmSac).toScVal(),
+            Address.fromString(cfg.tokens.blendUsdc).toScVal(),
+            nativeToScVal(in7, { type: "i128" }),
+            nativeToScVal(1n, { type: "i128" }),
+            nativeToScVal(BigInt(deadline), { type: "u64" }),
+          ]);
+          setLastTx({ label: "Emergency Buffer Swapped", hash: res.hash });
+          onTxSuccess(`Added Blend USDC to Emergency Cash Buffer`, res.hash);
+        } finally {
+          onProgress(null);
+        }
       },
     });
   };
@@ -270,7 +306,7 @@ export function BlendPositionPanel({ session, snapshot, onRequestPreview, onTxSu
         </div>
 
         <button className="primary-btn" style={{ width: "100%" }} onClick={handleOpenPosition} disabled={!session}>
-          Preview &amp; Supply XLM + Borrow USDC
+          Preview &amp; Open Protected Position
         </button>
       </div>
 

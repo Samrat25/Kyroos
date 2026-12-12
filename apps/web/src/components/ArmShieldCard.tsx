@@ -10,6 +10,7 @@ import {
   type LiveTestnetSnapshot,
 } from "@kyroos/sdk";
 import {
+  ensureProtectedVaultAndBalance,
   getActiveSmartAccountAddress,
   registerAccountWithKeeper,
   stellarExpertTxUrl,
@@ -33,7 +34,8 @@ interface Props {
   signLabel: string;
   session: ActiveSession;
   snapshot: LiveTestnetSnapshot | null;
-  onDeploySmartAccount?: () => void;
+  onSessionUpdated: (session: ActiveSession) => void;
+  onProgress: (msg: string | null) => void;
   onRequestPreview: (spec: TxPreviewSpec) => void;
   onTxSuccess: (msg: string, hash?: string) => void;
 }
@@ -43,7 +45,8 @@ export function ArmShieldCard({
   signLabel,
   session,
   snapshot,
-  onDeploySmartAccount,
+  onSessionUpdated,
+  onProgress,
   onRequestPreview,
   onTxSuccess,
 }: Props) {
@@ -110,7 +113,8 @@ export function ArmShieldCard({
   }, [snapshot, draft.triggerHf7]);
 
   const handleArmWithPreview = () => {
-    if (!session || !activeSa || errors.length > 0) return;
+    if (!session || errors.length > 0) return;
+    const displayVault = activeSa ?? "(Auto-activated Personal Vault C...)";
 
     const encodedParams = encodeKyroosAccountParams({
       protector: cfg.kyroos.kyroosProtector,
@@ -127,7 +131,7 @@ export function ArmShieldCard({
     });
 
     onRequestPreview({
-      title: "Arm Kyroos Shield (1-Click Smart Account Policy)",
+      title: "Arm Kyroos Auto-Shield",
       contractId: cfg.kyroos.kyroosProtector,
       method: "activate_policy",
       summaryLines: [
@@ -139,7 +143,7 @@ export function ArmShieldCard({
         `Cooldown: ${cooldownLedgers} ledgers (~${Number(cooldownLedgers) * 5}s) · Daily cap: $${dailyCapUsd}`,
       ],
       bounds: [
-        "Cannot move tokens to any third-party wallet (only Blend V2 Pool, SwapAdapter, or your Smart Account)",
+        "Cannot move tokens to any third-party wallet (only Blend V2 Pool, SwapAdapter, or your Vault)",
         "Requires Reflector + RedStone dual-oracle agreement before every execution",
         "0% upfront protocol fee · You keep sole Pause & Exit control",
       ],
@@ -149,7 +153,7 @@ export function ArmShieldCard({
           : `~0.04 XLM network gas${stage2Enabled ? ` + max ${(Number(draft.maxCostBps) / 100).toFixed(2)}% DEX slippage if Stage 2 fires` : ""}`,
       rawArgsJson: JSON.stringify(
         {
-          smart_account: activeSa,
+          personal_vault: displayVault,
           signer: session.kind === "external" ? `Delegated(${session.address})` : "WebAuthn Passkey",
           protector: cfg.kyroos.kyroosProtector,
           blend_pool: cfg.blendV2.pool,
@@ -165,16 +169,29 @@ export function ArmShieldCard({
         2,
       ),
       onConfirm: async () => {
-        const res = await submitSessionContractCall(session, cfg.kyroos.kyroosProtector, "activate_policy", [
-          Address.fromString(activeSa).toScVal(),
-          encodedParams,
-        ]);
-        await registerAccountWithKeeper(
-          activeSa,
-          session.kind === "external" ? `Wallet SA (${session.address.slice(0, 6)})` : "WebAuthn Shield",
-        );
-        setLastTxHash(res.hash);
-        onTxSuccess(`Kyroos Shield armed on-chain (Rule #${String(res.returnValue ?? "1")})`, res.hash);
+        try {
+          let activeSession: ActiveSession = session;
+          let vaultId = activeSa ?? "";
+          if (session.kind === "external") {
+            const ensured = await ensureProtectedVaultAndBalance(session, 0n, onProgress);
+            activeSession = ensured.session;
+            vaultId = ensured.vaultAddress;
+            onSessionUpdated(ensured.session);
+          }
+          onProgress("Arming Kyroos Shield policy on-chain (approve wallet popup)...");
+          const res = await submitSessionContractCall(activeSession, cfg.kyroos.kyroosProtector, "activate_policy", [
+            Address.fromString(vaultId).toScVal(),
+            encodedParams,
+          ]);
+          await registerAccountWithKeeper(
+            vaultId,
+            session.kind === "external" ? `Wallet Vault (${session.address.slice(0, 6)})` : "WebAuthn Shield",
+          );
+          setLastTxHash(res.hash);
+          onTxSuccess(`Kyroos Shield armed on-chain (Rule #${String(res.returnValue ?? "1")})`, res.hash);
+        } finally {
+          onProgress(null);
+        }
       },
     });
   };
@@ -322,25 +339,13 @@ export function ArmShieldCard({
         </div>
 
         <div className="field-row" style={{ marginTop: 14 }}>
-          <label>Smart Account (C... v0.8.0)</label>
+          <label>Personal Vault (OZ v0.8.0 Self-Custody)</label>
           <input
             value={smartAccount}
-            placeholder="Deploy Smart Account or create Passkey vault in header..."
+            placeholder="Auto-activated on first Arm or Open Position..."
             onChange={(e) => setSmartAccount(e.target.value)}
           />
         </div>
-
-        {session?.kind === "external" && !activeSa && onDeploySmartAccount && (
-          <div className="live-strip banner-warn" style={{ marginBottom: 12 }}>
-            <span>
-              Your connected wallet (<strong>{session.address.slice(0, 6)}...</strong>) needs a non-custodial v0.8.0
-              Smart Account before arming autonomous Keeper protection.
-            </span>
-            <button className="primary-btn" style={{ minHeight: 34, padding: "4px 12px" }} onClick={onDeploySmartAccount}>
-              Deploy Smart Account (Wallet Popup)
-            </button>
-          </div>
-        )}
 
         {errors.length > 0 && (
           <div style={{ color: "#fca5a5", fontSize: 12, marginBottom: 10 }}>{errors.join(" · ")}</div>
@@ -352,7 +357,7 @@ export function ArmShieldCard({
           </span>
           <button
             className="safe-btn"
-            disabled={errors.length > 0 || !activeSa}
+            disabled={errors.length > 0 || !session}
             onClick={handleArmWithPreview}
           >
             <ShieldCheck size={16} /> Preview &amp; Arm Shield ({signLabel})
