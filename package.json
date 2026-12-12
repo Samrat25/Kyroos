@@ -1,0 +1,23 @@
+{
+  "name": "kyroos-finance",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Non-custodial automated liquidation protection for Stellar Blend V2 powered by OpenZeppelin Smart Accounts v0.8.0",
+  "packageManager": "pnpm@12.29.0",
+  "engines": {
+    "node": ">=20.0.0",
+    "pnpm": ">=9.0.0"
+  },
+  "scripts": {
+    "build": "pnpm --filter @kyroos/sdk build && pnpm --filter @kyroos/keeper build && pnpm -r build",
+    "test": "pnpm -r test",
+    "typecheck": "pnpm --filter @kyroos/sdk build && pnpm --filter @kyroos/keeper build && pnpm -r typecheck",
+    "dev:web": "pnpm --filter @kyroos/web dev",
+    "dev:keeper": "pnpm --filter @kyroos/keeper dev",
+    "lab:run-all": "pnpm --filter @kyroos/lab run-all",
+    "contracts:test": "cargo +stable-x86_64-pc-windows-gnu test --workspace --offline",
+    "contracts:clippy": "cargo +stable-x86_64-pc-windows-gnu clippy --workspace --all-targets -- -D warnings",
+    "contracts:build": "cargo +stable-x86_64-pc-windows-gnu build --workspace --release --target wasm32v1-none --offline",
+    "contracts:fmt": "cargo fmt --check"
+  }
+}

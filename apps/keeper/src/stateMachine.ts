@@ -1,0 +1,213 @@
+import { createHash } from "node:crypto";
+import { checkOracleBand } from "@kyroos/sdk";
+import type { KeeperState } from "./db.js";
+
+export const MAX_CPU_INSTRUCTIONS = 400_000_000;
+export const MAX_ACCOUNTS_PER_LEDGER = 2;
+
+export interface MonitoredVault {
+  smartAccount: string;
+  hf7: bigint;
+  triggerHf7: bigint;
+  warnMargin7: bigint;
+  lastActionLedger: number;
+  cooldownLedgers: number;
+  paused: boolean;
+  estSwapCostBps: bigint;
+  maxCostBps: bigint;
+}
+
+export interface OracleSnapshot {
+  pRef14: bigint;
+  tsRef: number;
+  pSec14: bigint;
+  tsSec: number;
+  nowSecs: number;
+  maxAgeSecs: number;
+  maxDevBps: bigint;
+}
+
+export interface SimResult {
+  ok: boolean;
+  cpuInstructions: number;
+  needsRestore: boolean;
+  errorCode?: string;
+}
+
+export interface RoundDecision {
+  smartAccount: string;
+  nextState: KeeperState;
+  effectiveTrigger7: bigint;
+  shouldAct: boolean;
+  actionId: string;
+  reason: string;
+}
+
+/**
+ * Computes deterministic staggered trigger band in [triggerHf7, triggerHf7 + 0.04]
+ * to prevent multi-vault slippage crowding inside a single 5-second ledger.
+ */
+export function computeStaggeredTrigger7(smartAccount: string, baseTrigger7: bigint): bigint {
+  const hash = createHash("sha256").update(smartAccount).digest();
+  const bandIdx = hash[0]! % 5; // 5 bands: +0.00, +0.01, +0.02, +0.03, +0.04
+  return baseTrigger7 + BigInt(bandIdx) * 100_000n;
+}
+
+export function buildDeterministicActionId(smartAccount: string, ledger: number, cooldown: number): string {
+  const bucket = Math.floor(ledger / Math.max(cooldown, 1));
+  return createHash("sha256").update(`${smartAccount}:${bucket}`).digest("hex");
+}
+
+export function evaluateOracleHealth(o: OracleSnapshot): { ok: boolean; reason: string } {
+  if (o.nowSecs - o.tsRef > o.maxAgeSecs) {
+    return { ok: false, reason: "ReflectorStale" };
+  }
+  if (o.nowSecs - o.tsSec > o.maxAgeSecs) {
+    return { ok: false, reason: "SecondaryStale" };
+  }
+  if (!checkOracleBand(o.pRef14, o.pSec14, o.maxDevBps)) {
+    return { ok: false, reason: "OracleDivergence" };
+  }
+  return { ok: true, reason: "OK" };
+}
+
+export function evaluateVaultDecisions(
+  vaults: MonitoredVault[],
+  oracle: OracleSnapshot,
+  currentLedger: number,
+  simLookup?: (smartAccount: string) => SimResult,
+): RoundDecision[] {
+  const oracleCheck = evaluateOracleHealth(oracle);
+  const decisions: RoundDecision[] = [];
+  let actedThisLedger = 0;
+
+  for (const v of vaults) {
+    const effTrigger = computeStaggeredTrigger7(v.smartAccount, v.triggerHf7);
+    const actionId = buildDeterministicActionId(v.smartAccount, currentLedger, v.cooldownLedgers);
+
+    if (!oracleCheck.ok) {
+      decisions.push({
+        smartAccount: v.smartAccount,
+        nextState: "PAUSED_ORACLE_HALT",
+        effectiveTrigger7: effTrigger,
+        shouldAct: false,
+        actionId,
+        reason: oracleCheck.reason,
+      });
+      continue;
+    }
+
+    if (
+      v.lastActionLedger > 0 &&
+      currentLedger < v.lastActionLedger + v.cooldownLedgers
+    ) {
+      decisions.push({
+        smartAccount: v.smartAccount,
+        nextState: "COOLDOWN",
+        effectiveTrigger7: effTrigger,
+        shouldAct: false,
+        actionId,
+        reason: "CooldownActive",
+      });
+      continue;
+    }
+
+    if (v.paused) {
+      decisions.push({
+        smartAccount: v.smartAccount,
+        nextState: "WATCH",
+        effectiveTrigger7: effTrigger,
+        shouldAct: false,
+        actionId,
+        reason: "PolicyPaused",
+      });
+      continue;
+    }
+
+    if (v.estSwapCostBps > v.maxCostBps) {
+      decisions.push({
+        smartAccount: v.smartAccount,
+        nextState: "REFUSED_THIN_POOL",
+        effectiveTrigger7: effTrigger,
+        shouldAct: false,
+        actionId,
+        reason: `Est cost ${v.estSwapCostBps} bps exceeds cap ${v.maxCostBps} bps`,
+      });
+      continue;
+    }
+
+    if (v.hf7 <= effTrigger) {
+      if (actedThisLedger >= MAX_ACCOUNTS_PER_LEDGER) {
+        decisions.push({
+          smartAccount: v.smartAccount,
+          nextState: "WARN",
+          effectiveTrigger7: effTrigger,
+          shouldAct: false,
+          actionId,
+          reason: "Deferred by per-ledger crowding cap",
+        });
+        continue;
+      }
+
+      if (simLookup) {
+        const sim = simLookup(v.smartAccount);
+        if (!sim.ok) {
+          decisions.push({
+            smartAccount: v.smartAccount,
+            nextState: sim.errorCode === "ThinPoolRefusal" ? "REFUSED_THIN_POOL" : "WARN",
+            effectiveTrigger7: effTrigger,
+            shouldAct: false,
+            actionId,
+            reason: sim.errorCode ?? "SimulationFailed",
+          });
+          continue;
+        }
+        if (sim.cpuInstructions > MAX_CPU_INSTRUCTIONS) {
+          decisions.push({
+            smartAccount: v.smartAccount,
+            nextState: "WARN",
+            effectiveTrigger7: effTrigger,
+            shouldAct: false,
+            actionId,
+            reason: `CPU ${sim.cpuInstructions} exceeds 400M budget`,
+          });
+          continue;
+        }
+      }
+
+      actedThisLedger++;
+      decisions.push({
+        smartAccount: v.smartAccount,
+        nextState: "ACT",
+        effectiveTrigger7: effTrigger,
+        shouldAct: true,
+        actionId,
+        reason: `HF ${v.hf7} <= staggered trigger ${effTrigger}`,
+      });
+      continue;
+    }
+
+    if (v.hf7 <= effTrigger + v.warnMargin7) {
+      decisions.push({
+        smartAccount: v.smartAccount,
+        nextState: "WARN",
+        effectiveTrigger7: effTrigger,
+        shouldAct: false,
+        actionId,
+        reason: "Approaching trigger band",
+      });
+      continue;
+    }
+
+    decisions.push({
+      smartAccount: v.smartAccount,
+      nextState: "WATCH",
+      effectiveTrigger7: effTrigger,
+      shouldAct: false,
+      actionId,
+      reason: "Healthy",
+    });
+  }
+
+  return decisions;
+}

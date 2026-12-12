@@ -1,0 +1,35 @@
+language: "en-US"
+early_access: false
+reviews:
+  profile: "assertive"
+  request_changes_workflow: false
+  high_level_summary: true
+  poem: false
+  review_status: true
+  collapse_walkthrough: false
+  auto_review:
+    enabled: true
+    drafts: false
+  path_instructions:
+    - path: "contracts/**"
+      instructions: |
+        Verify Soroban smart contract security invariants:
+        - Zero floating-point arithmetic (f32/f64) anywhere in contracts.
+        - overflow-checks = true in Cargo.toml release profile; checked arithmetic on all token/price products.
+        - Pure oracle getters in dual-oracle-guard and redstone-sep40-adapter must never mutate persistent storage or extend TTL (anti-TTL-griefing K2 #44452).
+        - KyroosPolicy and KyroosProtector must enforce destination locking, cooldowns, caps, and real env.set_auths() test coverage.
+        - Fixed-point math must match packages/math-vectors/vectors.json bit-for-bit.
+    - path: "packages/sdk/**"
+      instructions: |
+        Verify zero Number floating-point math in financial calculations (use BigInt only),
+        exact OpenZeppelin v0.8.0 AuthDigestPreimage key ordering (account, context_rule_ids, signature_payload),
+        and canonical Low-S ECDSA secp256r1 signature normalization.
+    - path: "apps/keeper/**"
+      instructions: |
+        Check dual-RPC round pinning, deterministic action_id idempotency, 400M CPU instruction budget checks,
+        and zero external SaaS dependencies (local SQLite WAL only).
+    - path: "apps/web/**"
+      instructions: |
+        Check zero-SaaS static SPA constraints, BigInt math usage via @kyroos/sdk, and clear TESTNET / non-custodial / non-tax-advice disclosures.
+chat:
+  auto_reply: true

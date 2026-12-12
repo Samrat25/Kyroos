@@ -1,0 +1,12 @@
+[package]
+name = "redstone-sep40-adapter"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+soroban-sdk.workspace = true
+kyroos-common.workspace = true
