@@ -19,7 +19,13 @@ import {
   type OnChainKyroosEvent,
 } from "@kyroos/sdk";
 import type { TranslationDict } from "../i18n";
-import { stellarExpertTxUrl, submitSessionContractCall, type ActiveSession } from "../wallet";
+import {
+  getActivePositionAddress,
+  getActiveSmartAccountAddress,
+  stellarExpertTxUrl,
+  submitSessionContractCall,
+  type ActiveSession,
+} from "../wallet";
 import { BlendPositionPanel } from "./BlendPositionPanel";
 import { PriceBar } from "./PriceBar";
 import type { TxPreviewSpec } from "./TxPreviewModal";
@@ -30,6 +36,8 @@ interface Props {
   snapshot: LiveTestnetSnapshot | null;
   recentEvents: OnChainKyroosEvent[];
   onGoArmRule: () => void;
+  onDeploySmartAccount?: () => void;
+  onDepositXlmFromWallet?: (amountStr?: string) => void;
   onRequestPreview: (spec: TxPreviewSpec) => void;
   onTxSuccess: (msg: string, hash?: string) => void;
 }
@@ -40,10 +48,14 @@ export function ShieldCommandCenter({
   snapshot,
   recentEvents,
   onGoArmRule,
+  onDeploySmartAccount,
+  onDepositXlmFromWallet,
   onRequestPreview,
   onTxSuccess,
 }: Props) {
   const cfg = getTestnetConfig();
+  const activeSa = getActiveSmartAccountAddress(session);
+  const activeAddr = getActivePositionAddress(session);
   const policy = snapshot?.policyState ?? null;
   const triggerHf7 = policy?.triggerHf7 ?? 11_500_000n;
   const targetHf7 = policy?.targetHf7 ?? 13_000_000n;
@@ -89,14 +101,14 @@ export function ShieldCommandCenter({
         : "#6ee7b7";
 
   const latestRescue = recentEvents.find(
-    (e) => e.kind === "PROTECTED" && (!session || e.smartAccount === session.address),
+    (e) => e.kind === "PROTECTED" && (!activeAddr || e.smartAccount === activeAddr),
   );
   const latestRefusal = recentEvents.find(
-    (e) => e.kind === "REFUSED" && (!session || e.smartAccount === session.address),
+    (e) => e.kind === "REFUSED" && (!activeAddr || e.smartAccount === activeAddr),
   );
 
   const handleTogglePause = () => {
-    if (!session || session.kind !== "smart-account" || !policy) return;
+    if (!session || !activeSa || !policy) return;
     const nextPaused = !policy.paused;
     onRequestPreview({
       title: nextPaused ? "Pause Kyroos Auto-Shield" : "Resume Kyroos Auto-Shield",
@@ -108,11 +120,14 @@ export function ShieldCommandCenter({
           : "Re-enables 5-second keeper auto-protection under your saved bounds",
       ],
       bounds: ["Owner-only emergency control — bypasses keepers and oracle freezes"],
-      worstCaseCost: "~0.02 XLM Soroban network fee",
-      rawArgsJson: JSON.stringify({ smart_account: session.address, paused: nextPaused }, null, 2),
+      worstCaseCost:
+        session.kind === "external"
+          ? `~0.02 XLM Soroban fee deducted from Wallet ${session.address.slice(0, 6)}...`
+          : "~0.02 XLM Soroban network fee",
+      rawArgsJson: JSON.stringify({ smart_account: activeSa, paused: nextPaused }, null, 2),
       onConfirm: async () => {
         const res = await submitSessionContractCall(session, cfg.kyroos.kyroosPolicy, "set_paused", [
-          Address.fromString(session.address).toScVal(),
+          Address.fromString(activeSa).toScVal(),
           xdr.ScVal.scvBool(nextPaused),
         ]);
         onTxSuccess(`Shield ${nextPaused ? "paused" : "resumed"} on-chain`, res.hash);
@@ -122,7 +137,7 @@ export function ShieldCommandCenter({
 
   const poolIsOnIce = snapshot?.poolStatus === 3 || snapshot?.poolStatus === 2;
   const bufferUsedUsd = recentEvents
-    .filter((e) => e.kind === "PROTECTED" && (!session || e.smartAccount === session.address))
+    .filter((e) => e.kind === "PROTECTED" && (!activeAddr || e.smartAccount === activeAddr))
     .reduce((acc, e) => acc + Number(e.stage1Repaid7 ?? 0n) / 1e7, 0);
   const avoidedPenaltyUsd = (hasDebt ? metrics.debtUsd * 0.05 : 0) + bufferUsedUsd * 0.05;
 
@@ -204,13 +219,31 @@ export function ShieldCommandCenter({
           </span>
         </div>
 
-        <div style={{ display: "flex", gap: 8 }}>
+        <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+          {session?.kind === "external" && !activeSa && onDeploySmartAccount && (
+            <button
+              className="primary-btn"
+              style={{ minHeight: 34, padding: "4px 12px", fontSize: 12 }}
+              onClick={onDeploySmartAccount}
+            >
+              1. Deploy Smart Account (Wallet Popup)
+            </button>
+          )}
+          {session?.kind === "external" && activeSa && onDepositXlmFromWallet && (
+            <button
+              className="chip-btn compact"
+              onClick={() => onDepositXlmFromWallet("1000")}
+              title="Transfer 1,000 real XLM from your connected wallet to Smart Account"
+            >
+              +1,000 XLM from Wallet
+            </button>
+          )}
           {policy ? (
             <button className="chip-btn compact" onClick={handleTogglePause}>
               {policy.paused ? <Play size={13} /> : <Pause size={13} />} {policy.paused ? "Resume Shield" : "Pause Shield"}
             </button>
           ) : (
-            session?.kind === "smart-account" && (
+            activeSa && (
               <button className="safe-btn" style={{ minHeight: 34, padding: "4px 12px", fontSize: 12 }} onClick={onGoArmRule}>
                 Arm Shield Now
               </button>

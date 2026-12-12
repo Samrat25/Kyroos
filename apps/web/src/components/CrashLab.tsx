@@ -2,7 +2,13 @@ import { useState } from "react";
 import { CheckCircle2, Copy, Database, ExternalLink, Zap } from "lucide-react";
 import { getTestnetConfig } from "@kyroos/sdk";
 import type { TranslationDict } from "../i18n";
-import { stellarExpertContractUrl, stellarExpertTxUrl, triggerKeeperProtectCheck, type ActiveSession } from "../wallet";
+import {
+  getActiveSmartAccountAddress,
+  stellarExpertContractUrl,
+  stellarExpertTxUrl,
+  triggerKeeperProtectCheck,
+  type ActiveSession,
+} from "../wallet";
 import { CrashSimulator } from "./CrashSimulator";
 
 interface Props {
@@ -19,15 +25,16 @@ export function CrashLab({ t, session, onTxSuccess }: Props) {
   const [copiedId, setCopiedId] = useState<string | null>(null);
 
   const runLiveProtectProbe = async () => {
-    if (!session || session.kind !== "smart-account") {
-      setProtectLog("Connect or create a Passkey Smart Account (C...) in the header first.");
+    const activeSa = getActiveSmartAccountAddress(session);
+    if (!activeSa) {
+      setProtectLog("Deploy a Smart Account (C...) via Wallet Popup or Passkey in the header first.");
       return;
     }
     setBusy(true);
     setProtectLog("Running live KyroosProtector::protect() simulation & check via 5s Keeper on Stellar Testnet...");
     setProtectTx(null);
     try {
-      const res = await triggerKeeperProtectCheck(session.address, false);
+      const res = await triggerKeeperProtectCheck(activeSa, false);
       if (res.executed && res.txHash) {
         setProtectTx(res.txHash);
         setProtectLog("Confirmed on Stellar Testnet! Stage 1/2 protection executed.");

@@ -6,6 +6,7 @@ import {
   Keypair,
   Networks,
   Operation,
+  StrKey,
   Transaction,
   TransactionBuilder,
   hash,
@@ -879,6 +880,297 @@ export async function buildExternalContractTxXdr(params: {
     .build();
   const prepared = await server.prepareTransaction(built);
   return prepared.toXDR();
+}
+
+/**
+ * Derives a deterministic 32-byte deploy salt from a connected Stellar wallet (`G...`)
+ * so Kyroos can deterministically compute & rediscover the user's v0.8.0 Smart Account (`C...`).
+ */
+export function deriveKyroosAccountSalt(ownerAddress: string, nonceIndex = 0): Uint8Array {
+  const input = new TextEncoder().encode(`kyroos-sa-v08:${ownerAddress}:${nonceIndex}`);
+  return new Uint8Array(hash(input as never));
+}
+
+/**
+ * Predicts the deterministic Soroban contract ID (`C...`) for `Operation.createCustomContract`.
+ */
+export function predictCustomContractId(
+  deployerAddress: string,
+  salt32: Uint8Array,
+  networkPassphrase = getTestnetConfig().networkPassphrase,
+): string {
+  if (salt32.length !== 32) {
+    throw new Error("salt32 must be 32 bytes");
+  }
+  const networkId = new Uint8Array(hash(new TextEncoder().encode(networkPassphrase) as never));
+  const preimage = xdr.HashIdPreimage.envelopeTypeContractId(
+    new xdr.HashIdPreimageContractId({
+      networkId: networkId as never,
+      contractIdPreimage: xdr.ContractIdPreimage.contractIdPreimageFromAddress(
+        new xdr.ContractIdPreimageFromAddress({
+          address: new Address(deployerAddress).toScAddress(),
+          salt: salt32 as never,
+        }),
+      ),
+    }),
+  );
+  const contractHash = new Uint8Array(hash(preimage.toXDR()));
+  return StrKey.encodeContract(contractHash as never);
+}
+
+/**
+ * Checks whether a Soroban contract instance (`C...`) exists on-chain.
+ */
+export async function isContractDeployed(contractId: string, rpcUrl?: string): Promise<boolean> {
+  const cfg = getTestnetConfig();
+  const server = new rpc.Server(rpcUrl ?? cfg.sorobanRpc);
+  try {
+    const key = xdr.LedgerKey.contractData(
+      new xdr.LedgerKeyContractData({
+        contract: Address.fromString(contractId).toScAddress(),
+        key: xdr.ScVal.scvLedgerKeyContractInstance(),
+        durability: xdr.ContractDataDurability.persistent(),
+      }),
+    );
+    const res = await server.getLedgerEntries(key);
+    return Array.isArray(res.entries) && res.entries.length > 0;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Rediscovers a user's previously deployed Kyroos v0.8.0 Delegated Smart Account (`C...`) on Testnet.
+ */
+export async function discoverDelegatedSmartAccount(
+  ownerAddress: string,
+  rpcUrl?: string,
+): Promise<string | null> {
+  for (let i = 0; i < 3; i++) {
+    const salt = deriveKyroosAccountSalt(ownerAddress, i);
+    const predicted = predictCustomContractId(ownerAddress, salt);
+    if (await isContractDeployed(predicted, rpcUrl)) {
+      return predicted;
+    }
+  }
+  return null;
+}
+
+/**
+ * Builds an unsigned `createCustomContract` XDR deploying an OpenZeppelin `stellar-accounts v0.8.0`
+ * Smart Account (`C...`) authorized by `Signer::Delegated(ownerAddress)` (and optionally an extra Passkey).
+ * Signing this once in Freighter/Varial/Lobstr deducts real XLM fees from `ownerAddress`.
+ */
+export async function buildDelegatedSmartAccountDeployXdr(params: {
+  ownerAddress: string;
+  extraPasskey?: { publicKey65: Uint8Array; credentialId: string };
+  saltBytes?: Uint8Array;
+  nonceIndex?: number;
+  rpcUrl?: string;
+}): Promise<{ xdr: string; predictedContractId: string; estimatedFeeXlm7: bigint }> {
+  const cfg = getTestnetConfig();
+  const server = new rpc.Server(params.rpcUrl ?? cfg.sorobanRpc);
+  const salt = params.saltBytes ?? deriveKyroosAccountSalt(params.ownerAddress, params.nonceIndex ?? 0);
+  const predictedContractId = predictCustomContractId(params.ownerAddress, salt, cfg.networkPassphrase);
+  const wasmHash = hexToBytes(cfg.ozSmartAccountV080.wasmHash);
+
+  const signers: xdr.ScVal[] = [encodeSignerDelegated(params.ownerAddress)];
+  if (params.extraPasskey) {
+    const keyData = buildWebAuthnKeyData(params.extraPasskey.publicKey65, params.extraPasskey.credentialId);
+    signers.push(encodeSignerExternal(cfg.ozSmartAccountV080.webauthnVerifier, keyData));
+  }
+
+  const acc = await server.getAccount(params.ownerAddress);
+  const deployTx = new TransactionBuilder(acc, {
+    fee: String(Number(BASE_FEE) * 200),
+    networkPassphrase: cfg.networkPassphrase,
+  })
+    .addOperation(
+      Operation.createCustomContract({
+        address: new Address(params.ownerAddress),
+        wasmHash: wasmHash as never,
+        salt: salt as never,
+        constructorArgs: [xdr.ScVal.scvVec(signers), xdr.ScVal.scvMap([])],
+      }),
+    )
+    .setTimeout(90)
+    .build();
+
+  const prepared = await server.prepareTransaction(deployTx);
+  return {
+    xdr: prepared.toXDR(),
+    predictedContractId,
+    estimatedFeeXlm7: BigInt(prepared.fee),
+  };
+}
+
+/**
+ * Builds an unsigned XLM SAC `transfer` XDR moving real XLM from `ownerAddress` (`G...`)
+ * into `smartAccountId` (`C...`), deducting both the XLM amount and network fee on wallet approval.
+ */
+export async function buildDepositXlmToSmartAccountXdr(params: {
+  ownerAddress: string;
+  smartAccountId: string;
+  amountXlm7: bigint;
+  rpcUrl?: string;
+}): Promise<{ xdr: string; estimatedFeeXlm7: bigint }> {
+  if (params.amountXlm7 <= 0n) {
+    throw new Error("Deposit amount must be positive");
+  }
+  const cfg = getTestnetConfig();
+  const server = new rpc.Server(params.rpcUrl ?? cfg.sorobanRpc);
+  const acc = await server.getAccount(params.ownerAddress);
+  const built = new TransactionBuilder(acc, {
+    fee: String(Number(BASE_FEE) * 150),
+    networkPassphrase: cfg.networkPassphrase,
+  })
+    .addOperation(
+      new Contract(cfg.tokens.xlmSac).call(
+        "transfer",
+        Address.fromString(params.ownerAddress).toScVal(),
+        Address.fromString(params.smartAccountId).toScVal(),
+        nativeToScVal(params.amountXlm7, { type: "i128" }),
+      ),
+    )
+    .setTimeout(90)
+    .build();
+
+  const prepared = await server.prepareTransaction(built);
+  return {
+    xdr: prepared.toXDR(),
+    estimatedFeeXlm7: BigInt(prepared.fee),
+  };
+}
+
+/**
+ * Builds a single-popup unsigned XDR calling `contractId::method(args)` where `smartAccountId` (`C...`)
+ * authorizes via `Signer::Delegated(ownerAddress)` + `SorobanCredentials::SourceAccount` on `__check_auth(preimage)`.
+ * One `StellarWalletsKit.signTransaction()` signs the transaction and deducts real XLM fees from `ownerAddress`.
+ */
+export async function buildDelegatedSmartAccountCallXdr(params: {
+  ownerAddress: string;
+  smartAccountId: string;
+  contractId: string;
+  method: string;
+  args: xdr.ScVal[];
+  contextRuleId?: number;
+  rpcUrl?: string;
+}): Promise<{ xdr: string; estimatedFeeXlm7: bigint }> {
+  const cfg = getTestnetConfig();
+  const server = new rpc.Server(params.rpcUrl ?? cfg.sorobanRpc);
+  const acc = await server.getAccount(params.ownerAddress);
+  const callOp = new Contract(params.contractId).call(params.method, ...params.args);
+  const built = new TransactionBuilder(acc, {
+    fee: String(Number(BASE_FEE) * 350),
+    networkPassphrase: cfg.networkPassphrase,
+  })
+    .addOperation(callOp)
+    .setTimeout(90)
+    .build();
+
+  const sim = await server.simulateTransaction(built);
+  if (!rpc.Api.isSimulationSuccess(sim)) {
+    const errText = rpc.Api.isSimulationError(sim) ? sim.error : "Simulation failed";
+    throw new Error(`${params.method} simulation failed: ${errText}`);
+  }
+
+  const ruleId = params.contextRuleId ?? 0;
+  const networkId = new Uint8Array(hash(new TextEncoder().encode(cfg.networkPassphrase) as never));
+  const expLedger = sim.latestLedger + 120;
+  const delegatedSigner = encodeSignerDelegated(params.ownerAddress);
+  const rawAuth = sim.result?.auth ?? [];
+  const finalAuth: xdr.SorobanAuthorizationEntry[] = [];
+  const extraSrcEntries: xdr.SorobanAuthorizationEntry[] = [];
+
+  for (const entry of rawAuth) {
+    if (entry.credentials().switch().name !== "sorobanCredentialsAddress") {
+      finalAuth.push(entry);
+      continue;
+    }
+    const addrCreds = entry.credentials().address();
+    const addrStr = Address.fromScAddress(addrCreds.address()).toString();
+    if (addrStr !== params.smartAccountId) {
+      finalAuth.push(entry);
+      continue;
+    }
+
+    const ruleIds: number[] = [];
+    const walk = (inv: xdr.SorobanAuthorizedInvocation) => {
+      ruleIds.push(ruleId);
+      for (const sub of inv.subInvocations()) {
+        walk(sub);
+      }
+    };
+    walk(entry.rootInvocation());
+
+    const preimage = xdr.HashIdPreimage.envelopeTypeSorobanAuthorization(
+      new xdr.HashIdPreimageSorobanAuthorization({
+        networkId: networkId as never,
+        nonce: addrCreds.nonce(),
+        signatureExpirationLedger: expLedger,
+        invocation: entry.rootInvocation(),
+      }),
+    );
+    const sigPayload = new Uint8Array(hash(preimage.toXDR()));
+
+    const authDigestPreimageSc = sortedScvMap([
+      { key: xdr.ScVal.scvSymbol("account"), val: Address.fromString(params.smartAccountId).toScVal() },
+      {
+        key: xdr.ScVal.scvSymbol("context_rule_ids"),
+        val: xdr.ScVal.scvVec(ruleIds.map((id) => xdr.ScVal.scvU32(id))),
+      },
+      { key: xdr.ScVal.scvSymbol("signature_payload"), val: xdr.ScVal.scvBytes(sigPayload) },
+    ]);
+
+    const updatedCreds = new xdr.SorobanAddressCredentials({
+      address: addrCreds.address(),
+      nonce: addrCreds.nonce(),
+      signatureExpirationLedger: expLedger,
+      signature: encodeAuthPayloadV08(ruleIds, [
+        { signer: delegatedSigner, sigData: xdr.ScVal.scvBytes(new Uint8Array(0)) },
+      ]),
+    });
+
+    finalAuth.push(
+      new xdr.SorobanAuthorizationEntry({
+        credentials: xdr.SorobanCredentials.sorobanCredentialsAddress(updatedCreds),
+        rootInvocation: entry.rootInvocation(),
+      }),
+    );
+
+    extraSrcEntries.push(
+      new xdr.SorobanAuthorizationEntry({
+        credentials: xdr.SorobanCredentials.sorobanCredentialsSourceAccount(),
+        rootInvocation: new xdr.SorobanAuthorizedInvocation({
+          function: xdr.SorobanAuthorizedFunction.sorobanAuthorizedFunctionTypeContractFn(
+            new xdr.InvokeContractArgs({
+              contractAddress: Address.fromString(params.smartAccountId).toScAddress(),
+              functionName: "__check_auth",
+              args: [authDigestPreimageSc],
+            }),
+          ),
+          subInvocations: [],
+        }),
+      }),
+    );
+  }
+
+  finalAuth.push(...extraSrcEntries);
+
+  const func = (built.operations[0] as Operation.InvokeHostFunction).func;
+  const txWithAuth = new TransactionBuilder(await server.getAccount(params.ownerAddress), {
+    fee: String(Number(BASE_FEE) * 450),
+    networkPassphrase: cfg.networkPassphrase,
+  })
+    .addOperation(Operation.invokeHostFunction({ func, auth: finalAuth }))
+    .setTimeout(90)
+    .build();
+
+  const prepared = await server.prepareTransaction(txWithAuth);
+  return {
+    xdr: prepared.toXDR(),
+    estimatedFeeXlm7: BigInt(prepared.fee),
+  };
 }
 
 /**

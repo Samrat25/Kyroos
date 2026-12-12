@@ -10,6 +10,7 @@ import {
   type LiveTestnetSnapshot,
 } from "@kyroos/sdk";
 import {
+  getActiveSmartAccountAddress,
   registerAccountWithKeeper,
   stellarExpertTxUrl,
   submitSessionContractCall,
@@ -32,6 +33,7 @@ interface Props {
   signLabel: string;
   session: ActiveSession;
   snapshot: LiveTestnetSnapshot | null;
+  onDeploySmartAccount?: () => void;
   onRequestPreview: (spec: TxPreviewSpec) => void;
   onTxSuccess: (msg: string, hash?: string) => void;
 }
@@ -41,15 +43,15 @@ export function ArmShieldCard({
   signLabel,
   session,
   snapshot,
+  onDeploySmartAccount,
   onRequestPreview,
   onTxSuccess,
 }: Props) {
   const cfg = getTestnetConfig();
+  const activeSa = getActiveSmartAccountAddress(session);
   const [preset, setPreset] = useState<Preset>("balanced");
   const [showAdvanced, setShowAdvanced] = useState(false);
-  const [smartAccount, setSmartAccount] = useState(
-    session?.kind === "smart-account" ? session.address : "",
-  );
+  const [smartAccount, setSmartAccount] = useState(activeSa ?? "");
   const [triggerHf, setTriggerHf] = useState("1.15");
   const [targetHf, setTargetHf] = useState("1.30");
   const [stage2Enabled, setStage2Enabled] = useState(true);
@@ -60,10 +62,10 @@ export function ArmShieldCard({
   const [lastTxHash, setLastTxHash] = useState<string | null>(null);
 
   useEffect(() => {
-    if (session?.kind === "smart-account") {
-      setSmartAccount(session.address);
+    if (activeSa) {
+      setSmartAccount(activeSa);
     }
-  }, [session]);
+  }, [activeSa]);
 
   const applyPreset = (p: Preset) => {
     setPreset(p);
@@ -108,7 +110,7 @@ export function ArmShieldCard({
   }, [snapshot, draft.triggerHf7]);
 
   const handleArmWithPreview = () => {
-    if (!session || session.kind !== "smart-account" || errors.length > 0) return;
+    if (!session || !activeSa || errors.length > 0) return;
 
     const encodedParams = encodeKyroosAccountParams({
       protector: cfg.kyroos.kyroosProtector,
@@ -141,10 +143,14 @@ export function ArmShieldCard({
         "Requires Reflector + RedStone dual-oracle agreement before every execution",
         "0% upfront protocol fee · You keep sole Pause & Exit control",
       ],
-      worstCaseCost: `~0.04 XLM network gas${stage2Enabled ? ` + max ${(Number(draft.maxCostBps) / 100).toFixed(2)}% DEX slippage if Stage 2 fires` : ""}`,
+      worstCaseCost:
+        session.kind === "external"
+          ? `~0.04 XLM gas deducted from Wallet ${session.address.slice(0, 6)}...${stage2Enabled ? ` + max ${(Number(draft.maxCostBps) / 100).toFixed(2)}% DEX slippage if Stage 2 fires` : ""}`
+          : `~0.04 XLM network gas${stage2Enabled ? ` + max ${(Number(draft.maxCostBps) / 100).toFixed(2)}% DEX slippage if Stage 2 fires` : ""}`,
       rawArgsJson: JSON.stringify(
         {
-          smart_account: session.address,
+          smart_account: activeSa,
+          signer: session.kind === "external" ? `Delegated(${session.address})` : "WebAuthn Passkey",
           protector: cfg.kyroos.kyroosProtector,
           blend_pool: cfg.blendV2.pool,
           swap_adapter: cfg.kyroos.swapAdapter,
@@ -160,10 +166,13 @@ export function ArmShieldCard({
       ),
       onConfirm: async () => {
         const res = await submitSessionContractCall(session, cfg.kyroos.kyroosProtector, "activate_policy", [
-          Address.fromString(session.address).toScVal(),
+          Address.fromString(activeSa).toScVal(),
           encodedParams,
         ]);
-        await registerAccountWithKeeper(session.address, "WebAuthn Shield");
+        await registerAccountWithKeeper(
+          activeSa,
+          session.kind === "external" ? `Wallet SA (${session.address.slice(0, 6)})` : "WebAuthn Shield",
+        );
         setLastTxHash(res.hash);
         onTxSuccess(`Kyroos Shield armed on-chain (Rule #${String(res.returnValue ?? "1")})`, res.hash);
       },
@@ -316,10 +325,22 @@ export function ArmShieldCard({
           <label>Smart Account (C... v0.8.0)</label>
           <input
             value={smartAccount}
-            placeholder="Create Passkey Smart Account in top bar..."
+            placeholder="Deploy Smart Account or create Passkey vault in header..."
             onChange={(e) => setSmartAccount(e.target.value)}
           />
         </div>
+
+        {session?.kind === "external" && !activeSa && onDeploySmartAccount && (
+          <div className="live-strip banner-warn" style={{ marginBottom: 12 }}>
+            <span>
+              Your connected wallet (<strong>{session.address.slice(0, 6)}...</strong>) needs a non-custodial v0.8.0
+              Smart Account before arming autonomous Keeper protection.
+            </span>
+            <button className="primary-btn" style={{ minHeight: 34, padding: "4px 12px" }} onClick={onDeploySmartAccount}>
+              Deploy Smart Account (Wallet Popup)
+            </button>
+          </div>
+        )}
 
         {errors.length > 0 && (
           <div style={{ color: "#fca5a5", fontSize: 12, marginBottom: 10 }}>{errors.join(" · ")}</div>
@@ -327,11 +348,11 @@ export function ArmShieldCard({
 
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 10 }}>
           <span style={{ fontSize: 12, color: "var(--muted)" }}>
-            Review exact XDR & hard bounds in plain English before signing.
+            Review exact XDR &amp; hard bounds in plain English before signing.
           </span>
           <button
             className="safe-btn"
-            disabled={errors.length > 0 || session?.kind !== "smart-account"}
+            disabled={errors.length > 0 || !activeSa}
             onClick={handleArmWithPreview}
           >
             <ShieldCheck size={16} /> Preview &amp; Arm Shield ({signLabel})

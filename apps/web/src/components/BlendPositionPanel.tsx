@@ -8,7 +8,12 @@ import {
   getTestnetConfig,
   type LiveTestnetSnapshot,
 } from "@kyroos/sdk";
-import { stellarExpertTxUrl, submitSessionContractCall, type ActiveSession } from "../wallet";
+import {
+  getActivePositionAddress,
+  stellarExpertTxUrl,
+  submitSessionContractCall,
+  type ActiveSession,
+} from "../wallet";
 import type { TxPreviewSpec } from "./TxPreviewModal";
 
 function parseFixed7(value: string): bigint {
@@ -28,6 +33,7 @@ interface Props {
 
 export function BlendPositionPanel({ session, snapshot, onRequestPreview, onTxSuccess }: Props) {
   const cfg = getTestnetConfig();
+  const targetAddr = getActivePositionAddress(session);
   const [supplyXlm, setSupplyXlm] = useState("2500");
   const [borrowUsdc, setBorrowUsdc] = useState("150");
   const [swapXlm, setSwapXlm] = useState("100");
@@ -63,7 +69,7 @@ export function BlendPositionPanel({ session, snapshot, onRequestPreview, onTxSu
   };
 
   const handleOpenPosition = () => {
-    if (!session) return;
+    if (!session || !targetAddr) return;
     const col7 = parseFixed7(supplyXlm);
     const debt7 = parseFixed7(borrowUsdc);
     if (col7 <= 0n && debt7 <= 0n) return;
@@ -72,14 +78,14 @@ export function BlendPositionPanel({ session, snapshot, onRequestPreview, onTxSu
     const reqs: Array<{ address: string; amount7: bigint; requestType: 2 | 4 }> = [];
     if (col7 > 0n) reqs.push({ address: cfg.tokens.xlmSac, amount7: col7, requestType: 2 });
     if (debt7 > 0n) reqs.push({ address: cfg.tokens.blendUsdc, amount7: debt7, requestType: 4 });
-    const userVal = Address.fromString(session.address).toScVal();
+    const userVal = Address.fromString(targetAddr).toScVal();
 
     onRequestPreview({
       title: "Blend TestnetV2: Supply XLM & Borrow USDC",
       contractId: cfg.blendV2.pool,
       method: "submit",
       summaryLines: [
-        `Supply ${supplyXlm} XLM collateral to Blend TestnetV2`,
+        `Supply ${supplyXlm} XLM collateral to Blend TestnetV2 from ${targetAddr.slice(0, 6)}...`,
         `Borrow ${borrowUsdc} Blend USDC into your account (acts as Stage 1 Emergency Cash Buffer)`,
         `Projected Safety Score after tx: ${previewHf7 ? formatFixed7(previewHf7, 2) : "∞"}`,
       ],
@@ -87,8 +93,11 @@ export function BlendPositionPanel({ session, snapshot, onRequestPreview, onTxSu
         "Direct pool.submit(you, you, you, requests) — non-custodial ownership stays with your account",
         "Borrowed USDC stays in your own Smart Account until repaid",
       ],
-      worstCaseCost: "~0.02 XLM Soroban network fee",
-      rawArgsJson: JSON.stringify({ account: session.address, requests: reqs.map((r) => ({ ...r, amount7: r.amount7.toString() })) }, null, 2),
+      worstCaseCost:
+        session.kind === "external"
+          ? `~0.02 XLM Soroban fee deducted from Wallet ${session.address.slice(0, 6)}...`
+          : "~0.02 XLM Soroban network fee",
+      rawArgsJson: JSON.stringify({ account: targetAddr, requests: reqs.map((r) => ({ ...r, amount7: r.amount7.toString() })) }, null, 2),
       onConfirm: async () => {
         try {
           const res = await submitSessionContractCall(session, cfg.blendV2.pool, "submit", [
@@ -108,7 +117,7 @@ export function BlendPositionPanel({ session, snapshot, onRequestPreview, onTxSu
   };
 
   const handleSwapXlmToUsdc = () => {
-    if (!session) return;
+    if (!session || !targetAddr) return;
     const in7 = parseFixed7(swapXlm);
     if (in7 <= 0n) return;
     setErrorMsg(null);
@@ -125,12 +134,15 @@ export function BlendPositionPanel({ session, snapshot, onRequestPreview, onTxSu
         "Enforces balance-delta output verification back to your account",
         "Never grants unlimited allowance to third-party routers",
       ],
-      worstCaseCost: "~0.02 XLM Soroban network fee + AMM pool spread",
-      rawArgsJson: JSON.stringify({ user: session.address, token_in: "XLM", token_out: "Blend USDC", amount_in: in7.toString() }, null, 2),
+      worstCaseCost:
+        session.kind === "external"
+          ? `~0.02 XLM Soroban fee deducted from Wallet ${session.address.slice(0, 6)}... + AMM pool spread`
+          : "~0.02 XLM Soroban network fee + AMM pool spread",
+      rawArgsJson: JSON.stringify({ user: targetAddr, token_in: "XLM", token_out: "Blend USDC", amount_in: in7.toString() }, null, 2),
       onConfirm: async () => {
         const deadline = Math.floor(Date.now() / 1000) + 300;
         const res = await submitSessionContractCall(session, cfg.kyroos.swapAdapter, "swap_exact_in", [
-          Address.fromString(session.address).toScVal(),
+          Address.fromString(targetAddr).toScVal(),
           Address.fromString(cfg.tokens.xlmSac).toScVal(),
           Address.fromString(cfg.tokens.blendUsdc).toScVal(),
           nativeToScVal(in7, { type: "i128" }),
@@ -144,20 +156,23 @@ export function BlendPositionPanel({ session, snapshot, onRequestPreview, onTxSu
   };
 
   const handleRepay = () => {
-    if (!session) return;
+    if (!session || !targetAddr) return;
     const amt7 = parseFixed7(repayUsdc);
     if (amt7 <= 0n) return;
     setErrorMsg(null);
-    const userVal = Address.fromString(session.address).toScVal();
+    const userVal = Address.fromString(targetAddr).toScVal();
 
     onRequestPreview({
       title: "Manual Debt Repay on Blend V2",
       contractId: cfg.blendV2.pool,
       method: "submit",
-      summaryLines: [`Repay ${repayUsdc} Blend USDC debt from your Emergency Cash Buffer`],
+      summaryLines: [`Repay ${repayUsdc} Blend USDC debt from ${targetAddr.slice(0, 6)}... Emergency Cash Buffer`],
       bounds: ["Direct owner escape action — works even if DualOracleGuard is halted or pool is On Ice"],
-      worstCaseCost: "~0.02 XLM network fee",
-      rawArgsJson: JSON.stringify({ account: session.address, repay_usdc_7: amt7.toString() }, null, 2),
+      worstCaseCost:
+        session.kind === "external"
+          ? `~0.02 XLM fee deducted from Wallet ${session.address.slice(0, 6)}...`
+          : "~0.02 XLM network fee",
+      rawArgsJson: JSON.stringify({ account: targetAddr, repay_usdc_7: amt7.toString() }, null, 2),
       onConfirm: async () => {
         const res = await submitSessionContractCall(session, cfg.blendV2.pool, "submit", [
           userVal,
@@ -172,7 +187,7 @@ export function BlendPositionPanel({ session, snapshot, onRequestPreview, onTxSu
   };
 
   const handleExitNow = () => {
-    if (!session || !snapshot || (snapshot.debtUsdc7 <= 0n && snapshot.collateralXlm7 <= 0n)) return;
+    if (!session || !targetAddr || !snapshot || (snapshot.debtUsdc7 <= 0n && snapshot.collateralXlm7 <= 0n)) return;
     setErrorMsg(null);
     const reqs: Array<{ address: string; amount7: bigint; requestType: 3 | 5 }> = [];
     const repayAmt = snapshot.debtUsdc7 > 0n
@@ -192,7 +207,7 @@ export function BlendPositionPanel({ session, snapshot, onRequestPreview, onTxSu
       return;
     }
 
-    const userVal = Address.fromString(session.address).toScVal();
+    const userVal = Address.fromString(targetAddr).toScVal();
     onRequestPreview({
       title: "Owner Emergency Exit (Repay & Unwind)",
       contractId: cfg.blendV2.pool,
@@ -202,7 +217,10 @@ export function BlendPositionPanel({ session, snapshot, onRequestPreview, onTxSu
         withdrawAmt > 0n ? `Withdraw ${(Number(withdrawAmt) / 1e7).toFixed(2)} XLM back to your account` : "Debt remains after partial repay; repay full debt to unlock all collateral",
       ],
       bounds: ["Bypasses keeper & oracle pauses — owner-only escape hatch always unlocked"],
-      worstCaseCost: "~0.03 XLM network fee",
+      worstCaseCost:
+        session.kind === "external"
+          ? `~0.03 XLM fee deducted from Wallet ${session.address.slice(0, 6)}...`
+          : "~0.03 XLM network fee",
       rawArgsJson: JSON.stringify(reqs.map((r) => ({ ...r, amount7: r.amount7.toString() })), null, 2),
       onConfirm: async () => {
         const res = await submitSessionContractCall(session, cfg.blendV2.pool, "submit", [

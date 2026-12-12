@@ -4,12 +4,15 @@ import { Keypair } from "@stellar/stellar-sdk";
 import {
   buildScheduleVdaCsv,
   computePositionThresholds,
+  deriveKyroosAccountSalt,
   encodeAuthPayloadV08,
   encodeBlendRequests,
   encodeKyroosAccountParams,
   encodeProtectParams,
+  encodeSignerDelegated,
   extractUncompressedP256FromSpki,
   getTestnetConfig,
+  predictCustomContractId,
 } from "../dist/index.js";
 
 test("getTestnetConfig loads pinned Kyroos Testnet deployment IDs", () => {
@@ -107,4 +110,23 @@ test("computePositionThresholds and buildScheduleVdaCsv derive real liquidation/
   ]);
   assert.ok(csv.includes("Non-Swap Debt Repay (No VDA Swap Disposal)"));
   assert.ok(csv.includes("46.03"));
+});
+
+test("deriveKyroosAccountSalt, predictCustomContractId, and encodeSignerDelegated are deterministic", () => {
+  const owner = Keypair.random().publicKey();
+  const salt0 = deriveKyroosAccountSalt(owner, 0);
+  const salt1 = deriveKyroosAccountSalt(owner, 1);
+  assert.equal(salt0.length, 32);
+  assert.equal(salt1.length, 32);
+  assert.notDeepEqual(salt0, salt1);
+
+  const predictedA = predictCustomContractId(owner, salt0);
+  const predictedB = predictCustomContractId(owner, salt0);
+  const predictedDiff = predictCustomContractId(owner, salt1);
+  assert.ok(predictedA.startsWith("C"));
+  assert.equal(predictedA, predictedB);
+  assert.notEqual(predictedA, predictedDiff);
+
+  const delegated = encodeSignerDelegated(owner);
+  assert.equal(delegated.vec()[0].sym().toString(), "Delegated");
 });

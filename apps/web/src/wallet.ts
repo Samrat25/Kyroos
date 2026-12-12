@@ -9,11 +9,16 @@ import { Networks } from "@creit-tech/stellar-wallets-kit/types";
 import { TransactionBuilder, rpc, type xdr } from "@stellar/stellar-sdk";
 import {
   BrowserWebAuthnAdapter,
+  buildDelegatedSmartAccountCallXdr,
+  buildDelegatedSmartAccountDeployXdr,
+  buildDepositXlmToSmartAccountXdr,
   buildExternalContractTxXdr,
   deployAndFundPasskeySmartAccount,
+  discoverDelegatedSmartAccount,
   executeSmartAccountContractCall,
   fundViaFriendbot,
   getTestnetConfig,
+  isContractDeployed,
   submitAndPoll,
 } from "@kyroos/sdk";
 
@@ -27,13 +32,45 @@ export interface PasskeySession {
 export interface ExternalWalletSession {
   kind: "external";
   address: string;
+  linkedSmartAccount?: string;
   walletName?: string;
 }
 
 export type ActiveSession = PasskeySession | ExternalWalletSession | null;
 
 const STORAGE_KEY = "kyroos.testnet.session.v1";
+const OWNER_SA_PREFIX = "kyroos.testnet.sa-owner.v1:";
 const KEEPER_URL = (import.meta.env.VITE_KEEPER_URL as string | undefined) ?? "http://127.0.0.1:8787";
+
+export function getActiveSmartAccountAddress(session: ActiveSession): string | null {
+  if (!session) return null;
+  if (session.kind === "smart-account") return session.address;
+  return session.linkedSmartAccount ?? null;
+}
+
+export function getActivePositionAddress(session: ActiveSession): string | null {
+  if (!session) return null;
+  if (session.kind === "smart-account") return session.address;
+  return session.linkedSmartAccount ?? session.address;
+}
+
+function getSavedOwnerSmartAccount(ownerAddress: string): string | null {
+  if (typeof localStorage === "undefined") return null;
+  try {
+    return localStorage.getItem(`${OWNER_SA_PREFIX}${ownerAddress}`);
+  } catch {
+    return null;
+  }
+}
+
+function setSavedOwnerSmartAccount(ownerAddress: string, contractId: string): void {
+  if (typeof localStorage === "undefined") return;
+  try {
+    localStorage.setItem(`${OWNER_SA_PREFIX}${ownerAddress}`, contractId);
+  } catch {
+    // ignore storage errors
+  }
+}
 
 let kitInitialized = false;
 
@@ -116,12 +153,123 @@ export async function connectExternalStellarWallet(): Promise<ExternalWalletSess
   } catch (err) {
     if (err instanceof Error && err.message.includes("Testnet")) throw err;
   }
+  const savedSa = getSavedOwnerSmartAccount(result.address);
+  let linkedSmartAccount: string | undefined;
+  if (savedSa && (await isContractDeployed(savedSa))) {
+    linkedSmartAccount = savedSa;
+  } else {
+    const discovered = await discoverDelegatedSmartAccount(result.address).catch(() => null);
+    if (discovered) {
+      linkedSmartAccount = discovered;
+      setSavedOwnerSmartAccount(result.address, discovered);
+    }
+  }
   const session: ExternalWalletSession = {
     kind: "external",
     address: result.address,
+    ...(linkedSmartAccount ? { linkedSmartAccount } : {}),
   };
   saveSession(session);
+  if (linkedSmartAccount) {
+    void registerAccountWithKeeper(linkedSmartAccount, `Wallet SA (${result.address.slice(0, 6)})`);
+  }
   return session;
+}
+
+export async function deployLinkedSmartAccountWithWallet(session: ExternalWalletSession): Promise<{
+  session: ExternalWalletSession;
+  contractId: string;
+  txHash: string;
+  feePaidXlm7: bigint;
+}> {
+  ensureWalletKit();
+  const cfg = getTestnetConfig();
+
+  // Pick next undeployed deterministic salt index if default index is taken
+  let nonceIndex = 0;
+  let prepDeploy = await buildDelegatedSmartAccountDeployXdr({
+    ownerAddress: session.address,
+    nonceIndex,
+  });
+  while (await isContractDeployed(prepDeploy.predictedContractId)) {
+    // Wait: if already deployed and owned by this user, link it directly instead of failing deploy!
+    if (nonceIndex === 0 && !session.linkedSmartAccount) {
+      setSavedOwnerSmartAccount(session.address, prepDeploy.predictedContractId);
+      const linked: ExternalWalletSession = { ...session, linkedSmartAccount: prepDeploy.predictedContractId };
+      saveSession(linked);
+      void registerAccountWithKeeper(prepDeploy.predictedContractId, `Wallet SA (${session.address.slice(0, 6)})`);
+      return { session: linked, contractId: prepDeploy.predictedContractId, txHash: "already-deployed", feePaidXlm7: 0n };
+    }
+    nonceIndex += 1;
+    prepDeploy = await buildDelegatedSmartAccountDeployXdr({
+      ownerAddress: session.address,
+      nonceIndex,
+    });
+  }
+
+  const { signedTxXdr } = await StellarWalletsKit.signTransaction(prepDeploy.xdr, {
+    networkPassphrase: cfg.networkPassphrase,
+    address: session.address,
+  });
+  const server = new rpc.Server(cfg.sorobanRpc);
+  const parsed = TransactionBuilder.fromXDR(signedTxXdr, cfg.networkPassphrase);
+  const res = await submitAndPoll(server, parsed as never);
+  const contractId =
+    typeof res.returnValue === "string" && res.returnValue.startsWith("C")
+      ? res.returnValue
+      : prepDeploy.predictedContractId;
+
+  const updated: ExternalWalletSession = {
+    ...session,
+    linkedSmartAccount: contractId,
+  };
+  saveSession(updated);
+  setSavedOwnerSmartAccount(session.address, contractId);
+  void registerAccountWithKeeper(contractId, `Wallet SA (${session.address.slice(0, 6)})`);
+  return {
+    session: updated,
+    contractId,
+    txHash: res.hash,
+    feePaidXlm7: prepDeploy.estimatedFeeXlm7,
+  };
+}
+
+export async function depositXlmToSmartAccountWithWallet(
+  ownerAddress: string,
+  smartAccountId: string,
+  amountXlm7: bigint,
+): Promise<{ hash: string; feePaidXlm7: bigint }> {
+  ensureWalletKit();
+  const cfg = getTestnetConfig();
+  const { xdr: xdrStr, estimatedFeeXlm7 } = await buildDepositXlmToSmartAccountXdr({
+    ownerAddress,
+    smartAccountId,
+    amountXlm7,
+  });
+  const { signedTxXdr } = await StellarWalletsKit.signTransaction(xdrStr, {
+    networkPassphrase: cfg.networkPassphrase,
+    address: ownerAddress,
+  });
+  const server = new rpc.Server(cfg.sorobanRpc);
+  const parsed = TransactionBuilder.fromXDR(signedTxXdr, cfg.networkPassphrase);
+  const res = await submitAndPoll(server, parsed as never);
+  return { hash: res.hash, feePaidXlm7: estimatedFeeXlm7 };
+}
+
+export async function fetchHorizonNativeBalance7(address: string): Promise<bigint> {
+  if (!address.startsWith("G")) return 0n;
+  const cfg = getTestnetConfig();
+  try {
+    const res = await fetch(`${cfg.horizon}/accounts/${address}`);
+    if (!res.ok) return 0n;
+    const data = (await res.json()) as { balances?: Array<{ asset_type?: string; balance?: string }> };
+    const nat = data.balances?.find((b) => b.asset_type === "native")?.balance ?? "0";
+    const [whole = "0", frac = ""] = nat.split(".");
+    const padded = (frac + "0000000").slice(0, 7);
+    return BigInt(whole) * 10_000_000n + BigInt(padded);
+  } catch {
+    return 0n;
+  }
 }
 
 export async function disconnectWallet(): Promise<void> {
@@ -196,12 +344,22 @@ export async function submitSessionContractCall(
   }
 
   ensureWalletKit();
-  const xdrStr = await buildExternalContractTxXdr({
-    sourceAccount: session.address,
-    contractId,
-    method,
-    args,
-  });
+  const xdrStr = session.linkedSmartAccount
+    ? (
+        await buildDelegatedSmartAccountCallXdr({
+          ownerAddress: session.address,
+          smartAccountId: session.linkedSmartAccount,
+          contractId,
+          method,
+          args,
+        })
+      ).xdr
+    : await buildExternalContractTxXdr({
+        sourceAccount: session.address,
+        contractId,
+        method,
+        args,
+      });
   const { signedTxXdr } = await StellarWalletsKit.signTransaction(xdrStr, {
     networkPassphrase: cfg.networkPassphrase,
     address: session.address,
