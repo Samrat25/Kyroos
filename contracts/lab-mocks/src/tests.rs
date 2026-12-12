@@ -76,6 +76,7 @@ fn setup_fixture<'a>() -> TestFixture<'a> {
     feeds.set(usdc.clone(), String::from_str(&e, "USDC"));
     let redstone_sep40 = e.register(RedStoneSep40Adapter, (redstone_raw.clone(), 8u32, feeds));
 
+    let aliases: Map<Address, Asset> = Map::new(&e);
     let oracle_guard = e.register(
         DualOracleGuard,
         (
@@ -84,6 +85,7 @@ fn setup_fixture<'a>() -> TestFixture<'a> {
             600u64,
             200i128,
             3u32,
+            aliases,
         ),
     );
 
@@ -357,6 +359,8 @@ fn real_auth_stage1_reserve_first_zero_signer_policy_succeeds() {
         context_rule_id: f.rule_protector,
         max_rounds: 5,
         est_cost_bps: 50,
+        stage1_hint_7: 0,
+        stage2_sell_hint_7: 0,
     };
 
     // Build expected auth tree for Stage 1 Reserve-First Repay:
@@ -461,6 +465,8 @@ fn regression_blend_on_ice_status3_mode_b_succeeds_while_flash_loan_reverts() {
             context_rule_id: f.rule_protector,
             max_rounds: 5,
             est_cost_bps: 50,
+            stage1_hint_7: 0,
+            stage2_sell_hint_7: 0,
         },
     );
     assert!(res.stage1_repaid == 10_000_000_000);
@@ -615,6 +621,8 @@ fn regression_duplicate_action_id_and_cooldown_blocked() {
             context_rule_id: f.rule_protector,
             max_rounds: 5,
             est_cost_bps: 50,
+            stage1_hint_7: 0,
+            stage2_sell_hint_7: 0,
         },
     );
 
@@ -626,6 +634,8 @@ fn regression_duplicate_action_id_and_cooldown_blocked() {
             context_rule_id: f.rule_protector,
             max_rounds: 5,
             est_cost_bps: 50,
+            stage1_hint_7: 0,
+            stage2_sell_hint_7: 0,
         },
     );
     assert!(dup.is_err());
@@ -638,6 +648,8 @@ fn regression_duplicate_action_id_and_cooldown_blocked() {
             context_rule_id: f.rule_protector,
             max_rounds: 5,
             est_cost_bps: 50,
+            stage1_hint_7: 0,
+            stage2_sell_hint_7: 0,
         },
     );
     assert!(cool.is_err());
@@ -695,4 +707,28 @@ fn verify_auth_digest_preimage_determinism() {
     let local = e.crypto().sha256(&xdr_bytes).to_bytes();
     assert_eq!(on_chain, local);
     let _ = WriteXdr::to_xdr(&soroban_sdk::xdr::ScVal::Void, Limits::none());
+}
+
+#[test]
+fn activate_policy_installs_all_5_rules_atomically() {
+    let f = setup_fixture();
+    let e = &f.e;
+    e.mock_all_auths();
+    let fresh_sa = e.register(TestSmartAccount, ());
+    let client = KyroosProtectorClient::new(e, &f.protector);
+    let params = kyroos_protector::KyroosAccountParams {
+        protector: f.protector.clone(),
+        blend_pool: f.pool.clone(),
+        swap_adapter: f.swap_adapter.clone(),
+        collateral_asset: f.xlm.clone(),
+        debt_asset: f.usdc.clone(),
+        trigger_hf_7: 11_500_000,
+        target_hf_7: 13_000_000,
+        max_cost_bps: 200,
+        max_repay_per_action: 50_000_000_000,
+        daily_cap: 100_000_000_000,
+        cooldown_ledgers: 12,
+    };
+    let rule_id = client.activate_policy(&fresh_sa, &params);
+    assert_eq!(client.get_protector_rule(&fresh_sa), Some(rule_id));
 }

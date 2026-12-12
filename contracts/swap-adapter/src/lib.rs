@@ -107,12 +107,21 @@ impl SwapAdapter {
 
         match cfg.backend {
             SwapBackend::SoroswapRouterDirect => {
+                let self_addr = e.current_contract_address();
+                let in_token = TokenClient::new(&e, &token_in);
+                let out_before = out_token.balance(&self_addr);
+                in_token.transfer(&user, &self_addr, &amount_in);
                 let mut path = Vec::new(&e);
                 path.push_back(token_in.clone());
                 path.push_back(token_out.clone());
                 let router = SoroswapRouterClient::new(&e, &cfg.venue);
-                let _ = router
-                    .swap_exact_tokens_for_tokens(&amount_in, &min_out, &path, &user, &deadline);
+                let _ = router.swap_exact_tokens_for_tokens(
+                    &amount_in, &min_out, &path, &self_addr, &deadline,
+                );
+                let out_received = out_token.balance(&self_addr) - out_before;
+                if out_received > 0 {
+                    out_token.transfer(&self_addr, &user, &out_received);
+                }
             }
             SwapBackend::SoroswapAggregatorV3 | SwapBackend::MockAmm => {
                 let amm = MockAmmClient::new(&e, &cfg.venue);

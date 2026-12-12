@@ -1,11 +1,26 @@
-import { useEffect, useMemo, useState } from "react";
-import { Activity, CheckCircle2, Copy, Database, Flame, Shield, Sliders, Zap } from "lucide-react";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import {
+  Activity,
+  CheckCircle2,
+  Coins,
+  Copy,
+  Database,
+  ExternalLink,
+  Fingerprint,
+  Flame,
+  Landmark,
+  LogOut,
+  Shield,
+  Sliders,
+  Wallet,
+} from "lucide-react";
 import {
   checkOracleBand,
-  computeHealthFactor7,
   computeStage1Repay,
+  fetchLiveTestnetSnapshot,
   formatFixed7,
-  networks,
+  getTestnetConfig,
+  type LiveTestnetSnapshot,
 } from "@kyroos/sdk";
 import { TRANSLATIONS, type Locale } from "./i18n";
 import { HealthMeter } from "./components/HealthMeter";
@@ -14,169 +29,218 @@ import { CostOfSafety } from "./components/CostOfSafety";
 import { PolicyWizard } from "./components/PolicyWizard";
 import { CrashSimulator } from "./components/CrashSimulator";
 import { ActivityFeed } from "./components/ActivityFeed";
+import { BlendPositionPanel } from "./components/BlendPositionPanel";
+import {
+  connectExternalStellarWallet,
+  createAndFundPasskeyAccount,
+  disconnectWallet,
+  fundSessionAccount,
+  loadSavedSession,
+  stellarExpertAccountUrl,
+  stellarExpertContractUrl,
+  stellarExpertTxUrl,
+  type ActiveSession,
+} from "./wallet";
 
-type Tab = "dashboard" | "simulator" | "wizard" | "activity" | "registry";
-type ShockMode = "live" | "whipsaw" | "crash" | "yieldblox";
+type Tab = "dashboard" | "blend" | "wizard" | "simulator" | "activity" | "registry";
 
-interface LiveKeeperState {
-  connected: boolean;
-  latestLedger: number;
-  lastRoundMs: number;
-  pRef14: bigint;
-  pSec14: bigint;
-  hf7: bigint;
-}
-
-const REGISTRY_ITEMS: Array<{ label: string; id: string; note: string }> = [
-  {
-    label: "Blend V2 Pool (TestnetV2)",
-    id: networks.testnet.blendV2.pool,
-    note: "Verified Status 3 On-Ice compatible pool.submit()",
-  },
-  {
-    label: "Reflector SEP-40 (External CEX/DEX)",
-    id: networks.testnet.oracles.reflectorExternalCexDex,
-    note: "14 decimals · 5-min ticks · trimmed TWAP/median",
-  },
-  {
-    label: "RedStone Multi-Feed Adapter (Testnet)",
-    id: networks.testnet.oracles.redstoneMultiFeedAdapter,
-    note: "8 decimals · ms timestamps · adapted via redstone-sep40-adapter",
-  },
-  {
-    label: "Soroswap Aggregator v3 (Testnet)",
-    id: networks.testnet.soroswap.aggregatorV3,
-    note: "Live Testnet aggregator + Router fallback",
-  },
-  {
-    label: "OZ Smart Account v0.8.0 WebAuthn Verifier",
-    id: networks.testnet.ozSmartAccountV080.webauthnVerifier,
-    note: `WASM ${networks.testnet.ozSmartAccountV080.wasmHash.slice(0, 14)}...`,
-  },
-];
+const KEEPER_URL = (import.meta.env.VITE_KEEPER_URL as string | undefined) ?? "http://127.0.0.1:8787";
 
 export function App() {
+  const cfg = getTestnetConfig();
   const [locale, setLocale] = useState<Locale>("en");
   const [tab, setTab] = useState<Tab>("dashboard");
-  const [shock, setShock] = useState<ShockMode>("live");
+  const [session, setSession] = useState<ActiveSession>(() => loadSavedSession());
+  const [snapshot, setSnapshot] = useState<LiveTestnetSnapshot | null>(null);
+  const [keeperOnline, setKeeperOnline] = useState(false);
+  const [keeperRoundMs, setKeeperRoundMs] = useState(0);
+  const [keeperWatchedCount, setKeeperWatchedCount] = useState(0);
+  const [keeperExecEnabled, setKeeperExecEnabled] = useState(false);
+  const [busyMsg, setBusyMsg] = useState<string | null>(null);
+  const [toast, setToast] = useState<{ text: string; txHash?: string; isError?: boolean } | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
-  const [live, setLive] = useState<LiveKeeperState>({
-    connected: false,
-    latestLedger: 0,
-    lastRoundMs: 0,
-    pRef14: 11_980_000_000_000n,
-    pSec14: 11_968_558_000_000n,
-    hf7: 11_865_306n,
-  });
 
   const t = TRANSLATIONS[locale]!;
 
+  const refreshLive = useCallback(async () => {
+    try {
+      const snap = await fetchLiveTestnetSnapshot(session?.address ?? null);
+      setSnapshot(snap);
+    } catch {
+      // keep last known snapshot if transient RPC hiccup occurs
+    }
+    try {
+      const r = await fetch(`${KEEPER_URL}/api/status`);
+      if (r.ok) {
+        const data = (await r.json()) as {
+          lastRoundMs?: number;
+          watchedCount?: number;
+          executionEnabled?: boolean;
+        };
+        setKeeperOnline(true);
+        setKeeperRoundMs(data.lastRoundMs ?? 0);
+        setKeeperWatchedCount(data.watchedCount ?? 0);
+        setKeeperExecEnabled(Boolean(data.executionEnabled));
+      } else {
+        setKeeperOnline(false);
+      }
+    } catch {
+      setKeeperOnline(false);
+    }
+  }, [session?.address]);
+
   useEffect(() => {
-    const syncStatus = () => {
-      fetch("http://127.0.0.1:8787/api/status")
-        .then((r) => r.json())
-        .then(
-          (data: {
-            latestLedger?: number;
-            lastRoundMs?: number;
-            vaults?: Array<{ hf7: string; pRef14: string; pSec14: string }>;
-          }) => {
-            const v = data.vaults?.[0];
-            setLive({
-              connected: true,
-              latestLedger: data.latestLedger ?? 0,
-              lastRoundMs: data.lastRoundMs ?? 0,
-              pRef14: v ? BigInt(v.pRef14) : 11_980_000_000_000n,
-              pSec14: v ? BigInt(v.pSec14) : 11_968_558_000_000n,
-              hf7: v ? BigInt(v.hf7) : 11_865_306n,
-            });
-          },
-        )
-        .catch(() => {
-          setLive((prev) => ({ ...prev, connected: false }));
-        });
-    };
-
-    syncStatus();
-    const timer = setInterval(syncStatus, 5000);
+    void refreshLive();
+    const timer = setInterval(() => void refreshLive(), 6000);
     return () => clearInterval(timer);
-  }, []);
+  }, [refreshLive]);
 
-  const viewMetrics = useMemo(() => {
-    if (shock === "live") {
-      return {
-        pRef14: live.pRef14,
-        pSec14: live.pSec14,
-        hf7: live.hf7,
-        reserveUsdc: 3000,
-        swapSaved: 26.12,
-        vdaPct: 64.4,
-        verdict: "WATCH — Live Testnet dual-oracle band healthy; Reserve-First guard armed.",
-      };
+  const handleCreatePasskeyVault = async () => {
+    setBusyMsg("Creating Biometric Passkey + Deploying v0.8.0 Smart Account on Testnet...");
+    setToast(null);
+    try {
+      const res = await createAndFundPasskeyAccount("Kyroos Vault");
+      setSession(res.session);
+      setToast({
+        text: `Passkey Smart Account deployed & funded with 9,900 XLM!`,
+        txHash: res.fundTxHash,
+      });
+      await refreshLive();
+    } catch (err) {
+      setToast({
+        text: err instanceof Error ? err.message : String(err),
+        isError: true,
+      });
+    } finally {
+      setBusyMsg(null);
     }
-    if (shock === "whipsaw") {
-      const pRef = 13_800_000_000_000n;
-      const pSec = 13_850_000_000_000n;
-      const hfBefore = computeHealthFactor7(
-        1_632_000_000_000n,
-        pRef,
-        7_500_000n,
-        147_000_000_000n,
-        100_000_000_000_000n,
-        9_500_000n,
-      );
-      const repay = computeStage1Repay(
-        1_632_000_000_000n,
-        pRef,
-        7_500_000n,
-        147_000_000_000n,
-        100_000_000_000_000n,
-        9_500_000n,
-        13_000_000n,
-        30_000_000_000n,
-      );
-      return {
-        pRef14: pRef,
-        pSec14: pSec,
-        hf7: 12_999_999n,
-        reserveUsdc: 643,
-        swapSaved: 40.56,
-        vdaPct: 100.0,
-        verdict: `STAGE 1 DEFENDED — HF dipped to ${formatFixed7(hfBefore)}; repaid $${formatFixed7(repay, 2)} from idle USDC reserve at 0 bps DEX fee.`,
-      };
-    }
-    if (shock === "crash") {
-      return {
-        pRef14: 10_400_000_000_000n,
-        pSec14: 10_440_000_000_000n,
-        hf7: 12_999_999n,
-        reserveUsdc: 0,
-        swapSaved: 26.12,
-        vdaPct: 64.4,
-        verdict:
-          "ON-ICE MODE B DEFENDED — Reserve exhausted first, then 3-round Withdraw-Swap-Repay restored HF to 1.3000 without flash_loan.",
-      };
-    }
-    // yieldblox 100x oracle attack
-    return {
-      pRef14: 10_674_000_000_000_000n,
-      pSec14: live.pSec14,
-      hf7: live.hf7,
-      reserveUsdc: 3000,
-      swapSaved: 26.12,
-      vdaPct: 64.4,
-      verdict:
-        "FAIL-CLOSED HALT (OracleDivergence #1105) — 100x Reflector spike blocked by DualOracleGuard; zero funds moved.",
-    };
-  }, [shock, live]);
+  };
 
-  const bandSafe = checkOracleBand(viewMetrics.pRef14, viewMetrics.pSec14, 200n);
+  const handleConnectWallet = async () => {
+    setToast(null);
+    try {
+      const ext = await connectExternalStellarWallet();
+      setSession(ext);
+      setToast({ text: `Connected Stellar Wallet ${ext.address.slice(0, 6)}...${ext.address.slice(-4)}` });
+      await refreshLive();
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      if (!msg.toLowerCase().includes("closed") && !msg.toLowerCase().includes("cancel")) {
+        setToast({ text: msg, isError: true });
+      }
+    }
+  };
 
-  const handleCopy = (id: string) => {
+  const handleFriendbotTopup = async () => {
+    if (!session) return;
+    setBusyMsg("Requesting 9,950 XLM from Stellar Testnet Friendbot...");
+    setToast(null);
+    try {
+      const hash = await fundSessionAccount(session.address);
+      setToast({ text: "Friendbot XLM funding confirmed!", txHash: hash.length > 20 ? hash : undefined });
+      await refreshLive();
+    } catch (err) {
+      setToast({ text: err instanceof Error ? err.message : String(err), isError: true });
+    } finally {
+      setBusyMsg(null);
+    }
+  };
+
+  const handleDisconnect = async () => {
+    await disconnectWallet();
+    setSession(null);
+    setToast(null);
+  };
+
+  const copyText = (id: string) => {
     void navigator.clipboard?.writeText(id);
     setCopiedId(id);
-    setTimeout(() => setCopiedId(null), 1600);
+    setTimeout(() => setCopiedId(null), 1500);
   };
+
+  const registryItems = useMemo(
+    () => [
+      {
+        label: "KyroosProtector (Live Testnet)",
+        id: cfg.kyroos.kyroosProtector,
+        note: "Two-Stage Defense + atomic activate_policy() 5-rule installer",
+      },
+      {
+        label: "KyroosPolicy (Live Testnet)",
+        id: cfg.kyroos.kyroosPolicy,
+        note: "OZ v0.8.0 Policy trait: cooldown, daily cap, allowlist & kill-switch",
+      },
+      {
+        label: "DualOracleGuard (Live Testnet)",
+        id: cfg.kyroos.dualOracleGuard,
+        note: "Pure Reflector + RedStone divergence guard (no TTL griefing)",
+      },
+      {
+        label: "RedStoneSep40Adapter (Live Testnet)",
+        id: cfg.kyroos.redstoneSep40Adapter,
+        note: "Bridges 8-dec RedStone Multi-Feed to 14-dec SEP-40",
+      },
+      {
+        label: "SwapAdapter (Live Testnet)",
+        id: cfg.kyroos.swapAdapter,
+        note: "Soroswap Router adapter respecting KyroosPolicy destination allowlist",
+      },
+      {
+        label: "Blend V2 Pool (TestnetV2)",
+        id: cfg.blendV2.pool,
+        note: "Live Blend V2 lending pool (XLM collateral / Blend USDC debt)",
+      },
+      {
+        label: "Reflector SEP-40 (External CEX/DEX)",
+        id: cfg.oracles.reflectorExternalCexDex,
+        note: "Primary 14-decimal 5-min median oracle on Stellar Testnet",
+      },
+      {
+        label: "RedStone Multi-Feed Adapter (Testnet)",
+        id: cfg.oracles.redstoneMultiFeedAdapter,
+        note: "Secondary cross-check feed (XLM, USDC, ETH, BTC)",
+      },
+      {
+        label: "Soroswap Router (Testnet)",
+        id: cfg.soroswap.router,
+        note: "Live Testnet XLM/Blend-USDC AMM pool liquidity",
+      },
+      {
+        label: "OZ Smart Account v0.8.0 WebAuthn Verifier",
+        id: cfg.ozSmartAccountV080.webauthnVerifier,
+        note: `WASM ${cfg.ozSmartAccountV080.wasmHash.slice(0, 14)}...`,
+      },
+    ],
+    [cfg],
+  );
+
+  const pRef14 = snapshot?.xlmPrice.pRef14 ?? 12_000_000_000_000n;
+  const pSec14 = snapshot?.xlmPrice.pSec14 ?? 12_000_000_000_000n;
+  const pMin14 = pRef14 < pSec14 ? pRef14 : pSec14;
+  const bandOk = checkOracleBand(pRef14, pSec14, 300n);
+
+  const triggerHf7 = snapshot?.policyState?.triggerHf7 ?? 11_500_000n;
+  const targetHf7 = snapshot?.policyState?.targetHf7 ?? 13_000_000n;
+  const hasLivePosition = Boolean(snapshot && (snapshot.collateralXlm7 > 0n || snapshot.debtUsdc7 > 0n));
+
+  const stage1Needed = useMemo(() => {
+    if (!snapshot || snapshot.debtUsdc7 <= 0n) return 0n;
+    return computeStage1Repay(
+      snapshot.collateralXlm7,
+      pMin14,
+      snapshot.xlmReserve.cFactor7,
+      snapshot.debtUsdc7,
+      snapshot.usdcPrice.pMax14,
+      snapshot.usdcReserve.lFactor7,
+      targetHf7,
+      snapshot.walletUsdcBalance7 > 0n ? snapshot.walletUsdcBalance7 : snapshot.debtUsdc7,
+    );
+  }, [snapshot, pMin14, targetHf7]);
+
+  const step1Done = session?.kind === "smart-account";
+  const step2Done = Boolean(snapshot && snapshot.collateralXlm7 > 0n && snapshot.debtUsdc7 > 0n);
+  const step3Done = Boolean(snapshot?.policyState);
+  const step4Done = Boolean(keeperOnline && snapshot?.policyState && !snapshot.policyState.paused);
 
   return (
     <div className="app-shell">
@@ -184,177 +248,299 @@ export function App() {
         <div>
           <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
             <Shield size={24} color="#38bdf8" />
-            <h1 style={{ margin: 0, fontSize: 22 }}>{t.brand}</h1>
+            <strong style={{ fontSize: 20 }}>{t.brand}</strong>
             <span className="badge-testnet">{t.testnetBadge}</span>
-            <span className="pill pill-ok">OZ v0.8.0 NON-CUSTODIAL</span>
           </div>
           <div style={{ fontSize: 13, color: "var(--muted)", marginTop: 4 }}>{t.subtitle}</div>
         </div>
 
-        <select
-          aria-label="Language"
-          value={locale}
-          onChange={(e) => setLocale(e.target.value as Locale)}
-        >
-          <option value="en">English (EN)</option>
-          <option value="hi">हिन्दी (HI)</option>
-          <option value="bn">বাংলা (BN)</option>
-        </select>
+        <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+          {!session ? (
+            <>
+              <button className="primary-btn" onClick={handleCreatePasskeyVault} disabled={Boolean(busyMsg)}>
+                <Fingerprint size={15} /> Create Passkey Smart Account
+              </button>
+              <button className="chip-btn" onClick={handleConnectWallet} disabled={Boolean(busyMsg)}>
+                <Wallet size={14} /> Connect Stellar Wallet
+              </button>
+            </>
+          ) : (
+            <>
+              <div className="mono-row" style={{ padding: "5px 10px", gap: 8 }}>
+                <span className={`pill ${session.kind === "smart-account" ? "pill-ok" : "pill-warn"}`}>
+                  {session.kind === "smart-account" ? "v0.8.0 PASSKEY SA" : "WALLET"}
+                </span>
+                <a
+                  href={stellarExpertAccountUrl(session.address)}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="mono-addr"
+                  style={{ textDecoration: "none", display: "inline-flex", alignItems: "center", gap: 4 }}
+                >
+                  {session.address.slice(0, 6)}…{session.address.slice(-4)} <ExternalLink size={11} />
+                </a>
+                <button className="chip-btn" style={{ padding: "2px 6px" }} onClick={() => copyText(session.address)}>
+                  <Copy size={11} />
+                </button>
+              </div>
+              <button className="chip-btn" onClick={handleFriendbotTopup} disabled={Boolean(busyMsg)}>
+                <Coins size={13} /> +Friendbot XLM
+              </button>
+              <button className="chip-btn" onClick={handleDisconnect} title="Disconnect">
+                <LogOut size={13} />
+              </button>
+            </>
+          )}
+
+          <select value={locale} onChange={(e) => setLocale(e.target.value as Locale)}>
+            <option value="en">EN</option>
+            <option value="hi">हिन्दी</option>
+            <option value="bn">বাংলা</option>
+          </select>
+        </div>
       </header>
 
       <div className="live-strip">
         <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
-          <span className={`pill ${live.connected ? "pill-ok" : "pill-warn"}`}>
-            {live.connected ? "KEEPER 5s LIVE" : "KEEPER LOCAL PREVIEW"}
+          <span className={`pill ${snapshot ? "pill-ok" : "pill-warn"}`}>
+            {snapshot ? `TESTNET LEDGER #${snapshot.ledgerSequence}` : "CONNECTING TESTNET RPC..."}
           </span>
-          <span>
-            Testnet Ledger:{" "}
-            <strong>{live.latestLedger > 0 ? `#${live.latestLedger.toLocaleString()}` : "Syncing..."}</strong>
-          </span>
-          <span style={{ color: "var(--muted)" }}>
-            Round Latency: <strong>{live.lastRoundMs} ms</strong>
+          <span className={`pill ${keeperOnline ? "pill-ok" : "pill-warn"}`}>
+            {keeperOnline
+              ? `5s KEEPER LIVE (${keeperRoundMs} ms · ${keeperWatchedCount} watched · ${keeperExecEnabled ? "AUTO-EXEC" : "DRY-RUN"})`
+              : "5s KEEPER OFFLINE"}
           </span>
         </div>
-        <span style={{ color: "var(--muted)" }}>
-          Blend Status 3 (&quot;On Ice&quot;) Resilient · Zero External SaaS
-        </span>
+        <div style={{ color: "var(--muted)", fontSize: 12 }}>
+          Live XLM: Reflector <strong>${(Number(pRef14) / 1e14).toFixed(4)}</strong> · RedStone{" "}
+          <strong>${(Number(pSec14) / 1e14).toFixed(4)}</strong> · Balance:{" "}
+          <strong>{snapshot && session ? `${formatFixed7(snapshot.walletXlmBalance7, 1)} XLM` : "—"}</strong>
+        </div>
+      </div>
+
+      {(busyMsg || toast) && (
+        <div
+          className="live-strip"
+          style={{
+            borderColor: toast?.isError ? "var(--rose)" : "var(--accent)",
+            background: toast?.isError ? "rgba(244,63,94,0.1)" : "rgba(56,189,248,0.1)",
+          }}
+        >
+          <span>{busyMsg ?? toast?.text}</span>
+          {toast?.txHash && (
+            <a
+              href={stellarExpertTxUrl(toast.txHash)}
+              target="_blank"
+              rel="noreferrer"
+              style={{ color: "var(--emerald)", display: "inline-flex", alignItems: "center", gap: 4, fontSize: 12 }}
+            >
+              Stellar Expert Tx <ExternalLink size={12} />
+            </a>
+          )}
+        </div>
+      )}
+
+      <div className="step-rail">
+        <div className={`step-card ${step1Done ? "done" : ""}`} onClick={() => !step1Done && void handleCreatePasskeyVault()}>
+          <span>1. v0.8.0 Passkey Smart Account</span>
+          <span className={`pill ${step1Done ? "pill-ok" : "pill-warn"}`}>{step1Done ? "READY" : "CREATE"}</span>
+        </div>
+        <div className={`step-card ${step2Done ? "done" : ""}`} onClick={() => setTab("blend")}>
+          <span>2. Blend V2 Supply & Borrow</span>
+          <span className={`pill ${step2Done ? "pill-ok" : "pill-warn"}`}>{step2Done ? "OPEN" : "SETUP"}</span>
+        </div>
+        <div className={`step-card ${step3Done ? "done" : ""}`} onClick={() => setTab("wizard")}>
+          <span>3. Activate Kyroos Guard</span>
+          <span className={`pill ${step3Done ? "pill-ok" : "pill-warn"}`}>{step3Done ? `RULE #${snapshot?.protectorRuleId}` : "1-CLICK"}</span>
+        </div>
+        <div className={`step-card ${step4Done ? "done" : ""}`} onClick={() => setTab("activity")}>
+          <span>4. 5s Open Keeper Watching</span>
+          <span className={`pill ${step4Done ? "pill-ok" : "pill-warn"}`}>{step4Done ? "GUARDED" : "STANDBY"}</span>
+        </div>
       </div>
 
       <nav className="nav-tabs">
-        <button
-          className={`tab-btn ${tab === "dashboard" ? "active" : ""}`}
-          onClick={() => setTab("dashboard")}
-        >
-          <Shield size={16} /> {t.tabDashboard}
+        <button className={`tab-btn ${tab === "dashboard" ? "active" : ""}`} onClick={() => setTab("dashboard")}>
+          <Shield size={15} /> {t.tabDashboard}
         </button>
-        <button
-          className={`tab-btn ${tab === "simulator" ? "active" : ""}`}
-          onClick={() => setTab("simulator")}
-        >
-          <Flame size={16} /> {t.tabSimulator}
+        <button className={`tab-btn ${tab === "blend" ? "active" : ""}`} onClick={() => setTab("blend")}>
+          <Landmark size={15} /> Blend V2 & Reserve
         </button>
-        <button
-          className={`tab-btn ${tab === "wizard" ? "active" : ""}`}
-          onClick={() => setTab("wizard")}
-        >
-          <Sliders size={16} /> {t.tabWizard}
+        <button className={`tab-btn ${tab === "wizard" ? "active" : ""}`} onClick={() => setTab("wizard")}>
+          <Sliders size={15} /> {t.tabWizard}
         </button>
-        <button
-          className={`tab-btn ${tab === "activity" ? "active" : ""}`}
-          onClick={() => setTab("activity")}
-        >
-          <Activity size={16} /> {t.tabActivity}
+        <button className={`tab-btn ${tab === "simulator" ? "active" : ""}`} onClick={() => setTab("simulator")}>
+          <Flame size={15} /> {t.tabSimulator}
         </button>
-        <button
-          className={`tab-btn ${tab === "registry" ? "active" : ""}`}
-          onClick={() => setTab("registry")}
-        >
-          <Database size={16} /> {t.tabRegistry}
+        <button className={`tab-btn ${tab === "activity" ? "active" : ""}`} onClick={() => setTab("activity")}>
+          <Activity size={15} /> {t.tabActivity}
+        </button>
+        <button className={`tab-btn ${tab === "registry" ? "active" : ""}`} onClick={() => setTab("registry")}>
+          <Database size={15} /> {t.tabRegistry}
         </button>
       </nav>
 
       {tab === "dashboard" && (
         <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
-          <div className="scenario-bar">
-            <span style={{ fontSize: 12, fontWeight: 700, color: "var(--muted)", display: "inline-flex", alignItems: "center", gap: 6 }}>
-              <Zap size={14} color="#38bdf8" /> LIVE DEFENSE SANDBOX:
-            </span>
-            <button
-              className={`chip-btn ${shock === "live" ? "active" : ""}`}
-              onClick={() => setShock("live")}
+          {!session && (
+            <div
+              className="card"
+              style={{
+                borderColor: "rgba(56,189,248,0.45)",
+                background: "linear-gradient(135deg, rgba(14,165,233,0.08), rgba(16,185,129,0.05))",
+              }}
             >
-              Live Testnet Feed
-            </button>
-            <button
-              className={`chip-btn ${shock === "whipsaw" ? "active" : ""}`}
-              onClick={() => setShock("whipsaw")}
-            >
-              Dip $0.138 (Stage 1 Reserve)
-            </button>
-            <button
-              className={`chip-btn ${shock === "crash" ? "active" : ""}`}
-              onClick={() => setShock("crash")}
-            >
-              Crash $0.104 (On-Ice Mode B)
-            </button>
-            <button
-              className={`chip-btn danger ${shock === "yieldblox" ? "active" : ""}`}
-              onClick={() => setShock("yieldblox")}
-            >
-              YieldBlox 100x Spike
-            </button>
-          </div>
-
-          <div
-            className="card"
-            style={{
-              padding: "12px 16px",
-              borderColor: bandSafe ? "rgba(16, 185, 129, 0.45)" : "rgba(244, 63, 94, 0.55)",
-              display: "flex",
-              alignItems: "center",
-              gap: 10,
-              fontSize: 13,
-            }}
-          >
-            <CheckCircle2 size={18} color={bandSafe ? "#34d399" : "#fb7185"} />
-            <span>{viewMetrics.verdict}</span>
-          </div>
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 12 }}>
+                <div>
+                  <strong style={{ fontSize: 16 }}>Launch Non-Custodial Protection on Live Stellar Testnet</strong>
+                  <div style={{ fontSize: 13, color: "var(--muted)", marginTop: 4 }}>
+                    No dummy data: create a 1-click biometric Passkey Smart Account (auto-funded with 9,900 XLM), open a real Blend TestnetV2 loan, and enroll Kyroos Guard.
+                  </div>
+                </div>
+                <div style={{ display: "flex", gap: 8 }}>
+                  <button className="primary-btn" onClick={handleCreatePasskeyVault} disabled={Boolean(busyMsg)}>
+                    <Fingerprint size={15} /> Create Passkey Vault
+                  </button>
+                  <button className="chip-btn" onClick={handleConnectWallet} disabled={Boolean(busyMsg)}>
+                    <Wallet size={14} /> Connect Wallet
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
 
           <div className="grid-3">
             <HealthMeter
-              title={t.healthMeterTitle}
-              hf7={viewMetrics.hf7}
-              triggerHf7={11_500_000n}
-              targetHf7={13_000_000n}
-              labels={{
-                trigger: t.triggerLabel,
-                target: t.targetLabel,
-                liquidation: t.liquidationLabel,
-              }}
+              title={hasLivePosition ? `${t.healthMeterTitle} (Live Testnet)` : `${t.healthMeterTitle} (No Open Debt)`}
+              hf7={snapshot?.hf7 ?? 999_000_000n}
+              triggerHf7={triggerHf7}
+              targetHf7={targetHf7}
+              labels={{ trigger: t.triggerLabel, target: t.targetLabel, liquidation: t.liquidationLabel }}
             />
             <PriceBar
-              title={t.oracleBarTitle}
-              pRef14={viewMetrics.pRef14}
-              pSec14={viewMetrics.pSec14}
-              maxDevBps={200n}
+              title={`${t.oracleBarTitle} (On-Chain)`}
+              pRef14={pRef14}
+              pSec14={pSec14}
+              maxDevBps={300n}
               bandOkLabel={t.bandOk}
               bandHaltLabel={t.bandHalted}
             />
             <CostOfSafety
               title={t.costSafetyTitle}
-              reserveUsdc={viewMetrics.reserveUsdc}
-              swapFeesSavedUsd={viewMetrics.swapSaved}
-              vdaDisposalsAvoidedPct={viewMetrics.vdaPct}
+              reserveUsdc={Number(snapshot?.walletUsdcBalance7 ?? 0n) / 1e7}
+              swapFeesSavedUsd={(Number(stage1Needed) / 1e7) * 0.005}
+              vdaDisposalsAvoidedPct={
+                stage1Needed > 0n && (snapshot?.walletUsdcBalance7 ?? 0n) >= stage1Needed
+                  ? 100
+                  : snapshot?.walletUsdcBalance7 && stage1Needed > 0n
+                    ? Math.min(100, (Number(snapshot.walletUsdcBalance7) / Number(stage1Needed)) * 100)
+                    : 0
+              }
             />
+          </div>
+
+          <div className="grid-2">
+            <div className="card">
+              <h3>Live Blend TestnetV2 Reserves</h3>
+              <div style={{ display: "flex", flexDirection: "column", gap: 8, fontSize: 13 }}>
+                <div className="mono-row">
+                  <span>XLM Collateral Factor / bRate</span>
+                  <strong>
+                    {snapshot ? `${(Number(snapshot.xlmReserve.cFactor7) / 1e5).toFixed(0)}% · ${(Number(snapshot.xlmReserve.bRate12) / 1e12).toFixed(4)}` : "—"}
+                  </strong>
+                </div>
+                <div className="mono-row">
+                  <span>Blend USDC Liability Factor / dRate</span>
+                  <strong>
+                    {snapshot ? `${(Number(snapshot.usdcReserve.lFactor7) / 1e5).toFixed(0)}% · ${(Number(snapshot.usdcReserve.dRate12) / 1e12).toFixed(4)}` : "—"}
+                  </strong>
+                </div>
+                <div className="mono-row">
+                  <span>Account Position (XLM / USDC Debt / Reserve)</span>
+                  <strong>
+                    {snapshot && session
+                      ? `${formatFixed7(snapshot.collateralXlm7, 1)} XLM · $${formatFixed7(snapshot.debtUsdc7, 2)} debt · $${formatFixed7(snapshot.walletUsdcBalance7, 2)} buf`
+                      : "Connect account to read live position"}
+                  </strong>
+                </div>
+              </div>
+            </div>
+
+            <div className="card">
+              <h3>Protocol Safety Invariants</h3>
+              <div style={{ display: "flex", flexDirection: "column", gap: 8, fontSize: 13, color: "var(--muted)" }}>
+                <div>• Custody: Collateral & USDC buffer remain in your <code>C...</code> Smart Account</div>
+                <div>• DualOracleGuard: {bandOk ? "Reflector + RedStone band healthy on-chain" : "Fail-closed halt active"}</div>
+                <div>• Stage 1 Zero-Swap: Uses idle Blend USDC reserve before any DEX trade</div>
+                <div>• Stage 2 Mode B: Iterative unwind survives Blend Status 3 On-Ice pools</div>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {tab === "blend" && (
+        <BlendPositionPanel
+          session={session}
+          snapshot={snapshot}
+          onTxSuccess={(msg, hash) => {
+            setToast({ text: msg, txHash: hash });
+            void refreshLive();
+          }}
+        />
+      )}
+
+      {tab === "wizard" && (
+        <PolicyWizard
+          title={t.wizardTitle}
+          signLabel={t.signPasskey}
+          session={session}
+          snapshot={snapshot}
+          onTxSuccess={(msg, hash) => {
+            setToast({ text: msg, txHash: hash });
+            void refreshLive();
+          }}
+        />
+      )}
+
+      {tab === "simulator" && (
+        <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+          <div className="live-strip">
+            <span>
+              <strong>Interactive Stress-Test Preview:</strong> Deterministic Nov–Dec 2026 XLM crash trajectory modeling Reserve-First vs Mode B vs Unprotected Blend (separate from your live Testnet balances).
+            </span>
           </div>
           <CrashSimulator title={t.simTitle} />
         </div>
       )}
 
-      {tab === "simulator" && <CrashSimulator title={t.simTitle} />}
-
-      {tab === "wizard" && <PolicyWizard title={t.wizardTitle} signLabel={t.signPasskey} />}
-
       {tab === "activity" && <ActivityFeed title={t.feedTitle} />}
 
       {tab === "registry" && (
         <div className="card">
-          <h3>
-            <span>Pinned Stellar Testnet Registry (Gate 0 Verified)</span>
-            <span className="pill pill-ok">packages/math-vectors/networks.json</span>
-          </h3>
+          <h3>Live Testnet Deployment & Verified Addresses</h3>
           <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
-            {REGISTRY_ITEMS.map((item) => (
-              <div key={item.id} className="mono-row">
+            {registryItems.map((item) => (
+              <div key={item.label} className="mono-row">
                 <div>
-                  <div style={{ fontWeight: 700, marginBottom: 3 }}>{item.label}</div>
-                  <div className="mono-addr">{item.id}</div>
+                  <div style={{ fontWeight: 700, fontSize: 13 }}>{item.label}</div>
                   <div style={{ color: "var(--muted)", marginTop: 2 }}>{item.note}</div>
                 </div>
-                <button className="chip-btn" onClick={() => handleCopy(item.id)}>
-                  <Copy size={12} style={{ marginRight: 5, verticalAlign: "middle" }} />
-                  {copiedId === item.id ? "Copied" : "Copy"}
-                </button>
+                <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                  <span className="mono-addr">{item.id}</span>
+                  <a
+                    href={stellarExpertContractUrl(item.id)}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="chip-btn"
+                    title="View on Stellar Expert"
+                  >
+                    <ExternalLink size={13} />
+                  </a>
+                  <button className="chip-btn" onClick={() => copyText(item.id)} title="Copy Contract ID">
+                    {copiedId === item.id ? <CheckCircle2 size={14} color="#34d399" /> : <Copy size={14} />}
+                  </button>
+                </div>
               </div>
             ))}
           </div>

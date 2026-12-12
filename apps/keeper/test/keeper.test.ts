@@ -166,5 +166,15 @@ test("KeeperDb SQLite idempotency + local REST feed server", async () => {
   const evJson = JSON.parse(evRes.body) as { events: unknown[] };
   assert.equal(evJson.events.length, 1);
 
+  db.upsertWatchedAccount("CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD2KM", 1, "Test SA");
+  const watched = db.getWatchedAccounts();
+  assert.equal(watched.length, 1);
+  assert.equal(watched[0]?.ruleId, 1);
+
+  const statusJson = JSON.parse(server.dispatch("GET", "/api/status").body) as {
+    watchedAccounts: Array<{ smartAccount: string }>;
+  };
+  assert.equal(statusJson.watchedAccounts.length, 1);
+
   db.close();
 });

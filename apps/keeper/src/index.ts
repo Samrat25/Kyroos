@@ -1,24 +1,42 @@
 import { pathToFileURL } from "node:url";
-import { computeHealthFactor7, networks } from "@kyroos/sdk";
+import {
+  fetchLiveTestnetSnapshot,
+  getTestnetConfig,
+  type LiveTestnetSnapshot,
+} from "@kyroos/sdk";
 import { KeeperDb } from "./db.js";
+import {
+  discoverInstalledSmartAccounts,
+  loadKeeperKeypair,
+  simulateAndExecuteProtect,
+} from "./executor.js";
 import { fetchLiveTestnetOraclePrices, type LiveOracleRead } from "./oracleFeed.js";
 import { DualRpcPool, HttpSorobanRpcProvider } from "./rpcPool.js";
 import { KeeperFeedServer, type KeeperStatusSnapshot } from "./server.js";
-import { evaluateVaultDecisions } from "./stateMachine.js";
+import { buildDeterministicActionId, evaluateVaultDecisions } from "./stateMachine.js";
 
 export * from "./db.js";
+export * from "./executor.js";
 export * from "./oracleFeed.js";
 export * from "./rpcPool.js";
 export * from "./stateMachine.js";
 export * from "./server.js";
 
-const DEMO_VAULT_ACCOUNT = "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD2KM";
+function oracleDivergenceBps(a: bigint, b: bigint): number {
+  const min = a < b ? a : b;
+  if (min <= 0n) return 0;
+  const diff = a > b ? a - b : b - a;
+  return Number((diff * 10_000n) / min);
+}
 
 async function main() {
+  const cfg = getTestnetConfig();
   const dbPath = process.env.KYROOS_KEEPER_DB ?? "./kyroos-keeper.sqlite";
   const port = Number(process.env.KYROOS_KEEPER_PORT ?? "8787");
-  const primaryRpc = process.env.STELLAR_RPC_URL ?? networks.testnet.sorobanRpc;
+  const primaryRpc = process.env.STELLAR_RPC_URL ?? cfg.sorobanRpc;
   const backupRpc = process.env.STELLAR_RPC_BACKUP_URL ?? primaryRpc;
+  const dryRun = process.env.KEEPER_EXECUTE === "false";
+  const keeperKeypair = loadKeeperKeypair();
 
   const db = new KeeperDb(dbPath);
   const rpcPool = new DualRpcPool([
@@ -33,27 +51,103 @@ async function main() {
     rpcEndpoint: primaryRpc,
     lastRoundMs: 0,
     uptimeSecs: 0,
+    keeperPublicKey: keeperKeypair?.publicKey() ?? null,
+    executionEnabled: Boolean(keeperKeypair && !dryRun),
+    watchedCount: db.getWatchedAccounts().length,
+    contracts: { ...cfg.kyroos },
+    xlmPrice: { reflectorUsd: "0.0000", redstoneUsd: "0.0000", divergenceBps: 0 },
   };
 
   let lastOracle: LiveOracleRead = {
-    xlmRedstone14: 11_968_558_000_000n,
-    xlmReflector14: 11_980_000_000_000n,
-    usdcRedstone14: 99_988_451_000_000n,
+    xlmRedstone14: 12_000_000_000_000n,
+    xlmReflector14: 12_000_000_000_000n,
+    usdcRedstone14: 100_000_000_000_000n,
     redstoneTsSecs: Math.floor(Date.now() / 1000),
     reflectorTsSecs: Math.floor(Date.now() / 1000),
     source: "fallback",
   };
 
-  const server = new KeeperFeedServer(db, () => ({
-    ...status,
-    uptimeSecs: Math.floor((Date.now() - startedAt) / 1000),
-  }));
-  const boundPort = await server.listen(port);
+  let feedServer: KeeperFeedServer;
+  feedServer = new KeeperFeedServer(
+    db,
+    () => ({
+      ...status,
+      watchedCount: db.getWatchedAccounts().length,
+      uptimeSecs: Math.floor((Date.now() - startedAt) / 1000),
+    }),
+    {
+      registerAccount: async ({ smartAccount, ruleId, label }) => {
+        if (!smartAccount || !smartAccount.startsWith("C")) {
+          throw new Error("Expected a C... Smart Account address");
+        }
+        const snap = await fetchLiveTestnetSnapshot(smartAccount, status.rpcEndpoint);
+        const resolvedRule = ruleId ?? snap.protectorRuleId ?? null;
+        db.upsertWatchedAccount(smartAccount, resolvedRule, label ?? "User Smart Account");
+        const evt = {
+          actionId: `register_${smartAccount.slice(0, 8)}_${snap.ledgerSequence}`,
+          smartAccount,
+          ledger: snap.ledgerSequence,
+          kind: "ACCOUNT_REGISTERED",
+          detail: `Registered Smart Account (rule=${resolvedRule ?? "pending"}, HF=${snap.hf7 ? (Number(snap.hf7) / 1e7).toFixed(3) : "none"})`,
+          createdAt: Date.now(),
+        };
+        db.appendEvent(evt);
+        feedServer.broadcast(evt);
+        return {
+          registered: true,
+          smartAccount,
+          ruleId: resolvedRule,
+          hf7: snap.hf7?.toString() ?? null,
+        };
+      },
+      protectAccount: async ({ smartAccount, dryRun: reqDryRun }) => {
+        if (!smartAccount || !smartAccount.startsWith("C")) {
+          throw new Error("Expected a C... Smart Account address");
+        }
+        const snap = await fetchLiveTestnetSnapshot(smartAccount, status.rpcEndpoint);
+        const ruleId = snap.protectorRuleId ?? db.getWatchedAccounts().find((a) => a.smartAccount === smartAccount)?.ruleId;
+        if (ruleId === null || ruleId === undefined) {
+          throw new Error("KyroosPolicy is not yet activated on this Smart Account");
+        }
+        const actionId = buildDeterministicActionId(
+          smartAccount,
+          snap.ledgerSequence,
+          snap.policyState?.cooldownLedgers ?? 12,
+        );
+        const res = await simulateAndExecuteProtect({
+          rpcUrl: status.rpcEndpoint,
+          keeperKeypair,
+          smartAccount,
+          contextRuleId: ruleId,
+          actionIdHex: actionId,
+          dryRun: reqDryRun || dryRun,
+        });
+        if (res.executed && res.txHash) {
+          db.tryReserveAction(actionId, smartAccount, res.ledger ?? snap.ledgerSequence);
+          db.markAction(actionId, "CONFIRMED", res.txHash);
+          const evt = {
+            actionId,
+            smartAccount,
+            ledger: res.ledger ?? snap.ledgerSequence,
+            kind: "PROTECT_EXECUTED",
+            detail: `Live Testnet protection confirmed: tx=${res.txHash}`,
+            createdAt: Date.now(),
+          };
+          db.appendEvent(evt);
+          feedServer.broadcast(evt);
+        }
+        return res;
+      },
+    },
+  );
+
+  const boundPort = await feedServer.listen(port);
   console.log(
-    `[kyroos-keeper] SQLite WAL (${dbPath}) + REST/SSE listening on http://127.0.0.1:${boundPort}`,
+    `[kyroos-keeper] SQLite WAL (${dbPath}) + REST/SSE on http://127.0.0.1:${boundPort} (exec=${status.executionEnabled ? status.keeperPublicKey : "DRY_RUN"})`,
   );
 
   let lastLoggedLedger = 0;
+  let lastDiscoveryLedger = 0;
 
   const pollOnce = async () => {
     const t0 = Date.now();
@@ -62,76 +156,149 @@ async function main() {
       status.latestLedger = latestLedger;
       status.rpcEndpoint = provider.url;
 
+      // Auto-discover newly installed Smart Accounts via KyroosPolicy events
+      const startFrom = lastDiscoveryLedger > 0 ? lastDiscoveryLedger : Math.max(1, latestLedger - 2000);
+      const discovered = await discoverInstalledSmartAccounts(provider.url, startFrom).catch(() => []);
+      for (const item of discovered) {
+        db.upsertWatchedAccount(item.smartAccount, item.ruleId, "Auto-discovered");
+      }
+      lastDiscoveryLedger = Math.max(latestLedger - 5, 1);
+
+      let baseSnap: LiveTestnetSnapshot | null = null;
       try {
-        lastOracle = await fetchLiveTestnetOraclePrices(provider.url);
+        baseSnap = await fetchLiveTestnetSnapshot(null, provider.url);
+        lastOracle = {
+          xlmReflector14: baseSnap.xlmPrice.pRef14,
+          xlmRedstone14: baseSnap.xlmPrice.pSec14,
+          usdcRedstone14: baseSnap.usdcPrice.pSec14,
+          reflectorTsSecs: Number(baseSnap.xlmPrice.tsRef),
+          redstoneTsSecs: Number(baseSnap.xlmPrice.tsSec),
+          source: "live-testnet-rpc",
+        };
       } catch {
-        // Retain last verified price read if transient simulation timeout occurs
+        try {
+          lastOracle = await fetchLiveTestnetOraclePrices(provider.url);
+        } catch {
+          // Retain last known verified price
+        }
       }
 
-      const pMin =
-        lastOracle.xlmReflector14 < lastOracle.xlmRedstone14
-          ? lastOracle.xlmReflector14
-          : lastOracle.xlmRedstone14;
+      status.xlmPrice = {
+        reflectorUsd: (Number(lastOracle.xlmReflector14) / 1e14).toFixed(4),
+        redstoneUsd: (Number(lastOracle.xlmRedstone14) / 1e14).toFixed(4),
+        divergenceBps: oracleDivergenceBps(lastOracle.xlmReflector14, lastOracle.xlmRedstone14),
+      };
 
-      const hf7 = computeHealthFactor7(
-        1_632_000_000_000n,
-        pMin,
-        7_500_000n,
-        120_000_000_000n,
-        100_000_000_000_000n,
-        9_500_000n,
-      );
+      const watched = db.getWatchedAccounts();
+      const vaultsForEval: Parameters<typeof evaluateVaultDecisions>[0] = [];
+      const ruleByAccount = new Map<string, number>();
+
+      for (const acct of watched) {
+        try {
+          const snap = await fetchLiveTestnetSnapshot(acct.smartAccount, provider.url);
+          if (snap.protectorRuleId !== null) {
+            db.upsertWatchedAccount(acct.smartAccount, snap.protectorRuleId, acct.label);
+            ruleByAccount.set(acct.smartAccount, snap.protectorRuleId);
+          } else if (acct.ruleId !== null) {
+            ruleByAccount.set(acct.smartAccount, acct.ruleId);
+          }
+          if (snap.hf7 === null || snap.debtUsdc7 === 0n) {
+            db.upsertSnapshot({
+              smartAccount: acct.smartAccount,
+              ledger: latestLedger,
+              hf7: "999000000",
+              state: "WATCH",
+              pRef14: lastOracle.xlmReflector14.toString(),
+              pSec14: lastOracle.xlmRedstone14.toString(),
+              timestamp: Date.now(),
+            });
+            continue;
+          }
+          vaultsForEval.push({
+            smartAccount: acct.smartAccount,
+            hf7: snap.hf7,
+            triggerHf7: snap.policyState?.triggerHf7 ?? 11_500_000n,
+            warnMargin7: 600_000n,
+            lastActionLedger: snap.policyState?.lastActionLedger ?? 0,
+            cooldownLedgers: snap.policyState?.cooldownLedgers ?? 12,
+            paused: snap.policyState?.paused ?? false,
+            estSwapCostBps: 50n,
+            maxCostBps: snap.policyState?.maxCostBps ?? 200n,
+          });
+        } catch {
+          // Skip transient per-account RPC failure in this round
+        }
+      }
 
       const nowSecs = Math.floor(Date.now() / 1000);
       const decisions = evaluateVaultDecisions(
-        [
-          {
-            smartAccount: DEMO_VAULT_ACCOUNT,
-            hf7,
-            triggerHf7: 11_500_000n,
-            warnMargin7: 600_000n,
-            lastActionLedger: 0,
-            cooldownLedgers: 12,
-            paused: false,
-            estSwapCostBps: 50n,
-            maxCostBps: 200n,
-          },
-        ],
+        vaultsForEval,
         {
           pRef14: lastOracle.xlmReflector14,
           tsRef: lastOracle.reflectorTsSecs,
           pSec14: lastOracle.xlmRedstone14,
           tsSec: lastOracle.redstoneTsSecs,
           nowSecs,
-          maxAgeSecs: 86_400, // Testnet RedStone push heartbeat tolerance
-          maxDevBps: 200n,
+          maxAgeSecs: 86_400,
+          maxDevBps: 300n,
         },
         latestLedger,
       );
 
-      const dec = decisions[0]!;
-      db.upsertSnapshot({
-        smartAccount: DEMO_VAULT_ACCOUNT,
-        ledger: latestLedger,
-        hf7: hf7.toString(),
-        state: dec.nextState,
-        pRef14: lastOracle.xlmReflector14.toString(),
-        pSec14: lastOracle.xlmRedstone14.toString(),
-        timestamp: Date.now(),
-      });
+      for (const dec of decisions) {
+        const inp = vaultsForEval.find((v) => v.smartAccount === dec.smartAccount);
+        db.upsertSnapshot({
+          smartAccount: dec.smartAccount,
+          ledger: latestLedger,
+          hf7: (inp?.hf7 ?? 0n).toString(),
+          state: dec.nextState,
+          pRef14: lastOracle.xlmReflector14.toString(),
+          pSec14: lastOracle.xlmRedstone14.toString(),
+          timestamp: Date.now(),
+        });
+
+        if (dec.shouldAct && ruleByAccount.has(dec.smartAccount)) {
+          if (db.tryReserveAction(dec.actionId, dec.smartAccount, latestLedger)) {
+            const ruleId = ruleByAccount.get(dec.smartAccount)!;
+            const execRes = await simulateAndExecuteProtect({
+              rpcUrl: provider.url,
+              keeperKeypair,
+              smartAccount: dec.smartAccount,
+              contextRuleId: ruleId,
+              actionIdHex: dec.actionId,
+              dryRun,
+            });
+            if (execRes.executed && execRes.txHash) {
+              db.markAction(dec.actionId, "CONFIRMED", execRes.txHash);
+              const evt = {
+                actionId: dec.actionId,
+                smartAccount: dec.smartAccount,
+                ledger: execRes.ledger ?? latestLedger,
+                kind: "PROTECT_EXECUTED",
+                detail: `Executed KyroosProtector::protect() on Testnet: tx=${execRes.txHash}`,
+                createdAt: Date.now(),
+              };
+              db.appendEvent(evt);
+              feedServer.broadcast(evt);
+            } else {
+              db.markAction(dec.actionId, execRes.simulated ? "CONFIRMED" : "FAILED");
+            }
+          }
+        }
+      }
 
       if (latestLedger !== lastLoggedLedger) {
         lastLoggedLedger = latestLedger;
         const evt = {
-          actionId: dec.actionId,
-          smartAccount: DEMO_VAULT_ACCOUNT,
+          actionId: `hb_${latestLedger}`,
+          smartAccount: watched[0]?.smartAccount ?? cfg.kyroos.kyroosProtector,
           ledger: latestLedger,
-          kind: dec.nextState,
-          detail: `${dec.reason} · Reflector $${(Number(lastOracle.xlmReflector14) / 1e14).toFixed(4)} / RedStone $${(Number(lastOracle.xlmRedstone14) / 1e14).toFixed(4)} (${lastOracle.source})`,
+          kind: watched.length > 0 ? "ROUND_OK" : "ORACLE_HEARTBEAT",
+          detail: `Ledger #${latestLedger} · Reflector $${status.xlmPrice.reflectorUsd} / RedStone $${status.xlmPrice.redstoneUsd} (Δ ${status.xlmPrice.divergenceBps} bps · ${watched.length} watched)`,
           createdAt: Date.now(),
         };
         db.appendEvent(evt);
-        server.broadcast(evt);
+        feedServer.broadcast(evt);
       }
     } catch (err) {
       console.error("[kyroos-keeper] round RPC error:", err instanceof Error ? err.message : err);
@@ -144,7 +311,7 @@ async function main() {
   const timer = setInterval(pollOnce, 5000);
   process.on("SIGINT", async () => {
     clearInterval(timer);
-    await server.close();
+    await feedServer.close();
     db.close();
     process.exit(0);
   });

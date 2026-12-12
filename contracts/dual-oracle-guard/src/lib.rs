@@ -4,7 +4,7 @@ use kyroos_common::{
     math::check_oracle_band,
     sep40::{Asset, PriceData, Sep40Client},
 };
-use soroban_sdk::{contract, contracterror, contractimpl, contracttype, Address, Env, Vec};
+use soroban_sdk::{contract, contracterror, contractimpl, contracttype, Address, Env, Map, Vec};
 
 #[contracterror]
 #[derive(Copy, Clone, Debug, Eq, PartialEq)]
@@ -43,6 +43,7 @@ pub struct ValidatedPrice {
 #[derive(Clone)]
 enum GuardKey {
     Config,
+    Aliases,
 }
 
 const TARGET_DECIMALS: u32 = 14;
@@ -146,6 +147,7 @@ impl DualOracleGuard {
         max_age_secs: u64,
         max_dev_bps: i128,
         min_ticks: u32,
+        aliases: Map<Address, Asset>,
     ) {
         let cfg = OracleConfig {
             reflector,
@@ -155,6 +157,7 @@ impl DualOracleGuard {
             min_ticks,
         };
         e.storage().instance().set(&GuardKey::Config, &cfg);
+        e.storage().instance().set(&GuardKey::Aliases, &aliases);
     }
 
     pub fn get_config(e: Env) -> Result<OracleConfig, DualOracleError> {
@@ -164,16 +167,30 @@ impl DualOracleGuard {
             .ok_or(DualOracleError::NotInitialized)
     }
 
+    pub fn get_aliases(e: Env) -> Map<Address, Asset> {
+        e.storage()
+            .instance()
+            .get(&GuardKey::Aliases)
+            .unwrap_or_else(|| Map::new(&e))
+    }
+
     /// Pure fail-closed dual-oracle validation.
     /// NEVER mutates persistent storage or extends TTL (anti-TTL-griefing K2 #44452).
     pub fn validate_price(e: Env, asset: Asset) -> Result<ValidatedPrice, DualOracleError> {
         let cfg = Self::get_config(e.clone())?;
         let now_secs = e.ledger().timestamp();
 
+        let ref_asset = match &asset {
+            Asset::Stellar(addr) => Self::get_aliases(e.clone())
+                .get(addr.clone())
+                .unwrap_or_else(|| asset.clone()),
+            Asset::Other(_) => asset.clone(),
+        };
+
         let ref_client = Sep40Client::new(&e, &cfg.reflector);
         let ref_decimals = ref_client.decimals();
         let ref_ticks = ref_client
-            .prices(&asset, &REFLECTOR_RECORDS)
+            .prices(&ref_asset, &REFLECTOR_RECORDS)
             .ok_or(DualOracleError::InsufficientTicks)?;
         let (p_ref_14, ts_ref) = compute_trimmed_twap_14(
             &e,

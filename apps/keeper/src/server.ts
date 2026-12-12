@@ -7,17 +7,33 @@ export interface KeeperStatusSnapshot {
   rpcEndpoint: string;
   lastRoundMs: number;
   uptimeSecs: number;
+  keeperPublicKey?: string | null;
+  executionEnabled?: boolean;
+  watchedCount?: number;
+  contracts?: Record<string, string>;
+  xlmPrice?: { reflectorUsd: string; redstoneUsd: string; divergenceBps: number };
+}
+
+export interface KeeperActionHandlers {
+  registerAccount?: (payload: { smartAccount: string; ruleId?: number | null; label?: string }) => Promise<unknown>;
+  protectAccount?: (payload: { smartAccount: string; dryRun?: boolean }) => Promise<unknown>;
 }
 
 export class KeeperFeedServer {
   private readonly db: KeeperDb;
   private readonly getStatus: () => KeeperStatusSnapshot;
+  private readonly handlers: KeeperActionHandlers;
   private readonly clients = new Set<ServerResponse>();
   private server: Server | null = null;
 
-  constructor(db: KeeperDb, getStatus: () => KeeperStatusSnapshot) {
+  constructor(
+    db: KeeperDb,
+    getStatus: () => KeeperStatusSnapshot,
+    handlers: KeeperActionHandlers = {},
+  ) {
     this.db = db;
     this.getStatus = getStatus;
+    this.handlers = handlers;
   }
 
   broadcast(evt: KeeperEventRecord): void {
@@ -38,6 +54,8 @@ export class KeeperFeedServer {
         body: JSON.stringify({
           ...this.getStatus(),
           vaults: this.db.getSnapshots(),
+          watchedAccounts: this.db.getWatchedAccounts(),
+          recentActions: this.db.getRecentActions(20),
         }),
       };
     }
@@ -55,9 +73,19 @@ export class KeeperFeedServer {
     };
   }
 
+  private async readJsonBody(req: IncomingMessage): Promise<Record<string, unknown>> {
+    const chunks: Buffer[] = [];
+    for await (const chunk of req) {
+      chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+    }
+    const raw = Buffer.concat(chunks).toString("utf8").trim();
+    return raw ? (JSON.parse(raw) as Record<string, unknown>) : {};
+  }
+
   private handleRequest(req: IncomingMessage, res: ServerResponse): void {
     res.setHeader("access-control-allow-origin", "*");
-    res.setHeader("access-control-allow-methods", "GET, OPTIONS");
+    res.setHeader("access-control-allow-methods", "GET, POST, OPTIONS");
+    res.setHeader("access-control-allow-headers", "content-type");
 
     const url = req.url ?? "/";
     if (url === "/api/stream") {
@@ -71,6 +99,43 @@ export class KeeperFeedServer {
       req.on("close", () => {
         this.clients.delete(res);
       });
+      return;
+    }
+
+    if (req.method === "POST" && url === "/api/accounts" && this.handlers.registerAccount) {
+      void (async () => {
+        try {
+          const body = await this.readJsonBody(req);
+          const result = await this.handlers.registerAccount!({
+            smartAccount: String(body.smartAccount ?? ""),
+            ruleId: typeof body.ruleId === "number" ? body.ruleId : null,
+            label: typeof body.label === "string" ? body.label : "",
+          });
+          res.writeHead(200, { "content-type": "application/json" });
+          res.end(JSON.stringify(result));
+        } catch (err) {
+          res.writeHead(400, { "content-type": "application/json" });
+          res.end(JSON.stringify({ error: err instanceof Error ? err.message : String(err) }));
+        }
+      })();
+      return;
+    }
+
+    if (req.method === "POST" && url === "/api/protect" && this.handlers.protectAccount) {
+      void (async () => {
+        try {
+          const body = await this.readJsonBody(req);
+          const result = await this.handlers.protectAccount!({
+            smartAccount: String(body.smartAccount ?? ""),
+            dryRun: Boolean(body.dryRun),
+          });
+          res.writeHead(200, { "content-type": "application/json" });
+          res.end(JSON.stringify(result));
+        } catch (err) {
+          res.writeHead(400, { "content-type": "application/json" });
+          res.end(JSON.stringify({ error: err instanceof Error ? err.message : String(err) }));
+        }
+      })();
       return;
     }
 

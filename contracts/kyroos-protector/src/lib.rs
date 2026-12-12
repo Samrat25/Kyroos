@@ -10,8 +10,9 @@ use kyroos_common::{
 };
 use soroban_sdk::{
     contract, contractclient, contracterror, contractevent, contractimpl, contracttype,
-    panic_with_error, token::TokenClient, Address, BytesN, Env, Vec,
+    panic_with_error, token::TokenClient, Address, BytesN, Env, IntoVal, Map, String, Val, Vec,
 };
+use stellar_accounts::smart_account::{ContextRuleType, Signer, SmartAccountClient};
 
 #[contracterror]
 #[derive(Copy, Clone, Debug, Eq, PartialEq)]
@@ -78,6 +79,8 @@ pub struct ProtectParams {
     pub context_rule_id: u32,
     pub max_rounds: u32,
     pub est_cost_bps: i128,
+    pub stage1_hint_7: i128,
+    pub stage2_sell_hint_7: i128,
 }
 
 #[contracttype]
@@ -97,6 +100,7 @@ enum ProtectorKey {
     PolicyContract,
     OracleGuard,
     UsedAction(Address, BytesN<32>),
+    AccountRule(Address),
 }
 
 #[contractevent]
@@ -241,6 +245,64 @@ impl KyroosProtector {
             .set(&ProtectorKey::OracleGuard, &oracle_guard);
     }
 
+    pub fn get_protector_rule(e: Env, smart_account: Address) -> Option<u32> {
+        e.storage()
+            .persistent()
+            .get(&ProtectorKey::AccountRule(smart_account))
+    }
+
+    /// Atomically installs all 5 CallContract KyroosPolicy context rules onto an OpenZeppelin
+    /// v0.8.0 Smart Account in one transaction (one user signature).
+    pub fn activate_policy(
+        e: Env,
+        smart_account: Address,
+        params: KyroosAccountParams,
+    ) -> Result<u32, ProtectorError> {
+        smart_account.require_auth();
+        let self_addr = e.current_contract_address();
+        if params.protector != self_addr {
+            return Err(ProtectorError::UnsupportedAsset);
+        }
+        let policy_addr: Address = e
+            .storage()
+            .instance()
+            .get(&ProtectorKey::PolicyContract)
+            .ok_or(ProtectorError::NotInitialized)?;
+
+        let val_params: Val = params.clone().into_val(&e);
+        let mut policies: Map<Address, Val> = Map::new(&e);
+        policies.set(policy_addr, val_params);
+        let empty_signers: Vec<Signer> = Vec::new(&e);
+        let sa = SmartAccountClient::new(&e, &smart_account);
+
+        let targets = [
+            (self_addr, String::from_str(&e, "kyroos_prot")),
+            (params.blend_pool, String::from_str(&e, "kyroos_pool")),
+            (params.swap_adapter, String::from_str(&e, "kyroos_swap")),
+            (params.collateral_asset, String::from_str(&e, "kyroos_col")),
+            (params.debt_asset, String::from_str(&e, "kyroos_debt")),
+        ];
+        let mut protector_rule_id = 0u32;
+        for (idx, (target, label)) in targets.iter().enumerate() {
+            let rule = sa.add_context_rule(
+                &ContextRuleType::CallContract(target.clone()),
+                label,
+                &None,
+                &empty_signers,
+                &policies,
+            );
+            if idx == 0 {
+                protector_rule_id = rule.id;
+            }
+        }
+        let rule_key = ProtectorKey::AccountRule(smart_account);
+        e.storage().persistent().set(&rule_key, &protector_rule_id);
+        e.storage()
+            .persistent()
+            .extend_ttl(&rule_key, ACTION_TTL_THRESHOLD, ACTION_EXTEND_AMOUNT);
+        Ok(protector_rule_id)
+    }
+
     pub fn protect(
         e: Env,
         smart_account: Address,
@@ -300,7 +362,7 @@ impl KyroosProtector {
         let usdc_token = TokenClient::new(&e, &cfg.debt_asset);
         let reserve_usdc = usdc_token.balance(&smart_account);
         if reserve_usdc > 0 && debt_u > 0 {
-            let needed_1 = compute_stage1_repay(
+            let exact_needed_1 = compute_stage1_repay(
                 col_u,
                 col_price.p_min_14,
                 col_res.config.c_factor as i128,
@@ -311,6 +373,20 @@ impl KyroosProtector {
                 reserve_usdc.min(remaining_cap),
             )
             .unwrap_or(0);
+            let max_hint_1 = exact_needed_1
+                .saturating_add(20_000_000)
+                .min(reserve_usdc)
+                .min(remaining_cap)
+                .min(debt_u);
+            let min_hint_1 = (exact_needed_1 / 2).min(max_hint_1);
+            let needed_1 = if params.stage1_hint_7 > 0
+                && params.stage1_hint_7 >= min_hint_1
+                && params.stage1_hint_7 <= max_hint_1
+            {
+                params.stage1_hint_7
+            } else {
+                exact_needed_1
+            };
 
             if needed_1 > 0 {
                 let mut reqs = Vec::new(&e);
@@ -388,6 +464,13 @@ impl KyroosProtector {
                     .unwrap_or(bounded_sell);
                 if max_withdraw_safe > 0 && bounded_sell > max_withdraw_safe {
                     bounded_sell = max_withdraw_safe;
+                }
+            }
+            if round == 1 && params.stage2_sell_hint_7 > 0 {
+                let min_sell = bounded_sell / 2;
+                let max_sell = (bounded_sell.saturating_mul(105) / 100).min(col_u);
+                if params.stage2_sell_hint_7 >= min_sell && params.stage2_sell_hint_7 <= max_sell {
+                    bounded_sell = params.stage2_sell_hint_7;
                 }
             }
 

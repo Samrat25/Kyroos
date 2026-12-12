@@ -9,4 +9,5 @@ crate-type = ["cdylib", "rlib"]
 
 [dependencies]
 soroban-sdk.workspace = true
+stellar-accounts.workspace = true
 kyroos-common.workspace = true

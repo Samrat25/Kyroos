@@ -63,7 +63,57 @@ export class KeeperDb {
         detail TEXT NOT NULL,
         created_at INTEGER NOT NULL
       );
+      CREATE TABLE IF NOT EXISTS watched_accounts (
+        smart_account TEXT PRIMARY KEY,
+        rule_id INTEGER,
+        label TEXT NOT NULL DEFAULT '',
+        created_at INTEGER NOT NULL
+      );
     `);
+  }
+
+  upsertWatchedAccount(smartAccount: string, ruleId: number | null, label = ""): void {
+    const stmt = this.db.prepare(`
+      INSERT INTO watched_accounts (smart_account, rule_id, label, created_at)
+      VALUES (?, ?, ?, ?)
+      ON CONFLICT(smart_account) DO UPDATE SET
+        rule_id = COALESCE(excluded.rule_id, watched_accounts.rule_id),
+        label = CASE WHEN excluded.label != '' THEN excluded.label ELSE watched_accounts.label END
+    `);
+    stmt.run(smartAccount, ruleId, label, Date.now());
+  }
+
+  getWatchedAccounts(): Array<{ smartAccount: string; ruleId: number | null; label: string; createdAt: number }> {
+    const rows = this.db
+      .prepare("SELECT * FROM watched_accounts ORDER BY created_at DESC")
+      .all() as Array<Record<string, unknown>>;
+    return rows.map((r) => ({
+      smartAccount: String(r.smart_account),
+      ruleId: r.rule_id === null || r.rule_id === undefined ? null : Number(r.rule_id),
+      label: String(r.label ?? ""),
+      createdAt: Number(r.created_at),
+    }));
+  }
+
+  getRecentActions(limit = 20): Array<{
+    actionId: string;
+    smartAccount: string;
+    ledger: number;
+    status: string;
+    txHash: string | null;
+    createdAt: number;
+  }> {
+    const rows = this.db
+      .prepare("SELECT * FROM actions ORDER BY created_at DESC LIMIT ?")
+      .all(limit) as Array<Record<string, unknown>>;
+    return rows.map((r) => ({
+      actionId: String(r.action_id),
+      smartAccount: String(r.smart_account),
+      ledger: Number(r.ledger),
+      status: String(r.status),
+      txHash: r.tx_hash ? String(r.tx_hash) : null,
+      createdAt: Number(r.created_at),
+    }));
   }
 
   upsertSnapshot(rec: VaultSnapshotRecord): void {
