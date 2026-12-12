@@ -49,7 +49,7 @@ function saveEnv(vars) {
     `SOROBAN_RPC_PRIMARY=${vars.SOROBAN_RPC_PRIMARY}`,
     `SOROBAN_RPC_SECONDARY=${vars.SOROBAN_RPC_SECONDARY}`,
     `PORT=8787`,
-    `KEEPER_EXECUTE=true`,
+    `KEEPER_EXECUTE=${vars.KEEPER_EXECUTE || "false"}`,
     `KEEPER_INTERVAL_MS=5000`,
     "",
   ];
@@ -181,6 +181,7 @@ async function main() {
     TEST_USER_SECRET: testUserSecret,
     SOROBAN_RPC_PRIMARY: t.sorobanRpc,
     SOROBAN_RPC_SECONDARY: "https://rpc-testnet.nodeswithaccuracy.com",
+    KEEPER_EXECUTE: env.KEEPER_EXECUTE || "false",
   });
 
   const server = new rpc.Server(t.sorobanRpc);
@@ -195,6 +196,25 @@ async function main() {
   const wbtcId = "CAP5AMC2OHNVREO66DFIN6DHJMPOBAJ2KCDDIMFBR7WWJH5RZBFM3UEI";
   const onlyProtector = process.argv.includes("--protector-only") && Boolean(t.kyroos?.kyroosPolicy && t.kyroos?.dualOracleGuard);
   const guardAndProtector = process.argv.includes("--guard-and-protector") && Boolean(t.kyroos?.kyroosPolicy && t.kyroos?.redstoneSep40Adapter);
+  const policyAndProtector = process.argv.includes("--policy-and-protector") && Boolean(t.kyroos?.dualOracleGuard);
+
+  if (policyAndProtector) {
+    const policyWasmHash = await uploadWasm(server, deployer, "kyroos_policy.wasm");
+    const policyDeploy = await deployContract(server, deployer, "KyroosPolicy", policyWasmHash, []);
+    const protectorWasmHash = await uploadWasm(server, deployer, "kyroos_protector.wasm");
+    const protectorDeploy = await deployContract(server, deployer, "KyroosProtector", protectorWasmHash, [
+      new Address(policyDeploy.contractId).toScVal(),
+      new Address(t.kyroos.dualOracleGuard).toScVal(),
+    ]);
+    t.kyroos.kyroosPolicy = policyDeploy.contractId;
+    t.kyroos.txHashes.kyroosPolicy = policyDeploy.txHash;
+    t.kyroos.kyroosProtector = protectorDeploy.contractId;
+    t.kyroos.txHashes.kyroosProtector = protectorDeploy.txHash;
+    t.kyroos.deployedAt = new Date().toISOString();
+    writeFileSync(NETWORKS_PATH, `${JSON.stringify(networks, null, 2)}\n`, "utf8");
+    console.log("[done] Updated kyroosPolicy & kyroosProtector in packages/math-vectors/networks.json");
+    return;
+  }
 
   if (guardAndProtector) {
     const guardWasmHash = await uploadWasm(server, deployer, "dual_oracle_guard.wasm");

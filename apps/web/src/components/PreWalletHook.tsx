@@ -66,7 +66,7 @@ export function PreWalletHook({ busy, onCreatePasskey, onConnectWallet }: Props)
             Sleep through Stellar crashes. Keep custody of your coins.
           </h1>
           <p style={{ margin: 0, fontSize: 14, color: "var(--muted)", maxWidth: 680 }}>
-            Preview exact Blend V2 fixed-point rescue math in 15 seconds—then connect Freighter (Varial), Lobstr, xBull,
+            Preview exact Blend V2 fixed-point rescue math in 15 seconds—then connect Varial (formerly Freighter), Lobstr, xBull,
             or create a live Testnet biometric Passkey Smart Account funded with 9,900 XLM.
           </p>
         </div>
@@ -170,7 +170,7 @@ export function PreWalletHook({ busy, onCreatePasskey, onConnectWallet }: Props)
 
       <div style={{ display: "flex", flexWrap: "wrap", gap: 10, marginTop: 16 }}>
         <button className="primary-btn" onClick={onConnectWallet} disabled={busy}>
-          <Wallet size={16} /> Connect Wallet (Varial / Lobstr / xBull)
+          <Wallet size={16} /> Connect Wallet (Varial (formerly Freighter) / Lobstr / xBull)
         </button>
         <button className="safe-btn" onClick={onCreatePasskey} disabled={busy}>
           <Fingerprint size={16} /> Create Live Passkey Smart Account (9,900 XLM)

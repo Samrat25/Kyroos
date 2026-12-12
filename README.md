@@ -3,7 +3,8 @@
 **Non-Custodial Automated Liquidation Protection for Stellar Blend V2** — powered by **OpenZeppelin Smart Accounts (`stellar-accounts = "=0.8.0"`)**, **Dual Fail-Closed SEP-40 Oracles (Reflector + RedStone)**, **Reserve-First USDC Repayment**, and **Mode B Iterative Unwind**.
 
 > **Status:** Stellar Testnet MVP (Web + Protocol + Open 5s Keeper + Deterministic Lab)  
-> **Non-Custodial:** User collateral and USDC reserves never leave the user's OpenZeppelin Smart Account.
+> **Non-Custodial:** User collateral and USDC reserves never leave the user's OpenZeppelin Smart Account. Reduces liquidation risk within configured dual-oracle & slippage bounds (safe shadow mode `KEEPER_EXECUTE=false` by default).  
+> **Wallets:** Supports **Varial (formerly Freighter)**, Lobstr, xBull, Hana, Albedo, Ledger & Browser WebAuthn Passkeys.
 
 ---
 

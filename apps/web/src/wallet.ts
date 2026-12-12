@@ -78,10 +78,12 @@ let kitInitialized = false;
 
 export function ensureWalletKit(): void {
   if (kitInitialized || typeof window === "undefined") return;
+  const varialModule = new FreighterModule();
+  varialModule.productName = "Varial (formerly Freighter)";
   StellarWalletsKit.init({
     network: Networks.TESTNET,
     modules: [
-      new FreighterModule(),
+      varialModule,
       new xBullModule(),
       new AlbedoModule(),
       new LobstrModule(),

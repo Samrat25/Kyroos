@@ -35,7 +35,7 @@ export const TRANSLATIONS: Record<Locale, TranslationDict> = {
     testnetBadge: "STELLAR TESTNET",
     custodyBadge: "Your Wallet, Your Cash",
     disclaimer:
-      "Non-custodial OpenZeppelin Smart Account v0.8.0 policy execution. Testnet MVP. Under India's Income-tax Act, 2025 Sections 194 & 393, routine crypto-to-crypto swaps incur 30% tax on gains and 1% TDS — Reserve-First cuts collateral sold by 64.4% in crash replays.",
+      "Non-custodial OpenZeppelin Smart Account v0.8.0 policy execution. Reduces liquidation risk automatically; extreme oracle freezes or thin-pool gaps may refuse swaps. Testnet MVP. Under India's Income-tax Act, 2025 Sections 194 & 393, routine crypto-to-crypto swaps incur 30% tax on gains and 1% TDS — Reserve-First cuts collateral sold by 64.4% in crash replays.",
     tabShield: "Shield",
     tabArmRule: "Arm Rule",
     tabCrashLab: "Crash Lab",
@@ -63,7 +63,7 @@ export const TRANSLATIONS: Record<Locale, TranslationDict> = {
     testnetBadge: "স্টেলার টেস্টনেট",
     custodyBadge: "আপনার ওয়ালেট, আপনার অর্থ",
     disclaimer:
-      "নন-কাস্টোডিয়াল OpenZeppelin স্মার্ট অ্যাকাউন্ট v0.8.0। শুধুমাত্র টেস্টনেট। শিক্ষামূলক VDA তথ্য কর বা আর্থিক পরামর্শ নয়।",
+      "নন-কাস্টোডিয়াল OpenZeppelin স্মার্ট অ্যাকাউন্ট v0.8.0। স্বয়ংক্রিয়ভাবে লিকুইডেশন ঝুঁকি কমায়; শুধুমাত্র টেস্টনেট। শিক্ষামূলক VDA তথ্য কর বা আর্থিক পরামর্শ নয়।",
     tabShield: "শিল্ড",
     tabArmRule: "নিয়ম সেট",
     tabCrashLab: "ক্র্যাশ ল্যাব",
@@ -91,7 +91,7 @@ export const TRANSLATIONS: Record<Locale, TranslationDict> = {
     testnetBadge: "स्टेलर टेस्टनेट",
     custodyBadge: "आपका वॉलेट, आपका कैश",
     disclaimer:
-      "नॉन-कस्टोडियल OpenZeppelin स्मार्ट अकाउंट v0.8.0। केवल टेस्टनेट। शैक्षिक VDA जानकारी कर या वित्तीय सलाह नहीं है।",
+      "नॉन-कस्टोडियल OpenZeppelin स्मार्ट अकाउंट v0.8.0। स्वचालित रूप से लिक्विडेशन जोखिम कम करता है; केवल टेस्टनेट। शैक्षिक VDA जानकारी कर या वित्तीय सलाह नहीं है।",
     tabShield: "शील्ड",
     tabArmRule: "रूल सेट",
     tabCrashLab: "क्रैश लैब",

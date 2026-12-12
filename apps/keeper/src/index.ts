@@ -35,7 +35,7 @@ async function main() {
   const port = Number(process.env.KYROOS_KEEPER_PORT ?? "8787");
   const primaryRpc = process.env.STELLAR_RPC_URL ?? cfg.sorobanRpc;
   const backupRpc = process.env.STELLAR_RPC_BACKUP_URL ?? primaryRpc;
-  const dryRun = process.env.KEEPER_EXECUTE === "false";
+  const dryRun = process.env.KEEPER_EXECUTE !== "true";
   const keeperKeypair = loadKeeperKeypair();
 
   const db = new KeeperDb(dbPath);
@@ -269,13 +269,16 @@ async function main() {
               dryRun,
             });
             if (execRes.executed && execRes.txHash) {
+              const refusedFlag = Boolean((execRes.result as { refused?: boolean } | undefined)?.refused);
               db.markAction(dec.actionId, "CONFIRMED", execRes.txHash);
               const evt = {
                 actionId: dec.actionId,
                 smartAccount: dec.smartAccount,
                 ledger: execRes.ledger ?? latestLedger,
-                kind: "PROTECT_EXECUTED",
-                detail: `Executed KyroosProtector::protect() on Testnet: tx=${execRes.txHash}`,
+                kind: refusedFlag ? "REFUSED_THIN_POOL" : "PROTECT_EXECUTED",
+                detail: refusedFlag
+                  ? `Refused Stage 2 swap due to thin pool / slippage cap (collaterals intact): tx=${execRes.txHash}`
+                  : `Executed KyroosProtector::protect() on Testnet: tx=${execRes.txHash}`,
                 createdAt: Date.now(),
               };
               db.appendEvent(evt);

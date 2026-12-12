@@ -14,7 +14,7 @@ use kyroos_policy::{KyroosAccountParams, KyroosPolicy};
 use kyroos_protector::{KyroosProtector, KyroosProtectorClient, ProtectParams};
 use redstone_sep40_adapter::RedStoneSep40Adapter;
 use soroban_sdk::{
-    testutils::{Address as _, Ledger},
+    testutils::{Address as _, Events, Ledger},
     token::{StellarAssetClient, TokenClient},
     xdr::{
         InvokeContractArgs, Limits, ScVal, SorobanAddressCredentials, SorobanAuthorizationEntry,
@@ -731,4 +731,267 @@ fn activate_policy_installs_all_5_rules_atomically() {
     };
     let rule_id = client.activate_policy(&fresh_sa, &params);
     assert_eq!(client.get_protector_rule(&fresh_sa), Some(rule_id));
+}
+
+#[test]
+fn k01_exploit1_toplevel_swap_usdc_zero_min_out_rejected() {
+    let f = setup_fixture();
+    let e = &f.e;
+    e.set_auths(&[]);
+
+    let full_idle_usdc = 30_000_000_000i128; // $3,000 idle USDC reserve
+    let inv_usdc_xfer = fn_inv(
+        &f.usdc,
+        "transfer",
+        std::vec![
+            to_scval(e, &f.smart_account),
+            to_scval(e, &f.amm),
+            to_scval(e, full_idle_usdc),
+        ],
+        std::vec![],
+    );
+    let inv_swap = fn_inv(
+        &f.swap_adapter,
+        "swap_exact_in",
+        std::vec![
+            to_scval(e, &f.smart_account),
+            to_scval(e, &f.usdc),
+            to_scval(e, &f.xlm),
+            to_scval(e, full_idle_usdc),
+            to_scval(e, 0i128),
+            to_scval(e, 9_999_999_999u64),
+        ],
+        std::vec![inv_usdc_xfer],
+    );
+    let payload = AuthPayload {
+        signers: Map::new(e),
+        context_rule_ids: Vec::from_array(e, [f.rule_swap, f.rule_usdc]),
+    };
+    let entry = SorobanAuthorizationEntry {
+        credentials: SorobanCredentials::Address(SorobanAddressCredentials {
+            address: (&f.smart_account).into(),
+            nonce: 101,
+            signature_expiration_ledger: 2000,
+            signature: to_scval(e, payload),
+        }),
+        root_invocation: inv_swap,
+    };
+    e.set_auths(&[entry]);
+
+    let swap = SwapAdapterClient::new(e, &f.swap_adapter);
+    let res = swap.try_swap_exact_in(
+        &f.smart_account,
+        &f.usdc,
+        &f.xlm,
+        &full_idle_usdc,
+        &0i128,
+        &9_999_999_999u64,
+    );
+    assert!(
+        res.is_err(),
+        "K-01 exploit 1 succeeded: top-level zero-signer swap_exact_in(min_out=0) should be rejected"
+    );
+}
+
+#[test]
+fn k01_exploit2_toplevel_transfer_to_swap_adapter_rejected() {
+    let f = setup_fixture();
+    let e = &f.e;
+    e.set_auths(&[]);
+
+    let amount = 30_000_000_000i128;
+    let inv = fn_inv(
+        &f.usdc,
+        "transfer",
+        std::vec![
+            to_scval(e, &f.smart_account),
+            to_scval(e, &f.swap_adapter),
+            to_scval(e, amount),
+        ],
+        std::vec![],
+    );
+    let payload = AuthPayload {
+        signers: Map::new(e),
+        context_rule_ids: Vec::from_array(e, [f.rule_usdc]),
+    };
+    let entry = SorobanAuthorizationEntry {
+        credentials: SorobanCredentials::Address(SorobanAddressCredentials {
+            address: (&f.smart_account).into(),
+            nonce: 102,
+            signature_expiration_ledger: 2000,
+            signature: to_scval(e, payload),
+        }),
+        root_invocation: inv,
+    };
+    e.set_auths(&[entry]);
+
+    let usdc_client = TokenClient::new(e, &f.usdc);
+    let res = usdc_client.try_transfer(&f.smart_account, &f.swap_adapter, &amount);
+    assert!(
+        res.is_err(),
+        "K-01 exploit 2 succeeded: top-level zero-signer usdc.transfer(sa, swap_adapter) should be rejected"
+    );
+}
+
+#[test]
+fn k01_exploit3_toplevel_withdraw_all_collateral_rejected() {
+    let f = setup_fixture();
+    let e = &f.e;
+    e.set_auths(&[]);
+
+    // Withdraw free collateral margin (~10,000 XLM, still >= 1.0 HF) top-level without protector
+    let withdraw_amt = 100_000_000_000i128;
+    let mut reqs = Vec::new(e);
+    reqs.push_back(Request {
+        address: f.xlm.clone(),
+        amount: withdraw_amt,
+        request_type: RequestType::WithdrawCollateral as u32,
+    });
+    let inv = fn_inv(
+        &f.pool,
+        "submit",
+        std::vec![
+            to_scval(e, &f.smart_account),
+            to_scval(e, &f.smart_account),
+            to_scval(e, &f.smart_account),
+            to_scval(e, reqs.clone()),
+        ],
+        std::vec![],
+    );
+    let payload = AuthPayload {
+        signers: Map::new(e),
+        context_rule_ids: Vec::from_array(e, [f.rule_pool]),
+    };
+    let entry = SorobanAuthorizationEntry {
+        credentials: SorobanCredentials::Address(SorobanAddressCredentials {
+            address: (&f.smart_account).into(),
+            nonce: 103,
+            signature_expiration_ledger: 2000,
+            signature: to_scval(e, payload),
+        }),
+        root_invocation: inv,
+    };
+    e.set_auths(&[entry]);
+
+    let pool_client = crate::MockBlendPoolClient::new(e, &f.pool);
+    let res = pool_client.try_submit(&f.smart_account, &f.smart_account, &f.smart_account, &reqs);
+    assert!(
+        res.is_err(),
+        "K-01 exploit 3 succeeded: top-level zero-signer pool.submit(WithdrawCollateral) should be rejected"
+    );
+}
+
+#[test]
+fn k02_thin_pool_refusal_keeps_balances_and_persists_event() {
+    let f = setup_fixture();
+    let e = &f.e;
+    e.mock_all_auths();
+
+    // Drain idle USDC so Stage 1 = 0 and Stage 2 MUST run
+    let usdc_client = TokenClient::new(e, &f.usdc);
+    let xlm_client = TokenClient::new(e, &f.xlm);
+    let sink = Address::generate(e);
+    usdc_client.transfer(&f.smart_account, &sink, &30_000_000_000i128);
+
+    // Make AMM severely thin/expensive so Stage 2 swap fails slippage cap (InsufficientOutput #7)
+    let amm_client = crate::MockAmmClient::new(e, &f.amm);
+    amm_client.set_reserves(&10_000_000_000i128, &1_380_000_000i128);
+
+    let pool_client = crate::MockBlendPoolClient::new(e, &f.pool);
+    let pos_before = pool_client.get_positions(&f.smart_account);
+    let col_before = pos_before.collateral.get(0).unwrap();
+    let debt_before = pos_before.liabilities.get(1).unwrap();
+
+    let client = KyroosProtectorClient::new(e, &f.protector);
+    let res = client.protect(
+        &f.smart_account,
+        &ProtectParams {
+            action_id: BytesN::from_array(e, &[21u8; 32]),
+            context_rule_id: f.rule_protector,
+            max_rounds: 5,
+            est_cost_bps: 50,
+            stage1_hint_7: 0,
+            stage2_sell_hint_7: 0,
+        },
+    );
+    let protect_events = e.events().all();
+
+    assert!(
+        res.refused,
+        "Expected structured refused=true non-error result"
+    );
+    assert!(!res.partial);
+    assert_eq!(res.stage1_repaid, 0);
+    assert_eq!(res.stage2_swapped_col, 0);
+    assert_eq!(res.stage2_repaid, 0);
+    assert_eq!(res.hf_after_7, res.hf_before_7);
+
+    // Verify Blend collateral & debt remained intact and no withdrawn XLM stayed idle in smart account
+    let pos_after = pool_client.get_positions(&f.smart_account);
+    let col_after = pos_after.collateral.get(0).unwrap();
+    let debt_after = pos_after.liabilities.get(1).unwrap();
+    assert!(
+        (col_before - col_after).abs() <= 1,
+        "Collateral bTokens altered unexpectedly: before={col_before}, after={col_after}"
+    );
+    assert_eq!(debt_after, debt_before);
+    assert_eq!(xlm_client.balance(&f.smart_account), 0);
+
+    // Confirm ProtectionRefused event persisted cleanly (non-empty contract events from this tx)
+    assert!(
+        !protect_events.events().is_empty(),
+        "Expected ProtectionRefused event to persist"
+    );
+}
+
+#[test]
+fn k02_forced_round2_swap_failure_rolls_back_withdrawn_collateral() {
+    let f = setup_fixture();
+    let e = &f.e;
+    e.mock_all_auths();
+
+    // Drain idle USDC so Stage 2 executes multiple rounds
+    let usdc_client = TokenClient::new(e, &f.usdc);
+    let xlm_client = TokenClient::new(e, &f.xlm);
+    let sink = Address::generate(e);
+    usdc_client.transfer(&f.smart_account, &sink, &30_000_000_000i128);
+
+    // Seed AMM big enough for Round 1 (~11,960 XLM) at <2% cost, shifting pool spot so Round 2 fails slippage!
+    let amm_client = crate::MockAmmClient::new(e, &f.amm);
+    amm_client.set_reserves(&8_500_000_000_000i128, &1_173_000_000_000i128);
+
+    let pool_client = crate::MockBlendPoolClient::new(e, &f.pool);
+    let client = KyroosProtectorClient::new(e, &f.protector);
+    let res = client.protect(
+        &f.smart_account,
+        &ProtectParams {
+            action_id: BytesN::from_array(e, &[22u8; 32]),
+            context_rule_id: f.rule_protector,
+            max_rounds: 5,
+            est_cost_bps: 50,
+            stage1_hint_7: 0,
+            stage2_sell_hint_7: 0,
+        },
+    );
+    let protect_events = e.events().all();
+
+    assert!(res.refused, "Expected Round-2 thin-pool refusal flag");
+    assert!(
+        res.partial,
+        "Expected Round-1 partial protection + Round-2 rollback"
+    );
+    assert!(res.stage2_repaid > 0);
+    assert!(!protect_events.events().is_empty());
+    // Crucial K-02 invariant: zero withdrawn Round-2 XLM stuck outside Blend Pool
+    assert_eq!(xlm_client.balance(&f.smart_account), 0);
+    // Collateral still inside Blend > 0 and HF strictly improved from Round 1
+    assert!(res.hf_after_7 > res.hf_before_7);
+    assert!(
+        pool_client
+            .get_positions(&f.smart_account)
+            .collateral
+            .get(0)
+            .unwrap()
+            > 0
+    );
 }

@@ -320,23 +320,38 @@ export function ShieldCommandCenter({
               <span>{t.costSafetyTitle}</span>
               <span className="pill pill-info">0% Upfront Fee</span>
             </h3>
-            <div className="grid-3" style={{ gap: 8 }}>
+            <div className="grid-2" style={{ gap: 8 }}>
               <div className="mono-row">
-                <span>Liq Penalty Risk</span>
-                <strong>${avoidedPenaltyUsd.toFixed(2)}</strong>
+                <span>Stage 1 Swap Fee (Reserve)</span>
+                <strong style={{ color: "#6ee7b7" }}>$0.00 (0% slip)</strong>
               </div>
               <div className="mono-row">
-                <span>Buffer Used</span>
-                <strong>${bufferUsedUsd.toFixed(2)}</strong>
+                <span>Idle USDC Opp. Cost (~4.5% APR)</span>
+                <strong>
+                  $
+                  {(
+                    (snapshot ? Number(snapshot.walletUsdcBalance7) / 1e7 : 0) *
+                    0.045
+                  ).toFixed(2)}
+                  /yr
+                </strong>
               </div>
               <div className="mono-row">
-                <span>Stage 1 Swap Fee</span>
-                <strong style={{ color: "#6ee7b7" }}>$0.00</strong>
+                <span>Stage 2 Max Swap Cap</span>
+                <strong>
+                  {policy ? `${(Number(policy.maxCostBps) / 100).toFixed(2)}% (${policy.maxCostBps.toString()} bps)` : "2.00% (200 bps)"}
+                </strong>
+              </div>
+              <div className="mono-row">
+                <span>Liq Penalty At Risk · Buffer Used</span>
+                <strong>
+                  ${avoidedPenaltyUsd.toFixed(2)} · ${bufferUsedUsd.toFixed(2)}
+                </strong>
               </div>
             </div>
             <div style={{ fontSize: 12, color: "var(--muted)", marginTop: 10 }}>
               Estimated next Stage 1 repay needed to reach {formatFixed7(targetHf7, 2)}:{" "}
-              <strong>${formatFixed7(stage1Needed7, 2)} USDC</strong> (0% DEX swap fee if buffer covers).
+              <strong>${formatFixed7(stage1Needed7, 2)} USDC</strong> (reduces liquidation risk via non-custodial defense — not a guarantee under extreme liquidity gaps).
             </div>
           </div>
         </div>

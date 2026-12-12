@@ -92,6 +92,7 @@ pub struct ProtectResult {
     pub stage2_swapped_col: i128,
     pub stage2_repaid: i128,
     pub partial: bool,
+    pub refused: bool,
 }
 
 #[contracttype]
@@ -130,6 +131,14 @@ pub struct ProtectionRefused {
 #[contractclient(name = "KyroosPolicyClient")]
 pub trait KyroosPolicyInterface {
     fn begin_execution(e: &Env, smart_account: Address, context_rule_id: u32) -> PolicyState;
+    fn set_execution_oracle_bounds(
+        e: &Env,
+        smart_account: Address,
+        context_rule_id: u32,
+        col_p_min_14: i128,
+        debt_p_max_14: i128,
+    );
+    fn abort_execution(e: &Env, smart_account: Address, context_rule_id: u32);
     fn commit_execution(e: &Env, smart_account: Address, context_rule_id: u32, repaid_amount: i128);
 }
 
@@ -251,6 +260,13 @@ impl KyroosProtector {
             .get(&ProtectorKey::AccountRule(smart_account))
     }
 
+    pub fn get_oracle_guard(e: Env) -> Result<Address, ProtectorError> {
+        e.storage()
+            .instance()
+            .get(&ProtectorKey::OracleGuard)
+            .ok_or(ProtectorError::NotInitialized)
+    }
+
     /// Atomically installs all 5 CallContract KyroosPolicy context rules onto an OpenZeppelin
     /// v0.8.0 Smart Account in one transaction (one user signature).
     pub fn activate_policy(
@@ -344,8 +360,16 @@ impl KyroosProtector {
         );
 
         if hf_before_7 > cfg.trigger_hf_7 {
+            policy_client.abort_execution(&smart_account, &params.context_rule_id);
             return Err(ProtectorError::HealthyPosition);
         }
+
+        policy_client.set_execution_oracle_bounds(
+            &smart_account,
+            &params.context_rule_id,
+            &col_price.p_min_14,
+            &debt_price.p_max_14,
+        );
 
         let col_bt = positions.collateral.get(col_res.config.index).unwrap_or(0);
         let debt_dt = positions
@@ -407,6 +431,7 @@ impl KyroosProtector {
         let mut stage2_swapped_col: i128 = 0;
         let mut stage2_repaid: i128 = 0;
         let mut partial = false;
+        let mut refused = false;
 
         // Stage 2: Mode B Iterative Withdraw-Swap-Repay (Survives Blend Status 3 "On Ice")
         let max_rounds = if params.max_rounds == 0 {
@@ -424,9 +449,30 @@ impl KyroosProtector {
         )
         .unwrap_or(0);
 
+        // Option A pre-check: if estimated Stage 2 swap cost exceeds cap before withdrawing collateral,
+        // emit persistent ProtectionRefused without touching Blend collateral.
+        if curr_hf.saturating_add(1) < cfg.target_hf_7
+            && params.est_cost_bps > cfg.max_cost_bps
+            && remaining_cap > 0
+            && col_u > 0
+        {
+            refused = true;
+            ProtectionRefused {
+                smart_account: smart_account.clone(),
+                action_id: params.action_id.clone(),
+                hf_before_7,
+                reason_code: ProtectorError::ThinPoolRefusal as u32,
+            }
+            .publish(&e);
+            if stage1_repaid > 0 {
+                partial = true;
+            }
+        }
+
         let mut round = 0u32;
         // Permit 1-unit (1e-7) HF rounding tolerance from Blend's floor d_token burn.
-        while curr_hf.saturating_add(1) < cfg.target_hf_7
+        while !refused
+            && curr_hf.saturating_add(1) < cfg.target_hf_7
             && round < max_rounds
             && remaining_cap > 0
             && col_u > 0
@@ -503,28 +549,33 @@ impl KyroosProtector {
             let swapped_out = match swap_res {
                 Ok(Ok(out)) => out,
                 _ => {
-                    // Thin pool / slippage cap hit: re-deposit withdrawn collateral to keep user safe!
-                    // Note: if stage1 already succeeded, return partial protection rather than reverting Stage 1.
+                    // K-02 Option B rollback: immediately re-supply the withdrawn collateral to Blend
+                    // so collateral & debt balances never remain exposed when a swap fails.
+                    let mut rollback_reqs = Vec::new(&e);
+                    rollback_reqs.push_back(Request {
+                        address: cfg.collateral_asset.clone(),
+                        amount: bounded_sell,
+                        request_type: RequestType::SupplyCollateral as u32,
+                    });
+                    let _ = pool_client.submit(
+                        &smart_account,
+                        &smart_account,
+                        &smart_account,
+                        &rollback_reqs,
+                    );
+
+                    refused = true;
+                    ProtectionRefused {
+                        smart_account: smart_account.clone(),
+                        action_id: params.action_id.clone(),
+                        hf_before_7,
+                        reason_code: ProtectorError::ThinPoolRefusal as u32,
+                    }
+                    .publish(&e);
                     if stage1_repaid > 0 || stage2_repaid > 0 {
                         partial = true;
-                        ProtectionRefused {
-                            smart_account: smart_account.clone(),
-                            action_id: params.action_id.clone(),
-                            hf_before_7,
-                            reason_code: ProtectorError::ThinPoolRefusal as u32,
-                        }
-                        .publish(&e);
-                        break;
-                    } else {
-                        ProtectionRefused {
-                            smart_account: smart_account.clone(),
-                            action_id: params.action_id.clone(),
-                            hf_before_7,
-                            reason_code: ProtectorError::ThinPoolRefusal as u32,
-                        }
-                        .publish(&e);
-                        return Err(ProtectorError::ThinPoolRefusal);
                     }
+                    break;
                 }
             };
 
@@ -563,6 +614,24 @@ impl KyroosProtector {
 
         let total_repaid = stage1_repaid + stage2_repaid;
         if total_repaid <= 0 {
+            policy_client.abort_execution(&smart_account, &params.context_rule_id);
+            if refused {
+                e.storage().persistent().set(&action_key, &true);
+                e.storage().persistent().extend_ttl(
+                    &action_key,
+                    ACTION_TTL_THRESHOLD,
+                    ACTION_EXTEND_AMOUNT,
+                );
+                return Ok(ProtectResult {
+                    hf_before_7,
+                    hf_after_7: hf_before_7,
+                    stage1_repaid: 0,
+                    stage2_swapped_col: 0,
+                    stage2_repaid: 0,
+                    partial: false,
+                    refused: true,
+                });
+            }
             return Err(ProtectorError::ZeroAction);
         }
 
@@ -575,6 +644,7 @@ impl KyroosProtector {
             &cfg.debt_asset,
         );
         if hf_after_7 <= hf_before_7 {
+            policy_client.abort_execution(&smart_account, &params.context_rule_id);
             return Err(ProtectorError::HealthNotImproved);
         }
 
@@ -606,6 +676,7 @@ impl KyroosProtector {
             stage2_swapped_col,
             stage2_repaid,
             partial,
+            refused,
         })
     }
 }
