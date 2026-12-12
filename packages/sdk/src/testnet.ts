@@ -251,8 +251,13 @@ export interface LivePolicyView {
   dailyRepaid: bigint;
 }
 
+export type OracleStatusKind = "OK" | "HALT_DIVERGENCE" | "HALT_STALE";
+
 export interface LiveTestnetSnapshot {
   ledgerSequence: number;
+  poolStatus: number;
+  oracleStatus: OracleStatusKind;
+  oracleSpreadBps: number;
   xlmPrice: LiveOraclePair;
   usdcPrice: LiveOraclePair;
   xlmReserve: LiveBlendReserve;
@@ -267,6 +272,85 @@ export interface LiveTestnetSnapshot {
   protectorRuleId: number | null;
   policyState: LivePolicyView | null;
   fetchedAt: number;
+}
+
+export interface OnChainKyroosEvent {
+  id: string;
+  ledger: number;
+  ledgerClosedAt: string;
+  txHash: string;
+  kind: "PROTECTED" | "REFUSED" | "POLICY_INSTALLED" | "POLICY_COMMITTED" | "UNINSTALLED";
+  smartAccount: string;
+  hfBefore7?: bigint;
+  hfAfter7?: bigint;
+  stage1Repaid7?: bigint;
+  stage2SwappedCol7?: bigint;
+  stage2Repaid7?: bigint;
+  reasonCode?: number;
+  detail: string;
+}
+
+export interface PositionThresholdMetrics {
+  liquidationXlmPrice14: bigint;
+  triggerXlmPrice14: bigint;
+  dropToLiquidationPct: number;
+  dropToRescuePct: number;
+  netEquityUsd: number;
+  collateralUsd: number;
+  debtUsd: number;
+  maxSafeLtvPct: number;
+  maxSafeLeverageX: number;
+}
+
+export function computePositionThresholds(input: {
+  collateralXlm7: bigint;
+  debtUsdc7: bigint;
+  xlmPrice14: bigint;
+  usdcPrice14: bigint;
+  cFactor7: bigint;
+  lFactor7: bigint;
+  triggerHf7: bigint;
+}): PositionThresholdMetrics {
+  const colUsd = (Number(input.collateralXlm7) / 1e7) * (Number(input.xlmPrice14) / 1e14);
+  const debtUsd = (Number(input.debtUsdc7) / 1e7) * (Number(input.usdcPrice14) / 1e14);
+  const c = Number(input.cFactor7) / 1e7;
+  const l = Number(input.lFactor7) / 1e7;
+  const maxSafeLtvPct = c * l * 100;
+  const trig = Number(input.triggerHf7) / 1e7;
+  const maxSafeLtvAtTrigger = (c * l) / Math.max(trig, 1.01);
+  const maxSafeLeverageX = maxSafeLtvAtTrigger < 0.99 ? 1 / (1 - maxSafeLtvAtTrigger) : 1;
+
+  let liquidationXlmPrice14 = 0n;
+  let triggerXlmPrice14 = 0n;
+  if (input.collateralXlm7 > 0n && input.debtUsdc7 > 0n && input.cFactor7 > 0n && input.lFactor7 > 0n) {
+    // At HF = 1.0 (1e7): col * p_xlm * c = debt * p_usdc / l  =>  p_xlm = (debt * p_usdc * 1e7 * 1e7) / (col * c * l)
+    const numBase = input.debtUsdc7 * input.usdcPrice14 * SCALAR_7 * SCALAR_7;
+    const denomBase = input.collateralXlm7 * input.cFactor7 * input.lFactor7;
+    if (denomBase > 0n) {
+      liquidationXlmPrice14 = numBase / denomBase;
+      triggerXlmPrice14 = (liquidationXlmPrice14 * input.triggerHf7) / SCALAR_7;
+    }
+  }
+
+  const nowP = Number(input.xlmPrice14);
+  const dropToLiq = nowP > 0 && liquidationXlmPrice14 > 0n
+    ? Math.max(-99, ((Number(liquidationXlmPrice14) - nowP) / nowP) * 100)
+    : -100;
+  const dropToRescue = nowP > 0 && triggerXlmPrice14 > 0n
+    ? ((Number(triggerXlmPrice14) - nowP) / nowP) * 100
+    : -100;
+
+  return {
+    liquidationXlmPrice14,
+    triggerXlmPrice14,
+    dropToLiquidationPct: dropToLiq,
+    dropToRescuePct: dropToRescue,
+    netEquityUsd: Math.max(0, colUsd - debtUsd),
+    collateralUsd: colUsd,
+    debtUsd,
+    maxSafeLtvPct,
+    maxSafeLeverageX,
+  };
 }
 
 export async function simulateRead(
@@ -328,6 +412,31 @@ async function fetchLatestLedgerSeq(rpcUrl: string): Promise<number> {
   return data.result?.sequence ?? 0;
 }
 
+async function fetchFallbackOraclePair(
+  server: rpc.Server,
+  cfg: TestnetConfig,
+  symbol: "XLM" | "USDC",
+  assetId: string,
+): Promise<LiveOraclePair> {
+  const otherArg = xdr.ScVal.scvVec([xdr.ScVal.scvSymbol("Other"), xdr.ScVal.scvSymbol(symbol)]);
+  const [refRaw, secRaw] = await Promise.all([
+    simulateRead(server, cfg.oracles.reflectorExternalCexDex, "lastprice", [otherArg]).catch(() => null),
+    simulateRead(server, cfg.kyroos.redstoneSep40Adapter, "lastprice", [encodeSep40StellarAsset(assetId)]).catch(() => null),
+  ]);
+  const rObj = (refRaw ?? {}) as { price?: bigint; timestamp?: bigint };
+  const sObj = (secRaw ?? {}) as { price?: bigint; timestamp?: bigint };
+  const pRef14 = BigInt(rObj.price ?? 12_000_000_000_000n);
+  const pSec14 = BigInt(sObj.price ?? pRef14);
+  return {
+    pRef14,
+    pSec14,
+    pMin14: pRef14 < pSec14 ? pRef14 : pSec14,
+    pMax14: pRef14 > pSec14 ? pRef14 : pSec14,
+    tsRef: BigInt(rObj.timestamp ?? 0n),
+    tsSec: BigInt(sObj.timestamp ?? 0n),
+  };
+}
+
 export async function fetchLiveTestnetSnapshot(
   accountAddress: string | null = null,
   rpcUrlOverride?: string,
@@ -337,23 +446,44 @@ export async function fetchLiveTestnetSnapshot(
   const server = new rpc.Server(rpcUrl);
   const ledgerSequence = await fetchLatestLedgerSeq(rpcUrl);
 
-  const [xlmPriceRaw, usdcPriceRaw, xlmResRaw, usdcResRaw] = await Promise.all([
+  let oracleStatus: OracleStatusKind = "OK";
+  const [xlmPriceRes, usdcPriceRes, xlmResRaw, usdcResRaw, poolCfgRaw] = await Promise.all([
     simulateRead(server, cfg.kyroos.dualOracleGuard, "validate_price", [
       encodeSep40StellarAsset(cfg.tokens.xlmSac),
-    ]),
+    ]).catch((e: Error) => e),
     simulateRead(server, cfg.kyroos.dualOracleGuard, "validate_price", [
       encodeSep40StellarAsset(cfg.tokens.blendUsdc),
-    ]),
+    ]).catch((e: Error) => e),
     simulateRead(server, cfg.blendV2.pool, "get_reserve", [
       Address.fromString(cfg.tokens.xlmSac).toScVal(),
     ]),
     simulateRead(server, cfg.blendV2.pool, "get_reserve", [
       Address.fromString(cfg.tokens.blendUsdc).toScVal(),
     ]),
+    simulateRead(server, cfg.blendV2.pool, "get_config", []).catch(() => ({ status: 0 })),
   ]);
 
-  const xlmPrice = parseOraclePair(xlmPriceRaw as Record<string, unknown>);
-  const usdcPrice = parseOraclePair(usdcPriceRaw as Record<string, unknown>);
+  let xlmPrice: LiveOraclePair;
+  if (xlmPriceRes instanceof Error) {
+    oracleStatus = xlmPriceRes.message.includes("#1105") ? "HALT_DIVERGENCE" : "HALT_STALE";
+    xlmPrice = await fetchFallbackOraclePair(server, cfg, "XLM", cfg.tokens.xlmSac);
+  } else {
+    xlmPrice = parseOraclePair(xlmPriceRes as Record<string, unknown>);
+  }
+
+  let usdcPrice: LiveOraclePair;
+  if (usdcPriceRes instanceof Error) {
+    if (oracleStatus === "OK") {
+      oracleStatus = usdcPriceRes.message.includes("#1105") ? "HALT_DIVERGENCE" : "HALT_STALE";
+    }
+    usdcPrice = await fetchFallbackOraclePair(server, cfg, "USDC", cfg.tokens.blendUsdc);
+  } else {
+    usdcPrice = parseOraclePair(usdcPriceRes as Record<string, unknown>);
+  }
+
+  const diff = xlmPrice.pMax14 - xlmPrice.pMin14;
+  const oracleSpreadBps = xlmPrice.pMin14 > 0n ? Number((diff * 10_000n) / xlmPrice.pMin14) : 0;
+  const poolStatus = Number((poolCfgRaw as { status?: number })?.status ?? 0);
   const xlmReserve = parseReserve(cfg.tokens.xlmSac, xlmResRaw as Record<string, unknown>);
   const usdcReserve = parseReserve(cfg.tokens.blendUsdc, usdcResRaw as Record<string, unknown>);
 
@@ -438,6 +568,9 @@ export async function fetchLiveTestnetSnapshot(
 
   return {
     ledgerSequence,
+    poolStatus,
+    oracleStatus,
+    oracleSpreadBps,
     xlmPrice,
     usdcPrice,
     xlmReserve,
@@ -746,4 +879,165 @@ export async function buildExternalContractTxXdr(params: {
     .build();
   const prepared = await server.prepareTransaction(built);
   return prepared.toXDR();
+}
+
+/**
+ * Fetches live Soroban on-chain contract events from KyroosProtector and KyroosPolicy
+ * over the recent Testnet ledger window.
+ */
+export async function fetchOnChainKyroosEvents(
+  smartAccountFilter?: string | null,
+  rpcUrlOverride?: string,
+  lookbackLedgers = 15_000,
+): Promise<OnChainKyroosEvent[]> {
+  const cfg = getTestnetConfig();
+  const rpcUrl = rpcUrlOverride ?? cfg.sorobanRpc;
+  const latest = await fetchLatestLedgerSeq(rpcUrl);
+  const startLedger = Math.max(1, latest - lookbackLedgers);
+
+  const res = await fetch(rpcUrl, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({
+      jsonrpc: "2.0",
+      id: 1,
+      method: "getEvents",
+      params: {
+        startLedger,
+        filters: [
+          {
+            type: "contract",
+            contractIds: [cfg.kyroos.kyroosProtector, cfg.kyroos.kyroosPolicy],
+          },
+        ],
+        pagination: { limit: 100 },
+      },
+    }),
+  });
+  if (!res.ok) return [];
+  const json = (await res.json()) as {
+    result?: {
+      events?: Array<{
+        id: string;
+        ledger: number;
+        ledgerClosedAt?: string;
+        txHash?: string;
+        topic?: string[];
+        value?: string;
+      }>;
+    };
+  };
+
+  const out: OnChainKyroosEvent[] = [];
+  for (const ev of json.result?.events ?? []) {
+    try {
+      const topics = (ev.topic ?? []).map((t) => scValToNative(xdr.ScVal.fromXDR(t, "base64")));
+      const eventName = String(topics[0] ?? "");
+      const account = typeof topics[1] === "string" ? topics[1] : "";
+      if (smartAccountFilter && account && account !== smartAccountFilter) continue;
+      const val = (ev.value ? scValToNative(xdr.ScVal.fromXDR(ev.value, "base64")) : {}) as Record<string, unknown>;
+
+      if (eventName === "protection_executed") {
+        const s1 = BigInt((val.stage1_repaid as bigint) ?? 0n);
+        const s2Col = BigInt((val.stage2_swapped_col as bigint) ?? 0n);
+        const s2Rep = BigInt((val.stage2_repaid as bigint) ?? 0n);
+        const hfB = BigInt((val.hf_before_7 as bigint) ?? 0n);
+        const hfA = BigInt((val.hf_after_7 as bigint) ?? 0n);
+        out.push({
+          id: ev.id,
+          ledger: ev.ledger,
+          ledgerClosedAt: ev.ledgerClosedAt ?? "",
+          txHash: ev.txHash ?? "",
+          kind: "PROTECTED",
+          smartAccount: account,
+          hfBefore7: hfB,
+          hfAfter7: hfA,
+          stage1Repaid7: s1,
+          stage2SwappedCol7: s2Col,
+          stage2Repaid7: s2Rep,
+          detail: `Rescued HF ${(Number(hfB) / 1e7).toFixed(2)} -> ${(Number(hfA) / 1e7).toFixed(2)} (Stage 1 Reserve: $${(Number(s1) / 1e7).toFixed(2)}, Stage 2 Collateral Swap: ${(Number(s2Col) / 1e7).toFixed(2)} XLM)`,
+        });
+      } else if (eventName === "protection_refused") {
+        const code = Number(val.reason_code ?? 0);
+        out.push({
+          id: ev.id,
+          ledger: ev.ledger,
+          ledgerClosedAt: ev.ledgerClosedAt ?? "",
+          txHash: ev.txHash ?? "",
+          kind: "REFUSED",
+          smartAccount: account,
+          reasonCode: code,
+          detail: `Refused protection (code #${code}) to protect collateral from thin liquidity / slippage.`,
+        });
+      } else if (eventName === "policy_installed") {
+        out.push({
+          id: ev.id,
+          ledger: ev.ledger,
+          ledgerClosedAt: ev.ledgerClosedAt ?? "",
+          txHash: ev.txHash ?? "",
+          kind: "POLICY_INSTALLED",
+          smartAccount: account,
+          detail: `Armed KyroosPolicy (rule #${String(val.context_rule_id ?? "")}, trigger ${(Number(val.trigger_hf_7 ?? 11_500_000) / 1e7).toFixed(2)}, target ${(Number(val.target_hf_7 ?? 13_000_000) / 1e7).toFixed(2)})`,
+        });
+      } else if (eventName === "policy_action_committed") {
+        const rep = BigInt((val.repaid_amount as bigint) ?? 0n);
+        out.push({
+          id: ev.id,
+          ledger: ev.ledger,
+          ledgerClosedAt: ev.ledgerClosedAt ?? "",
+          txHash: ev.txHash ?? "",
+          kind: "POLICY_COMMITTED",
+          smartAccount: account,
+          stage1Repaid7: rep,
+          detail: `Committed $${(Number(rep) / 1e7).toFixed(2)} USDC repayment under policy caps.`,
+        });
+      }
+    } catch {
+      // skip malformed/non-matching event
+    }
+  }
+  return out.reverse();
+}
+
+/**
+ * Generates an RFC-4180 CSV aligned with India Income-tax Act Schedule VDA columns
+ * logging non-swap Reserve-First repayments vs taxable collateral swaps line-by-line.
+ */
+export function buildScheduleVdaCsv(events: OnChainKyroosEvent[], xlmUsdPrice = 0.12): string {
+  const header = [
+    "Ledger",
+    "Closed At (UTC)",
+    "Event",
+    "Smart Account",
+    "Collateral Sold (XLM)",
+    "VDA Cost / Disposal Consideration (USD)",
+    "Non-Swap Reserve Repaid (USDC)",
+    "Classification (ITA 2025 Sec 194/393)",
+    "Tx Hash",
+  ].join(",");
+
+  const rows = events.map((e) => {
+    const colSold = e.stage2SwappedCol7 ? Number(e.stage2SwappedCol7) / 1e7 : 0;
+    const reserveUsd = e.stage1Repaid7 ? Number(e.stage1Repaid7) / 1e7 : 0;
+    const considerationUsd = colSold * xlmUsdPrice;
+    const classification =
+      e.kind === "PROTECTED" && colSold === 0
+        ? "Non-Swap Debt Repay (No VDA Swap Disposal)"
+        : colSold > 0
+          ? "Stage 2 Collateral VDA Disposal"
+          : e.kind;
+    return [
+      e.ledger,
+      e.ledgerClosedAt || new Date().toISOString(),
+      e.kind,
+      e.smartAccount,
+      colSold.toFixed(7),
+      considerationUsd.toFixed(2),
+      reserveUsd.toFixed(2),
+      `"${classification}"`,
+      e.txHash,
+    ].join(",");
+  });
+
+  return [header, ...rows].join("\n");
 }

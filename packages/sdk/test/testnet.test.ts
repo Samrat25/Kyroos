@@ -2,6 +2,8 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { Keypair } from "@stellar/stellar-sdk";
 import {
+  buildScheduleVdaCsv,
+  computePositionThresholds,
   encodeAuthPayloadV08,
   encodeBlendRequests,
   encodeKyroosAccountParams,
@@ -73,4 +75,36 @@ test("extractUncompressedP256FromSpki extracts 65-byte SEC1 key from 91-byte SPK
   assert.equal(extracted[0], 0x04);
   assert.equal(extracted[1], 0xab);
   assert.equal(extracted[64], 0xcd);
+});
+
+test("computePositionThresholds and buildScheduleVdaCsv derive real liquidation/trigger metrics", () => {
+  const m = computePositionThresholds({
+    collateralXlm7: 25_000_000_000n,
+    debtUsdc7: 1_850_000_000n,
+    xlmPrice14: 12_300_000_000_000n,
+    usdcPrice14: 100_000_000_000_000n,
+    cFactor7: 9_000_000n,
+    lFactor7: 9_500_000n,
+    triggerHf7: 11_500_000n,
+  });
+  assert.ok(m.liquidationXlmPrice14 > 0n);
+  assert.ok(m.triggerXlmPrice14 > m.liquidationXlmPrice14);
+  assert.ok(m.dropToLiquidationPct < 0);
+  assert.ok(m.maxSafeLtvPct > 85 && m.maxSafeLtvPct < 86);
+
+  const csv = buildScheduleVdaCsv([
+    {
+      id: "ev1",
+      ledger: 6205804,
+      ledgerClosedAt: "2026-12-12T05:18:20Z",
+      txHash: "a604ce2a",
+      kind: "PROTECTED",
+      smartAccount: "CBZ77",
+      stage1Repaid7: 460_313_106n,
+      stage2SwappedCol7: 0n,
+      detail: "Rescued",
+    },
+  ]);
+  assert.ok(csv.includes("Non-Swap Debt Repay (No VDA Swap Disposal)"));
+  assert.ok(csv.includes("46.03"));
 });
