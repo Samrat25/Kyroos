@@ -1025,16 +1025,17 @@ export async function buildDelegatedSmartAccountDeployXdr(params: {
 }
 
 /**
- * Builds an unsigned XLM SAC `transfer` XDR moving real XLM from `ownerAddress` (`G...`)
- * into `smartAccountId` (`C...`), deducting both the XLM amount and network fee on wallet approval.
+ * Builds an unsigned SAC `transfer` XDR moving XLM or USDC from `ownerAddress` (`G...`)
+ * into `smartAccountId` (`C...`), deducting both token amount and network fee on wallet approval.
  */
-export async function buildDepositXlmToSmartAccountXdr(params: {
+export async function buildDepositAssetToSmartAccountXdr(params: {
   ownerAddress: string;
   smartAccountId: string;
-  amountXlm7: bigint;
+  assetContractId: string;
+  amount7: bigint;
   rpcUrl?: string;
 }): Promise<{ xdr: string; estimatedFeeXlm7: bigint }> {
-  if (params.amountXlm7 <= 0n) {
+  if (params.amount7 <= 0n) {
     throw new Error("Deposit amount must be positive");
   }
   const cfg = getTestnetConfig();
@@ -1045,11 +1046,11 @@ export async function buildDepositXlmToSmartAccountXdr(params: {
     networkPassphrase: cfg.networkPassphrase,
   })
     .addOperation(
-      new Contract(cfg.tokens.xlmSac).call(
+      new Contract(params.assetContractId).call(
         "transfer",
         Address.fromString(params.ownerAddress).toScVal(),
         Address.fromString(params.smartAccountId).toScVal(),
-        nativeToScVal(params.amountXlm7, { type: "i128" }),
+        nativeToScVal(params.amount7, { type: "i128" }),
       ),
     )
     .setTimeout(90)
@@ -1060,6 +1061,26 @@ export async function buildDepositXlmToSmartAccountXdr(params: {
     xdr: prepared.toXDR(),
     estimatedFeeXlm7: BigInt(prepared.fee),
   };
+}
+
+/**
+ * Builds an unsigned XLM SAC `transfer` XDR moving real XLM from `ownerAddress` (`G...`)
+ * into `smartAccountId` (`C...`), deducting both the XLM amount and network fee on wallet approval.
+ */
+export async function buildDepositXlmToSmartAccountXdr(params: {
+  ownerAddress: string;
+  smartAccountId: string;
+  amountXlm7: bigint;
+  rpcUrl?: string;
+}): Promise<{ xdr: string; estimatedFeeXlm7: bigint }> {
+  const cfg = getTestnetConfig();
+  return buildDepositAssetToSmartAccountXdr({
+    ownerAddress: params.ownerAddress,
+    smartAccountId: params.smartAccountId,
+    assetContractId: cfg.tokens.xlmSac,
+    amount7: params.amountXlm7,
+    rpcUrl: params.rpcUrl,
+  });
 }
 
 /**
@@ -1190,6 +1211,212 @@ export async function buildDelegatedSmartAccountCallXdr(params: {
   return {
     xdr: prepared.toXDR(),
     estimatedFeeXlm7: BigInt(prepared.fee),
+  };
+}
+
+/**
+ * Estimates exact Soroban network fee (`minResourceFee + BASE_FEE` in 7-decimal stroops)
+ * via RPC simulation so `TxPreviewModal` shows real simulated fees before signing.
+ */
+export async function estimateContractCallFeeXlm7(params: {
+  contractId: string;
+  method: string;
+  args: xdr.ScVal[];
+  sourceAccount?: string;
+  rpcUrl?: string;
+}): Promise<{ feeXlm7: bigint; needsRestore: boolean }> {
+  const cfg = getTestnetConfig();
+  const server = new rpc.Server(params.rpcUrl ?? cfg.sorobanRpc);
+  const simAccount = new Account(params.sourceAccount ?? SIM_NULL_ACCOUNT, "0");
+  const tx = new TransactionBuilder(simAccount, {
+    fee: BASE_FEE,
+    networkPassphrase: cfg.networkPassphrase,
+  })
+    .addOperation(new Contract(params.contractId).call(params.method, ...params.args))
+    .setTimeout(30)
+    .build();
+  const sim = await server.simulateTransaction(tx);
+  if (rpc.Api.isSimulationRestore(sim)) {
+    const restoreFee = BigInt(sim.restorePreamble.minResourceFee) + BigInt(BASE_FEE);
+    const callFee = BigInt(sim.minResourceFee ?? "0") + BigInt(BASE_FEE);
+    return { feeXlm7: restoreFee + callFee, needsRestore: true };
+  }
+  if (!rpc.Api.isSimulationSuccess(sim)) {
+    return { feeXlm7: 300_000n, needsRestore: false };
+  }
+  return {
+    feeXlm7: BigInt(sim.minResourceFee) + BigInt(BASE_FEE),
+    needsRestore: false,
+  };
+}
+
+/**
+ * Builds an unsigned `RestoreFootprintOp` transaction when Soroban reports archived persistent state.
+ */
+export async function buildRestoreFootprintXdr(params: {
+  sourceAccount: string;
+  restorePreamble: { minResourceFee: string; transactionData: xdr.SorobanTransactionData };
+  rpcUrl?: string;
+}): Promise<{ xdr: string; estimatedFeeXlm7: bigint }> {
+  const cfg = getTestnetConfig();
+  const server = new rpc.Server(params.rpcUrl ?? cfg.sorobanRpc);
+  const acc = await server.getAccount(params.sourceAccount);
+  const built = new TransactionBuilder(acc, {
+    fee: String(BigInt(BASE_FEE) + BigInt(params.restorePreamble.minResourceFee)),
+    networkPassphrase: cfg.networkPassphrase,
+  })
+    .addOperation(Operation.restoreFootprint({}))
+    .setSorobanData(params.restorePreamble.transactionData)
+    .setTimeout(60)
+    .build();
+  return {
+    xdr: built.toXDR(),
+    estimatedFeeXlm7: BigInt(built.fee),
+  };
+}
+
+export interface ClientProtectSimulationResult {
+  simulated: boolean;
+  refused?: boolean;
+  healthy?: boolean;
+  hfBefore7?: bigint;
+  hfAfter7?: bigint;
+  stage1Repaid7?: bigint;
+  stage2Repaid7?: bigint;
+  stage2SwappedCol7?: bigint;
+  estimatedFeeXlm7?: bigint;
+  error?: string;
+}
+
+/**
+ * Simulates permissionless `KyroosProtector::protect()` directly from browser/client -> Soroban RPC
+ * using `SIM_NULL_ACCOUNT` so static deployments (GitHub Pages / Cloudflare Pages) work even offline from localhost Keeper.
+ */
+export async function simulateProtectPermissionlessClient(params: {
+  smartAccount: string;
+  contextRuleId?: number;
+  rpcUrl?: string;
+}): Promise<ClientProtectSimulationResult> {
+  const cfg = getTestnetConfig();
+  const rpcUrl = params.rpcUrl ?? cfg.sorobanRpc;
+  const server = new rpc.Server(rpcUrl);
+
+  let ruleId = params.contextRuleId;
+  if (ruleId === undefined) {
+    const rawRule = await simulateRead(server, cfg.kyroos.kyroosProtector, "get_protector_rule", [
+      Address.fromString(params.smartAccount).toScVal(),
+    ]).catch(() => null);
+    if (typeof rawRule !== "number") {
+      return { simulated: false, error: "KyroosPolicy is not yet armed on this Personal Vault" };
+    }
+    ruleId = rawRule;
+  }
+
+  const actionId32 = new Uint8Array(hash(new TextEncoder().encode(`sim:${params.smartAccount}:${Date.now()}`) as never));
+  const protectArg = encodeProtectParams({
+    actionId32,
+    contextRuleId: ruleId,
+    maxRounds: 5,
+    estCostBps: 50n,
+  });
+
+  const built = new TransactionBuilder(new Account(SIM_NULL_ACCOUNT, "0"), {
+    fee: String(Number(BASE_FEE) * 350),
+    networkPassphrase: cfg.networkPassphrase,
+  })
+    .addOperation(
+      new Contract(cfg.kyroos.kyroosProtector).call(
+        "protect",
+        Address.fromString(params.smartAccount).toScVal(),
+        protectArg,
+      ),
+    )
+    .setTimeout(60)
+    .build();
+
+  const sim1 = await server.simulateTransaction(built);
+  if (!rpc.Api.isSimulationSuccess(sim1)) {
+    const errText = rpc.Api.isSimulationError(sim1) ? sim1.error : "Simulation failed";
+    return {
+      simulated: false,
+      healthy: errText.includes("#1205"),
+      error: errText,
+    };
+  }
+
+  const ruleByContract = new Map<string, number>([
+    [cfg.kyroos.kyroosProtector, ruleId],
+    [cfg.blendV2.pool, ruleId + 1],
+    [cfg.kyroos.swapAdapter, ruleId + 2],
+    [cfg.tokens.xlmSac, ruleId + 3],
+    [cfg.tokens.blendUsdc, ruleId + 4],
+  ]);
+
+  const expLedger = sim1.latestLedger + 60;
+  const patchedAuth = (sim1.result?.auth ?? []).map((entry) => {
+    if (entry.credentials().switch().name !== "sorobanCredentialsAddress") return entry;
+    const addrCreds = entry.credentials().address();
+    if (Address.fromScAddress(addrCreds.address()).toString() !== params.smartAccount) return entry;
+
+    const ruleIds: number[] = [];
+    const walk = (inv: xdr.SorobanAuthorizedInvocation) => {
+      const fn = inv.function();
+      if (fn.switch().name === "sorobanAuthorizedFunctionTypeContractFn") {
+        const target = Address.fromScAddress(fn.contractFn().contractAddress()).toString();
+        ruleIds.push(ruleByContract.get(target) ?? ruleId);
+      } else {
+        ruleIds.push(ruleId);
+      }
+      for (const sub of inv.subInvocations()) walk(sub);
+    };
+    walk(entry.rootInvocation());
+
+    const updated = new xdr.SorobanAddressCredentials({
+      address: addrCreds.address(),
+      nonce: addrCreds.nonce(),
+      signatureExpirationLedger: expLedger,
+      signature: encodeAuthPayloadV08(ruleIds, []),
+    });
+    return new xdr.SorobanAuthorizationEntry({
+      credentials: xdr.SorobanCredentials.sorobanCredentialsAddress(updated),
+      rootInvocation: entry.rootInvocation(),
+    });
+  });
+
+  const rebuilt = new TransactionBuilder(new Account(SIM_NULL_ACCOUNT, "0"), {
+    fee: String(Number(BASE_FEE) * 400),
+    networkPassphrase: cfg.networkPassphrase,
+  })
+    .addOperation(
+      Operation.invokeHostFunction({
+        func: (built.operations[0] as Operation.InvokeHostFunction).func,
+        auth: patchedAuth,
+      }),
+    )
+    .setTimeout(60)
+    .build();
+
+  const sim2 = await server.simulateTransaction(rebuilt);
+  if (!rpc.Api.isSimulationSuccess(sim2)) {
+    const errText = rpc.Api.isSimulationError(sim2) ? sim2.error : "Auth simulation failed";
+    return { simulated: false, error: errText };
+  }
+
+  const retval = sim2.result?.retval ? (scValToNative(sim2.result.retval) as Record<string, unknown>) : undefined;
+  return {
+    simulated: true,
+    refused: Boolean(retval?.refused),
+    hfBefore7: retval?.hf_before_7 !== undefined ? BigInt(retval.hf_before_7 as bigint | string | number) : undefined,
+    hfAfter7: retval?.hf_after_7 !== undefined ? BigInt(retval.hf_after_7 as bigint | string | number) : undefined,
+    stage1Repaid7:
+      retval?.stage1_repaid !== undefined ? BigInt(retval.stage1_repaid as bigint | string | number) : undefined,
+    stage2Repaid7:
+      retval?.stage2_repaid !== undefined ? BigInt(retval.stage2_repaid as bigint | string | number) : undefined,
+    stage2SwappedCol7:
+      retval?.stage2_swapped_col !== undefined
+        ? BigInt(retval.stage2_swapped_col as bigint | string | number)
+        : undefined,
+    estimatedFeeXlm7: BigInt(sim2.minResourceFee) + BigInt(BASE_FEE),
   };
 }
 

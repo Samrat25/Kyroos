@@ -9,6 +9,7 @@ import {
   Play,
   Shield,
   ShieldAlert,
+  ShieldOff,
 } from "lucide-react";
 import {
   computePositionThresholds,
@@ -20,10 +21,12 @@ import {
 } from "@kyroos/sdk";
 import type { TranslationDict } from "../i18n";
 import {
+  estimateVaultCallFee,
   getActivePositionAddress,
   getActiveSmartAccountAddress,
   stellarExpertTxUrl,
   submitSessionContractCall,
+  uninstallShieldPolicy,
   type ActiveSession,
 } from "../wallet";
 import { BlendPositionPanel } from "./BlendPositionPanel";
@@ -110,6 +113,7 @@ export function ShieldCommandCenter({
   const handleTogglePause = () => {
     if (!session || !activeSa || !policy) return;
     const nextPaused = !policy.paused;
+    const callArgs = [Address.fromString(activeSa).toScVal(), xdr.ScVal.scvBool(nextPaused)];
     onRequestPreview({
       title: nextPaused ? "Pause Kyroos Auto-Shield" : "Resume Kyroos Auto-Shield",
       contractId: cfg.kyroos.kyroosPolicy,
@@ -125,12 +129,35 @@ export function ShieldCommandCenter({
           ? `~0.02 XLM Soroban fee deducted from Wallet ${session.address.slice(0, 6)}...`
           : "~0.02 XLM Soroban network fee",
       rawArgsJson: JSON.stringify({ smart_account: activeSa, paused: nextPaused }, null, 2),
+      estimateFee: () => estimateVaultCallFee(session, cfg.kyroos.kyroosPolicy, "set_paused", callArgs),
       onConfirm: async () => {
-        const res = await submitSessionContractCall(session, cfg.kyroos.kyroosPolicy, "set_paused", [
-          Address.fromString(activeSa).toScVal(),
-          xdr.ScVal.scvBool(nextPaused),
-        ]);
+        const res = await submitSessionContractCall(session, cfg.kyroos.kyroosPolicy, "set_paused", callArgs);
         onTxSuccess(`Shield ${nextPaused ? "paused" : "resumed"} on-chain`, res.hash);
+      },
+    });
+  };
+
+  const handleUninstallShield = () => {
+    if (!session || !activeSa || !policy) return;
+    onRequestPreview({
+      title: "Revoke & Uninstall Auto-Shield Policy",
+      contractId: activeSa,
+      method: "remove_context_rule",
+      summaryLines: [
+        `Removes Keeper Context Rule #${policy.ruleId} & triggers KyroosPolicy::uninstall()`,
+        "Your collateral and USDC stay 100% inside your Personal Vault; 5s Keepers can no longer act",
+      ],
+      bounds: ["Owner-only revocation — you can re-arm anytime from the Arm Rule tab"],
+      worstCaseCost:
+        session.kind === "external"
+          ? `~0.02 XLM Soroban fee deducted from Wallet ${session.address.slice(0, 6)}...`
+          : "~0.02 XLM Soroban network fee",
+      rawArgsJson: JSON.stringify({ smart_account: activeSa, context_rule_id: policy.ruleId }, null, 2),
+      estimateFee: () =>
+        estimateVaultCallFee(session, activeSa, "remove_context_rule", [xdr.ScVal.scvU32(policy.ruleId)]),
+      onConfirm: async () => {
+        const res = await uninstallShieldPolicy(session, policy.ruleId);
+        onTxSuccess(`Auto-Shield policy rule #${policy.ruleId} revoked on-chain`, res.hash);
       },
     });
   };
@@ -221,9 +248,20 @@ export function ShieldCommandCenter({
 
         <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
           {policy ? (
-            <button className="chip-btn compact" onClick={handleTogglePause}>
-              {policy.paused ? <Play size={13} /> : <Pause size={13} />} {policy.paused ? "Resume Shield" : "Pause Shield"}
-            </button>
+            <>
+              <button className="chip-btn compact" onClick={handleTogglePause}>
+                {policy.paused ? <Play size={13} /> : <Pause size={13} />}{" "}
+                {policy.paused ? "Resume Shield" : "Pause Shield"}
+              </button>
+              <button
+                className="danger-btn"
+                style={{ minHeight: 34, padding: "4px 10px", fontSize: 12 }}
+                onClick={handleUninstallShield}
+                title="Remove CallContract authorization rule & uninstall KyroosPolicy"
+              >
+                <ShieldOff size={13} /> Revoke Rule
+              </button>
+            </>
           ) : (
             session && (
               <button className="safe-btn" style={{ minHeight: 34, padding: "4px 12px", fontSize: 12 }} onClick={onGoArmRule}>

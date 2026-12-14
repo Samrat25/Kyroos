@@ -6,21 +6,24 @@ import { LobstrModule } from "@creit-tech/stellar-wallets-kit/modules/lobstr";
 import { HanaModule } from "@creit-tech/stellar-wallets-kit/modules/hana";
 import { LedgerModule } from "@creit-tech/stellar-wallets-kit/modules/ledger";
 import { Networks } from "@creit-tech/stellar-wallets-kit/types";
-import { TransactionBuilder, rpc, type xdr } from "@stellar/stellar-sdk";
+import { Address, TransactionBuilder, nativeToScVal, rpc, xdr } from "@stellar/stellar-sdk";
 import {
   BrowserWebAuthnAdapter,
   buildDelegatedSmartAccountCallXdr,
   buildDelegatedSmartAccountDeployXdr,
+  buildDepositAssetToSmartAccountXdr,
   buildDepositXlmToSmartAccountXdr,
   buildExternalContractTxXdr,
   deployAndFundPasskeySmartAccount,
   discoverDelegatedSmartAccount,
+  estimateContractCallFeeXlm7,
   executeSmartAccountContractCall,
   fetchTokenBalances7,
   formatFixed7,
   fundViaFriendbot,
   getTestnetConfig,
   isContractDeployed,
+  simulateProtectPermissionlessClient,
   submitAndPoll,
 } from "@kyroos/sdk";
 
@@ -302,6 +305,78 @@ export async function ensureProtectedVaultAndBalance(
   return { session: current, vaultAddress, createdVault, depositedXlm7 };
 }
 
+export async function depositAssetToVaultWithWallet(
+  session: ExternalWalletSession,
+  assetContractId: string,
+  amount7: bigint,
+  onProgress?: (status: string) => void,
+): Promise<{ session: ExternalWalletSession; hash: string; feePaidXlm7: bigint }> {
+  ensureWalletKit();
+  const cfg = getTestnetConfig();
+  const ensured = await ensureProtectedVaultAndBalance(session, 0n, onProgress);
+  onProgress?.("Transferring asset from Wallet to Personal Vault (approve wallet popup)...");
+  const { xdr: xdrStr, estimatedFeeXlm7 } = await buildDepositAssetToSmartAccountXdr({
+    ownerAddress: ensured.session.address,
+    smartAccountId: ensured.vaultAddress,
+    assetContractId,
+    amount7,
+  });
+  const { signedTxXdr } = await StellarWalletsKit.signTransaction(xdrStr, {
+    networkPassphrase: cfg.networkPassphrase,
+    address: ensured.session.address,
+  });
+  const server = new rpc.Server(cfg.sorobanRpc);
+  const parsed = TransactionBuilder.fromXDR(signedTxXdr, cfg.networkPassphrase);
+  const res = await submitAndPoll(server, parsed as never);
+  return { session: ensured.session, hash: res.hash, feePaidXlm7: estimatedFeeXlm7 };
+}
+
+export async function withdrawTokenFromVault(
+  session: ActiveSession,
+  assetContractId: string,
+  recipientAddress: string,
+  amount7: bigint,
+): Promise<{ hash: string }> {
+  const vaultId = getActiveSmartAccountAddress(session);
+  if (!session || !vaultId) {
+    throw new Error("Activate your Personal Vault first");
+  }
+  if (amount7 <= 0n) {
+    throw new Error("Withdraw amount must be positive");
+  }
+  const res = await submitSessionContractCall(session, assetContractId, "transfer", [
+    Address.fromString(vaultId).toScVal(),
+    Address.fromString(recipientAddress).toScVal(),
+    nativeToScVal(amount7, { type: "i128" }),
+  ]);
+  return { hash: res.hash };
+}
+
+export async function uninstallShieldPolicy(session: ActiveSession, ruleId: number): Promise<{ hash: string }> {
+  const vaultId = getActiveSmartAccountAddress(session);
+  if (!session || !vaultId) {
+    throw new Error("Activate your Personal Vault first");
+  }
+  const res = await submitSessionContractCall(session, vaultId, "remove_context_rule", [
+    xdr.ScVal.scvU32(ruleId),
+  ]);
+  return { hash: res.hash };
+}
+
+export async function estimateVaultCallFee(
+  session: ActiveSession,
+  contractId: string,
+  method: string,
+  args: xdr.ScVal[],
+): Promise<{ feeXlm7: bigint; needsRestore: boolean }> {
+  return estimateContractCallFeeXlm7({
+    contractId,
+    method,
+    args,
+    sourceAccount: session?.kind === "external" ? session.address : undefined,
+  });
+}
+
 export async function fetchHorizonNativeBalance7(address: string): Promise<bigint> {
   if (!address.startsWith("G")) return 0n;
   const cfg = getTestnetConfig();
@@ -343,28 +418,51 @@ export async function registerAccountWithKeeper(smartAccount: string, label = "K
 export async function triggerKeeperProtectCheck(smartAccount: string, dryRun = false): Promise<{
   simulated: boolean;
   executed: boolean;
+  refused?: boolean;
+  healthy?: boolean;
+  hfBefore7?: bigint;
+  hfAfter7?: bigint;
   txHash?: string;
   error?: string;
+  source: "keeper" | "static-rpc";
 }> {
-  const res = await fetch(`${KEEPER_URL}/api/protect`, {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({ smartAccount, dryRun }),
-  });
-  const body = (await res.json()) as {
-    simulated?: boolean;
-    executed?: boolean;
-    txHash?: string;
-    error?: string;
-  };
-  if (!res.ok) {
-    throw new Error(body.error ?? `Keeper request failed (${res.status})`);
+  try {
+    const res = await fetch(`${KEEPER_URL}/api/protect`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ smartAccount, dryRun }),
+    });
+    const body = (await res.json()) as {
+      simulated?: boolean;
+      executed?: boolean;
+      txHash?: string;
+      error?: string;
+      result?: { refused?: boolean; hf_before_7?: string | number; hf_after_7?: string | number };
+    };
+    if (res.ok) {
+      return {
+        simulated: Boolean(body.simulated),
+        executed: Boolean(body.executed),
+        refused: Boolean(body.result?.refused),
+        txHash: body.txHash,
+        error: body.error,
+        source: "keeper",
+      };
+    }
+  } catch {
+    // Local Keeper offline (e.g. static GitHub/Cloudflare Pages hosting) -> fall back to direct Testnet RPC simulation
   }
+
+  const sim = await simulateProtectPermissionlessClient({ smartAccount });
   return {
-    simulated: Boolean(body.simulated),
-    executed: Boolean(body.executed),
-    txHash: body.txHash,
-    error: body.error,
+    simulated: sim.simulated,
+    executed: false,
+    refused: sim.refused,
+    healthy: sim.healthy,
+    hfBefore7: sim.hfBefore7,
+    hfAfter7: sim.hfAfter7,
+    error: sim.error,
+    source: "static-rpc",
   };
 }
 

@@ -197,15 +197,56 @@ impl MockAmm {
         min_out: i128,
     ) -> Result<i128, MockAmmError> {
         user.require_auth();
+        Self::execute_swap(&e, &user, &user, &token_in, &token_out, amount_in, min_out)
+    }
+
+    pub fn router_pair_for(e: Env, _token_a: Address, _token_b: Address) -> Address {
+        e.current_contract_address()
+    }
+
+    pub fn swap_exact_tokens_for_tokens(
+        e: Env,
+        amount_in: i128,
+        amount_out_min: i128,
+        path: Vec<Address>,
+        to: Address,
+        _deadline: u64,
+    ) -> Result<Vec<i128>, MockAmmError> {
+        if path.len() < 2 {
+            return Err(MockAmmError::InvalidPair);
+        }
+        let token_in = path.get_unchecked(0);
+        let token_out = path.get_unchecked(1);
+        let amount_out = Self::execute_swap(
+            &e,
+            &to,
+            &to,
+            &token_in,
+            &token_out,
+            amount_in,
+            amount_out_min,
+        )?;
+        Ok(Vec::from_array(&e, [amount_in, amount_out]))
+    }
+
+    fn execute_swap(
+        e: &Env,
+        payer: &Address,
+        recipient: &Address,
+        token_in: &Address,
+        token_out: &Address,
+        amount_in: i128,
+        min_out: i128,
+    ) -> Result<i128, MockAmmError> {
         let token_a: Address = e.storage().instance().get(&AmmKey::TokenA).unwrap();
         let token_b: Address = e.storage().instance().get(&AmmKey::TokenB).unwrap();
         let mut res_a: i128 = e.storage().instance().get(&AmmKey::ResA).unwrap();
         let mut res_b: i128 = e.storage().instance().get(&AmmKey::ResB).unwrap();
         let fee_bps: i128 = e.storage().instance().get(&AmmKey::FeeBps).unwrap();
 
-        let (res_in, res_out, a_to_b) = if token_in == token_a && token_out == token_b {
+        let (res_in, res_out, a_to_b) = if *token_in == token_a && *token_out == token_b {
             (res_a, res_b, true)
-        } else if token_in == token_b && token_out == token_a {
+        } else if *token_in == token_b && *token_out == token_a {
             (res_b, res_a, false)
         } else {
             return Err(MockAmmError::InvalidPair);
@@ -219,11 +260,11 @@ impl MockAmm {
             return Err(MockAmmError::InsufficientOutput);
         }
 
-        let in_client = TokenClient::new(&e, &token_in);
-        let out_client = TokenClient::new(&e, &token_out);
+        let in_client = TokenClient::new(e, token_in);
+        let out_client = TokenClient::new(e, token_out);
         let me = e.current_contract_address();
-        in_client.transfer(&user, &me, &amount_in);
-        out_client.transfer(&me, &user, &amount_out);
+        in_client.transfer(payer, &me, &amount_in);
+        out_client.transfer(&me, recipient, &amount_out);
 
         if a_to_b {
             res_a += amount_in;

@@ -199,20 +199,29 @@ async function main() {
   const policyAndProtector = process.argv.includes("--policy-and-protector") && Boolean(t.kyroos?.dualOracleGuard);
 
   if (policyAndProtector) {
+    const swapWasmHash = await uploadWasm(server, deployer, "swap_adapter.wasm");
+    const swapDeploy = await deployContract(server, deployer, "SwapAdapter", swapWasmHash, [
+      xdr.ScVal.scvU32(0),
+      new Address(t.soroswap.router).toScVal(),
+    ]);
     const policyWasmHash = await uploadWasm(server, deployer, "kyroos_policy.wasm");
-    const policyDeploy = await deployContract(server, deployer, "KyroosPolicy", policyWasmHash, []);
+    const policyDeploy = await deployContract(server, deployer, "KyroosPolicy", policyWasmHash, [
+      new Address(t.kyroos.dualOracleGuard).toScVal(),
+    ]);
     const protectorWasmHash = await uploadWasm(server, deployer, "kyroos_protector.wasm");
     const protectorDeploy = await deployContract(server, deployer, "KyroosProtector", protectorWasmHash, [
       new Address(policyDeploy.contractId).toScVal(),
       new Address(t.kyroos.dualOracleGuard).toScVal(),
     ]);
+    t.kyroos.swapAdapter = swapDeploy.contractId;
+    t.kyroos.txHashes.swapAdapter = swapDeploy.txHash;
     t.kyroos.kyroosPolicy = policyDeploy.contractId;
     t.kyroos.txHashes.kyroosPolicy = policyDeploy.txHash;
     t.kyroos.kyroosProtector = protectorDeploy.contractId;
     t.kyroos.txHashes.kyroosProtector = protectorDeploy.txHash;
     t.kyroos.deployedAt = new Date().toISOString();
     writeFileSync(NETWORKS_PATH, `${JSON.stringify(networks, null, 2)}\n`, "utf8");
-    console.log("[done] Updated kyroosPolicy & kyroosProtector in packages/math-vectors/networks.json");
+    console.log("[done] Updated swapAdapter, kyroosPolicy & kyroosProtector in packages/math-vectors/networks.json");
     return;
   }
 
@@ -304,7 +313,9 @@ async function main() {
 
   // 4. KyroosPolicy
   const policyWasmHash = await uploadWasm(server, deployer, "kyroos_policy.wasm");
-  const policyDeploy = await deployContract(server, deployer, "KyroosPolicy", policyWasmHash, []);
+  const policyDeploy = await deployContract(server, deployer, "KyroosPolicy", policyWasmHash, [
+    new Address(guardDeploy.contractId).toScVal(),
+  ]);
 
   // 5. KyroosProtector
   const protectorWasmHash = await uploadWasm(server, deployer, "kyroos_protector.wasm");

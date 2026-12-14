@@ -1,5 +1,6 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { ChevronDown, ChevronUp, ExternalLink, ShieldCheck, X } from "lucide-react";
+import { formatFixed7 } from "@kyroos/sdk";
 import { stellarExpertContractUrl } from "../wallet";
 
 export interface TxPreviewSpec {
@@ -10,6 +11,7 @@ export interface TxPreviewSpec {
   bounds: string[];
   worstCaseCost: string;
   rawArgsJson: string;
+  estimateFee?: () => Promise<{ feeXlm7: bigint; needsRestore?: boolean }>;
   onConfirm: () => Promise<void>;
 }
 
@@ -21,6 +23,26 @@ interface Props {
 
 export function TxPreviewModal({ preview, busy, onClose }: Props) {
   const [showRaw, setShowRaw] = useState(false);
+  const [simFee, setSimFee] = useState<{ feeXlm7: bigint; needsRestore?: boolean } | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    setSimFee(null);
+    if (preview?.estimateFee) {
+      preview
+        .estimateFee()
+        .then((res) => {
+          if (active) setSimFee(res);
+        })
+        .catch(() => {
+          // keep worstCaseCost fallback cleanly
+        });
+    }
+    return () => {
+      active = false;
+    };
+  }, [preview]);
+
   if (!preview) return null;
 
   return (
@@ -57,6 +79,15 @@ export function TxPreviewModal({ preview, busy, onClose }: Props) {
             <span style={{ color: "var(--muted)" }}>Worst-Case Cost</span>
             <strong>{preview.worstCaseCost}</strong>
           </div>
+          {simFee && (
+            <div className="mono-row">
+              <span style={{ color: "var(--muted)" }}>Simulated Network Fee</span>
+              <strong style={{ color: "#6ee7b7" }}>
+                {formatFixed7(simFee.feeXlm7, 4)} XLM
+                {simFee.needsRestore ? " (includes archival restore)" : ""}
+              </strong>
+            </div>
+          )}
         </div>
 
         <div style={{ marginTop: 14 }}>

@@ -1,8 +1,10 @@
 #![no_std]
 
 use soroban_sdk::{
-    contract, contractclient, contracterror, contractimpl, contracttype, token::TokenClient,
-    Address, Env, Vec,
+    auth::{ContractContext, InvokerContractAuthEntry, SubContractInvocation},
+    contract, contractclient, contracterror, contractimpl, contracttype, symbol_short,
+    token::TokenClient,
+    Address, Env, IntoVal, Vec,
 };
 
 #[contracterror]
@@ -40,6 +42,7 @@ enum SwapKey {
 
 #[contractclient(name = "SoroswapRouterClient")]
 pub trait SoroswapRouterInterface {
+    fn router_pair_for(e: &Env, token_a: Address, token_b: Address) -> Address;
     fn swap_exact_tokens_for_tokens(
         e: &Env,
         amount_in: i128,
@@ -115,6 +118,20 @@ impl SwapAdapter {
                 path.push_back(token_in.clone());
                 path.push_back(token_out.clone());
                 let router = SoroswapRouterClient::new(&e, &cfg.venue);
+                let pair_addr = router
+                    .try_router_pair_for(&token_in, &token_out)
+                    .ok()
+                    .and_then(|r| r.ok())
+                    .unwrap_or_else(|| cfg.venue.clone());
+                let transfer_auth = InvokerContractAuthEntry::Contract(SubContractInvocation {
+                    context: ContractContext {
+                        contract: token_in.clone(),
+                        fn_name: symbol_short!("transfer"),
+                        args: (self_addr.clone(), pair_addr, amount_in).into_val(&e),
+                    },
+                    sub_invocations: Vec::new(&e),
+                });
+                e.authorize_as_current_contract(Vec::from_array(&e, [transfer_auth]));
                 let _ = router.swap_exact_tokens_for_tokens(
                     &amount_in, &min_out, &path, &self_addr, &deadline,
                 );

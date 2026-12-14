@@ -81,6 +81,7 @@ pub struct ExecutionBudget {
 #[contracttype]
 #[derive(Clone)]
 pub enum PolicyStorageKey {
+    OracleGuard,
     RuleParams(Address, u32),
     Runtime(Address),
     ActiveExecution(Address),
@@ -162,11 +163,6 @@ pub struct PolicyOraclePrice {
     pub ts_sec: u64,
 }
 
-#[contractclient(name = "ProtectorViewClient")]
-pub trait ProtectorViewInterface {
-    fn get_oracle_guard(e: &Env) -> Address;
-}
-
 #[contractclient(name = "OracleGuardViewClient")]
 pub trait OracleGuardViewInterface {
     fn validate_price(e: &Env, asset: Asset) -> PolicyOraclePrice;
@@ -233,8 +229,10 @@ impl Policy for KyroosPolicy {
                 col_p_min_14: 0,
                 debt_p_max_14: 0,
             };
-            if let Ok(Ok(oracle_addr)) =
-                ProtectorViewClient::new(e, &params.protector).try_get_oracle_guard()
+            if let Some(oracle_addr) = e
+                .storage()
+                .instance()
+                .get::<PolicyStorageKey, Address>(&PolicyStorageKey::OracleGuard)
             {
                 let oracle_client = OracleGuardViewClient::new(e, &oracle_addr);
                 if let (Ok(Ok(cp)), Ok(Ok(dp))) = (
@@ -464,6 +462,12 @@ impl Policy for KyroosPolicy {
 
 #[contractimpl]
 impl KyroosPolicy {
+    pub fn __constructor(e: Env, oracle_guard: Address) {
+        e.storage()
+            .instance()
+            .set(&PolicyStorageKey::OracleGuard, &oracle_guard);
+    }
+
     pub fn get_policy_state(e: Env, smart_account: Address, context_rule_id: u32) -> PolicyState {
         PolicyState {
             params: load_params(&e, &smart_account, context_rule_id),

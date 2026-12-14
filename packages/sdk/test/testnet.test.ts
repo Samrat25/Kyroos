@@ -10,9 +10,13 @@ import {
   encodeKyroosAccountParams,
   encodeProtectParams,
   encodeSignerDelegated,
+  estimateContractCallFeeXlm7,
   extractUncompressedP256FromSpki,
   getTestnetConfig,
   predictCustomContractId,
+  simulateProtectPermissionlessClient,
+  buildDepositAssetToSmartAccountXdr,
+  buildRestoreFootprintXdr,
 } from "../dist/index.js";
 
 test("getTestnetConfig loads pinned Kyroos Testnet deployment IDs", () => {
@@ -129,4 +133,20 @@ test("deriveKyroosAccountSalt, predictCustomContractId, and encodeSignerDelegate
 
   const delegated = encodeSignerDelegated(owner);
   assert.equal(delegated.vec()[0].sym().toString(), "Delegated");
+});
+
+test("SDK exposes static client protect sim, fee estimator, asset deposit, and archival restore helpers", async () => {
+  assert.equal(typeof estimateContractCallFeeXlm7, "function");
+  assert.equal(typeof simulateProtectPermissionlessClient, "function");
+  assert.equal(typeof buildRestoreFootprintXdr, "function");
+  const cfg = getTestnetConfig();
+  await assert.rejects(
+    buildDepositAssetToSmartAccountXdr({
+      ownerAddress: Keypair.random().publicKey(),
+      smartAccountId: cfg.kyroos.kyroosProtector,
+      assetContractId: cfg.tokens.blendUsdc,
+      amount7: 0n,
+    }),
+    /positive/i,
+  );
 });

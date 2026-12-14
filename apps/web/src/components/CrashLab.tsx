@@ -31,19 +31,30 @@ export function CrashLab({ t, session, onTxSuccess }: Props) {
       return;
     }
     setBusy(true);
-    setProtectLog("Running live KyroosProtector::protect() simulation & check via 5s Keeper on Stellar Testnet...");
+    setProtectLog("Running live KyroosProtector::protect() simulation on Stellar Testnet...");
     setProtectTx(null);
     try {
       const res = await triggerKeeperProtectCheck(activeSa, false);
+      const via = res.source === "static-rpc" ? "Direct Browser RPC Sim" : "5s Keeper";
       if (res.executed && res.txHash) {
         setProtectTx(res.txHash);
-        setProtectLog("Confirmed on Stellar Testnet! Stage 1/2 protection executed.");
+        setProtectLog(`[${via}] Confirmed on Stellar Testnet! Stage 1/2 protection executed.`);
         onTxSuccess("Live Testnet protection confirmed!", res.txHash);
+      } else if (res.simulated) {
+        if (res.refused) {
+          setProtectLog(`[${via}] Refused Stage 2 swap due to thin-pool slippage guard (collateral kept intact).`);
+        } else {
+          const beforeStr = res.hfBefore7 ? (Number(res.hfBefore7) / 1e7).toFixed(2) : "—";
+          const afterStr = res.hfAfter7 ? (Number(res.hfAfter7) / 1e7).toFixed(2) : "—";
+          setProtectLog(`[${via}] Simulation succeeded: HF ${beforeStr} -> ${afterStr} ready for rescue!`);
+        }
       } else {
         setProtectLog(
-          res.error
-            ? `On-chain invariant response: ${res.error} (e.g., #1205 HealthyPosition means Safety Score > Trigger HF).`
-            : "Simulation succeeded cleanly.",
+          res.healthy
+            ? `[${via}] On-chain invariant #1205 HealthyPosition — Safety Score is above your Trigger HF.`
+            : res.error
+              ? `[${via}] On-chain response: ${res.error}`
+              : `[${via}] Simulation completed.`,
         );
       }
     } catch (err) {

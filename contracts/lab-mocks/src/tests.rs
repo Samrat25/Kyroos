@@ -14,7 +14,10 @@ use kyroos_policy::{KyroosAccountParams, KyroosPolicy};
 use kyroos_protector::{KyroosProtector, KyroosProtectorClient, ProtectParams};
 use redstone_sep40_adapter::RedStoneSep40Adapter;
 use soroban_sdk::{
-    testutils::{Address as _, Events, Ledger},
+    testutils::{
+        storage::{Instance as _, Persistent as _},
+        Address as _, Events, Ledger,
+    },
     token::{StellarAssetClient, TokenClient},
     xdr::{
         InvokeContractArgs, Limits, ScVal, SorobanAddressCredentials, SorobanAuthorizationEntry,
@@ -103,7 +106,7 @@ fn setup_fixture<'a>() -> TestFixture<'a> {
         ),
     );
     let swap_adapter = e.register(SwapAdapter, (SwapBackend::MockAmm, amm.clone()));
-    let policy = e.register(KyroosPolicy, ());
+    let policy = e.register(KyroosPolicy, (oracle_guard.clone(),));
     let protector = e.register(KyroosProtector, (policy.clone(), oracle_guard.clone()));
     let smart_account = e.register(TestSmartAccount, ());
 
@@ -993,5 +996,243 @@ fn k02_forced_round2_swap_failure_rolls_back_withdrawn_collateral() {
             .get(0)
             .unwrap()
             > 0
+    );
+}
+
+#[test]
+fn real_auth_stage2_mode_b_swap_and_repay_zero_signer_policy_succeeds() {
+    let f = setup_fixture();
+    let e = &f.e;
+
+    // Drain USDC so Stage 2 executes immediately under real auth, and deploy RouterDirect SwapAdapter (matching Testnet)
+    let usdc_client = TokenClient::new(e, &f.usdc);
+    let sink = Address::generate(e);
+    usdc_client.transfer(&f.smart_account, &sink, &30_000_000_000i128);
+
+    let router_adapter = e.register(
+        SwapAdapter,
+        (SwapBackend::SoroswapRouterDirect, f.amm.clone()),
+    );
+    let sa_client = TestSmartAccountClient::new(e, &f.smart_account);
+    let params = kyroos_protector::KyroosAccountParams {
+        protector: f.protector.clone(),
+        blend_pool: f.pool.clone(),
+        swap_adapter: router_adapter.clone(),
+        collateral_asset: f.xlm.clone(),
+        debt_asset: f.usdc.clone(),
+        trigger_hf_7: 11_500_000,
+        target_hf_7: 13_000_000,
+        max_cost_bps: 200,
+        max_repay_per_action: 50_000_000_000,
+        daily_cap: 100_000_000_000,
+        cooldown_ledgers: 12,
+    };
+    let val_params: Val = params.into_val(e);
+    let mut policies: Map<Address, Val> = Map::new(e);
+    policies.set(f.policy.clone(), val_params);
+    let empty_signers: Vec<Signer> = Vec::new(e);
+    let r2_prot = sa_client
+        .add_context_rule(
+            &ContextRuleType::CallContract(f.protector.clone()),
+            &String::from_str(e, "prot2"),
+            &None,
+            &empty_signers,
+            &policies,
+        )
+        .id;
+    let r2_pool = sa_client
+        .add_context_rule(
+            &ContextRuleType::CallContract(f.pool.clone()),
+            &String::from_str(e, "pool2"),
+            &None,
+            &empty_signers,
+            &policies,
+        )
+        .id;
+    let r2_swap = sa_client
+        .add_context_rule(
+            &ContextRuleType::CallContract(router_adapter.clone()),
+            &String::from_str(e, "swap2"),
+            &None,
+            &empty_signers,
+            &policies,
+        )
+        .id;
+    let r2_xlm = sa_client
+        .add_context_rule(
+            &ContextRuleType::CallContract(f.xlm.clone()),
+            &String::from_str(e, "xlm2"),
+            &None,
+            &empty_signers,
+            &policies,
+        )
+        .id;
+    let r2_usdc = sa_client
+        .add_context_rule(
+            &ContextRuleType::CallContract(f.usdc.clone()),
+            &String::from_str(e, "usdc2"),
+            &None,
+            &empty_signers,
+            &policies,
+        )
+        .id;
+
+    // Now clear mock_all_auths and run REAL zero-signer auth across all 5 rules!
+    e.set_auths(&[]);
+    let sell_amt: i128 = 120_000_000_000;
+    let min_out: i128 = 16_228_800_000;
+    let deadline: u64 = e.ledger().timestamp() + 120;
+    let amt_in_fee = sell_amt * 9_970;
+    let repay_amt: i128 =
+        (amt_in_fee * 138_000_000_000_000) / (1_000_000_000_000_000 * 10_000 + amt_in_fee);
+
+    let protect_params = ProtectParams {
+        action_id: BytesN::from_array(e, &[33u8; 32]),
+        context_rule_id: r2_prot,
+        max_rounds: 1,
+        est_cost_bps: 50,
+        stage1_hint_7: 0,
+        stage2_sell_hint_7: sell_amt,
+    };
+
+    let mut w_reqs = Vec::new(e);
+    w_reqs.push_back(Request {
+        address: f.xlm.clone(),
+        amount: sell_amt,
+        request_type: RequestType::WithdrawCollateral as u32,
+    });
+    let mut r_reqs = Vec::new(e);
+    r_reqs.push_back(Request {
+        address: f.usdc.clone(),
+        amount: repay_amt,
+        request_type: RequestType::Repay as u32,
+    });
+
+    let inv_withdraw = fn_inv(
+        &f.pool,
+        "submit",
+        std::vec![
+            to_scval(e, &f.smart_account),
+            to_scval(e, &f.smart_account),
+            to_scval(e, &f.smart_account),
+            to_scval(e, w_reqs),
+        ],
+        std::vec![],
+    );
+    let inv_xlm_xfer = fn_inv(
+        &f.xlm,
+        "transfer",
+        std::vec![
+            to_scval(e, &f.smart_account),
+            to_scval(e, &router_adapter),
+            to_scval(e, sell_amt),
+        ],
+        std::vec![],
+    );
+    let inv_swap = fn_inv(
+        &router_adapter,
+        "swap_exact_in",
+        std::vec![
+            to_scval(e, &f.smart_account),
+            to_scval(e, &f.xlm),
+            to_scval(e, &f.usdc),
+            to_scval(e, sell_amt),
+            to_scval(e, min_out),
+            to_scval(e, deadline),
+        ],
+        std::vec![inv_xlm_xfer],
+    );
+    let inv_usdc_xfer = fn_inv(
+        &f.usdc,
+        "transfer",
+        std::vec![
+            to_scval(e, &f.smart_account),
+            to_scval(e, &f.pool),
+            to_scval(e, repay_amt),
+        ],
+        std::vec![],
+    );
+    let inv_repay = fn_inv(
+        &f.pool,
+        "submit",
+        std::vec![
+            to_scval(e, &f.smart_account),
+            to_scval(e, &f.smart_account),
+            to_scval(e, &f.smart_account),
+            to_scval(e, r_reqs),
+        ],
+        std::vec![inv_usdc_xfer],
+    );
+    let inv_protect = fn_inv(
+        &f.protector,
+        "protect",
+        std::vec![to_scval(e, &f.smart_account), to_scval(e, &protect_params)],
+        std::vec![inv_withdraw, inv_swap, inv_repay],
+    );
+
+    let payload = AuthPayload {
+        signers: Map::new(e),
+        context_rule_ids: Vec::from_array(e, [r2_prot, r2_pool, r2_swap, r2_xlm, r2_pool, r2_usdc]),
+    };
+    let auth_entry = SorobanAuthorizationEntry {
+        credentials: SorobanCredentials::Address(SorobanAddressCredentials {
+            address: (&f.smart_account).into(),
+            nonce: 555,
+            signature_expiration_ledger: 2000,
+            signature: to_scval(e, payload),
+        }),
+        root_invocation: inv_protect,
+    };
+    e.set_auths(&[auth_entry]);
+
+    let client = KyroosProtectorClient::new(e, &f.protector);
+    let res = client.protect(&f.smart_account, &protect_params);
+    assert_eq!(res.stage1_repaid, 0);
+    assert_eq!(res.stage2_swapped_col, sell_amt);
+    assert_eq!(res.stage2_repaid, repay_amt);
+    assert!(res.hf_after_7 > res.hf_before_7);
+    assert!(!res.refused);
+}
+
+#[test]
+fn security_k2_44452_oracle_getters_never_extend_persistent_ttl() {
+    let f = setup_fixture();
+    let e = &f.e;
+    let xlm_asset = Asset::Stellar(f.xlm.clone());
+
+    let guard = DualOracleGuardClient::new(e, &f.oracle_guard);
+    let _ = guard.validate_price(&xlm_asset);
+
+    let rs_client = redstone_sep40_adapter::RedStoneSep40AdapterClient::new(e, &f.redstone_sep40);
+    let p = rs_client.lastprice(&xlm_asset).unwrap();
+    assert!(p.price > 0);
+
+    e.as_contract(&f.oracle_guard, || {
+        let initial_ttl = e.storage().instance().get_ttl();
+        e.ledger().with_mut(|l| l.sequence_number += 50);
+        let _ = DualOracleGuard::validate_price(e.clone(), xlm_asset.clone());
+        let after_ttl = e.storage().instance().get_ttl();
+        assert!(
+            after_ttl <= initial_ttl,
+            "K2 #44452 violation: validate_price getter extended TTL (before={initial_ttl}, after={after_ttl})"
+        );
+    });
+}
+
+#[test]
+fn security_persistent_policy_ttl_extended_30_days() {
+    let f = setup_fixture();
+    let e = &f.e;
+    let runtime_ttl = e.as_contract(&f.policy, || {
+        e.storage()
+            .persistent()
+            .get_ttl(&kyroos_policy::PolicyStorageKey::Runtime(
+                f.smart_account.clone(),
+            ))
+    });
+    assert!(
+        runtime_ttl >= kyroos_policy::POLICY_EXTEND_AMOUNT - 1,
+        "Expected >= 30d persistent TTL ({}), got {runtime_ttl}",
+        kyroos_policy::POLICY_EXTEND_AMOUNT
     );
 }

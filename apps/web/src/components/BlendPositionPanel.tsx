@@ -9,10 +9,14 @@ import {
   type LiveTestnetSnapshot,
 } from "@kyroos/sdk";
 import {
+  depositAssetToVaultWithWallet,
   ensureProtectedVaultAndBalance,
+  estimateVaultCallFee,
   getActivePositionAddress,
+  getActiveSmartAccountAddress,
   stellarExpertTxUrl,
   submitSessionContractCall,
+  withdrawTokenFromVault,
   type ActiveSession,
 } from "../wallet";
 import type { TxPreviewSpec } from "./TxPreviewModal";
@@ -44,10 +48,17 @@ export function BlendPositionPanel({
 }: Props) {
   const cfg = getTestnetConfig();
   const targetAddr = getActivePositionAddress(session);
+  const activeSa = getActiveSmartAccountAddress(session);
   const [supplyXlm, setSupplyXlm] = useState("2500");
   const [borrowUsdc, setBorrowUsdc] = useState("150");
   const [swapXlm, setSwapXlm] = useState("100");
   const [repayUsdc, setRepayUsdc] = useState("25");
+  const [depositUsdc, setDepositUsdc] = useState("50");
+  const [withdrawAsset, setWithdrawAsset] = useState<"XLM" | "USDC">("XLM");
+  const [withdrawAmt, setWithdrawAmt] = useState("100");
+  const [withdrawDest, setWithdrawDest] = useState(
+    session?.kind === "external" ? session.address : "",
+  );
   const [lastTx, setLastTx] = useState<{ label: string; hash: string } | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
@@ -109,6 +120,12 @@ export function BlendPositionPanel({
           ? `${supplyXlm} XLM (shortfall) + ~0.04 XLM Testnet fees deducted from Wallet ${session.address.slice(0, 6)}...`
           : "~0.02 XLM Soroban network fee",
       rawArgsJson: JSON.stringify({ vault: targetAddr, requests: reqs.map((r) => ({ ...r, amount7: r.amount7.toString() })) }, null, 2),
+      estimateFee: activeSa
+        ? () => {
+            const v = Address.fromString(activeSa).toScVal();
+            return estimateVaultCallFee(session, cfg.blendV2.pool, "submit", [v, v, v, encodeBlendRequests(reqs)]);
+          }
+        : undefined,
       onConfirm: async () => {
         try {
           let activeSession: ActiveSession = session;
@@ -162,6 +179,17 @@ export function BlendPositionPanel({
           ? `${swapXlm} XLM (shortfall) + ~0.02 XLM Soroban fee deducted from Wallet ${session.address.slice(0, 6)}...`
           : "~0.02 XLM Soroban network fee + AMM pool spread",
       rawArgsJson: JSON.stringify({ vault: targetAddr, token_in: "XLM", token_out: "Blend USDC", amount_in: in7.toString() }, null, 2),
+      estimateFee: activeSa
+        ? () =>
+            estimateVaultCallFee(session, cfg.kyroos.swapAdapter, "swap_exact_in", [
+              Address.fromString(activeSa).toScVal(),
+              Address.fromString(cfg.tokens.xlmSac).toScVal(),
+              Address.fromString(cfg.tokens.blendUsdc).toScVal(),
+              nativeToScVal(in7, { type: "i128" }),
+              nativeToScVal(1n, { type: "i128" }),
+              nativeToScVal(BigInt(Math.floor(Date.now() / 1000) + 300), { type: "u64" }),
+            ])
+        : undefined,
       onConfirm: async () => {
         try {
           let activeSession: ActiveSession = session;
@@ -209,6 +237,13 @@ export function BlendPositionPanel({
           ? `~0.02 XLM fee deducted from Wallet ${session.address.slice(0, 6)}...`
           : "~0.02 XLM network fee",
       rawArgsJson: JSON.stringify({ account: targetAddr, repay_usdc_7: amt7.toString() }, null, 2),
+      estimateFee: () =>
+        estimateVaultCallFee(session, cfg.blendV2.pool, "submit", [
+          userVal,
+          userVal,
+          userVal,
+          encodeBlendRequests([{ address: cfg.tokens.blendUsdc, amount7: amt7, requestType: 5 }]),
+        ]),
       onConfirm: async () => {
         const res = await submitSessionContractCall(session, cfg.blendV2.pool, "submit", [
           userVal,
@@ -258,6 +293,13 @@ export function BlendPositionPanel({
           ? `~0.03 XLM fee deducted from Wallet ${session.address.slice(0, 6)}...`
           : "~0.03 XLM network fee",
       rawArgsJson: JSON.stringify(reqs.map((r) => ({ ...r, amount7: r.amount7.toString() })), null, 2),
+      estimateFee: () =>
+        estimateVaultCallFee(session, cfg.blendV2.pool, "submit", [
+          userVal,
+          userVal,
+          userVal,
+          encodeBlendRequests(reqs),
+        ]),
       onConfirm: async () => {
         const res = await submitSessionContractCall(session, cfg.blendV2.pool, "submit", [
           userVal,
@@ -267,6 +309,83 @@ export function BlendPositionPanel({
         ]);
         setLastTx({ label: "Exit Executed", hash: res.hash });
         onTxSuccess("Emergency exit transaction confirmed on Blend V2", res.hash);
+      },
+    });
+  };
+
+  const handleDepositUsdc = () => {
+    if (!session || session.kind !== "external") return;
+    const amt7 = parseFixed7(depositUsdc);
+    if (amt7 <= 0n) return;
+    setErrorMsg(null);
+    onRequestPreview({
+      title: "Deposit Blend USDC Reserve (Wallet -> Vault)",
+      contractId: cfg.tokens.blendUsdc,
+      method: "transfer",
+      summaryLines: [
+        `Transfers ${depositUsdc} Blend USDC directly from Wallet ${session.address.slice(0, 6)}... into your Personal Vault`,
+        "Feeds Stage 1 Reserve-First defense with 0% DEX swap fee",
+      ],
+      bounds: ["Non-custodial: USDC stays inside your own isolated v0.8.0 Vault"],
+      worstCaseCost: `${depositUsdc} USDC + ~0.02 XLM Soroban fee from Wallet ${session.address.slice(0, 6)}...`,
+      rawArgsJson: JSON.stringify(
+        { from: session.address, to_vault: activeSa ?? "auto", amount_usdc_7: amt7.toString() },
+        null,
+        2,
+      ),
+      onConfirm: async () => {
+        try {
+          const res = await depositAssetToVaultWithWallet(session, cfg.tokens.blendUsdc, amt7, onProgress);
+          onSessionUpdated(res.session);
+          setLastTx({ label: "USDC Reserve Deposited", hash: res.hash });
+          onTxSuccess(`Deposited $${depositUsdc} Blend USDC to Personal Vault`, res.hash);
+        } finally {
+          onProgress(null);
+        }
+      },
+    });
+  };
+
+  const handleWithdrawToWallet = () => {
+    if (!session || !activeSa) return;
+    const dest = (withdrawDest.trim() || (session.kind === "external" ? session.address : "")).trim();
+    if (!dest.startsWith("G") && !dest.startsWith("C")) {
+      setErrorMsg("Enter a valid destination Stellar address (G... or C...)");
+      return;
+    }
+    const amt7 = parseFixed7(withdrawAmt);
+    if (amt7 <= 0n) return;
+    setErrorMsg(null);
+    const assetId = withdrawAsset === "XLM" ? cfg.tokens.xlmSac : cfg.tokens.blendUsdc;
+    const xferArgs = [
+      Address.fromString(activeSa).toScVal(),
+      Address.fromString(dest).toScVal(),
+      nativeToScVal(amt7, { type: "i128" }),
+    ];
+
+    onRequestPreview({
+      title: `Withdraw ${withdrawAmt} ${withdrawAsset} (Vault -> Wallet)`,
+      contractId: assetId,
+      method: "transfer",
+      summaryLines: [
+        `Sends ${withdrawAmt} ${withdrawAsset} from Personal Vault (${activeSa.slice(0, 6)}...) back to ${dest.slice(0, 6)}...${dest.slice(-4)}`,
+        "Owner-only self-custody transfer — works anytime even if shield is armed",
+      ],
+      bounds: ["Requires owner signature (Wallet popup or Passkey); Keepers can NEVER call this"],
+      worstCaseCost:
+        session.kind === "external"
+          ? `~0.02 XLM fee deducted from Wallet ${session.address.slice(0, 6)}...`
+          : "~0.02 XLM network fee",
+      rawArgsJson: JSON.stringify(
+        { from_vault: activeSa, to: dest, asset: withdrawAsset, amount_7: amt7.toString() },
+        null,
+        2,
+      ),
+      estimateFee: () => estimateVaultCallFee(session, assetId, "transfer", xferArgs),
+      onConfirm: async () => {
+        const res = await withdrawTokenFromVault(session, assetId, dest, amt7);
+        setLastTx({ label: `Withdrew ${withdrawAmt} ${withdrawAsset}`, hash: res.hash });
+        onTxSuccess(`Withdrew ${withdrawAmt} ${withdrawAsset} back to ${dest.slice(0, 6)}...`, res.hash);
       },
     });
   };
@@ -335,7 +454,7 @@ export function BlendPositionPanel({
           </button>
         </div>
 
-        <div style={{ display: "flex", gap: 8, alignItems: "flex-end" }}>
+        <div style={{ display: "flex", gap: 8, alignItems: "flex-end", marginBottom: 12 }}>
           <div className="field-row" style={{ flex: 1, margin: 0 }}>
             <label>Manual Repay Blend USDC Debt</label>
             <input value={repayUsdc} onChange={(e) => setRepayUsdc(e.target.value)} />
@@ -344,6 +463,80 @@ export function BlendPositionPanel({
             Repay
           </button>
         </div>
+
+        {session?.kind === "external" && (
+          <div style={{ display: "flex", gap: 8, alignItems: "flex-end", marginBottom: 12 }}>
+            <div className="field-row" style={{ flex: 1, margin: 0 }}>
+              <label>Direct Deposit Blend USDC (Wallet &rarr; Vault)</label>
+              <input value={depositUsdc} onChange={(e) => setDepositUsdc(e.target.value)} />
+            </div>
+            <button className="chip-btn" onClick={handleDepositUsdc}>
+              Deposit USDC
+            </button>
+          </div>
+        )}
+
+        {activeSa && (
+          <div
+            style={{
+              marginTop: 4,
+              padding: 10,
+              borderRadius: 8,
+              background: "var(--surface-2)",
+              border: "1px solid var(--border)",
+            }}
+          >
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 6 }}>
+              <strong style={{ fontSize: 12 }}>Withdraw from Personal Vault &rarr; Wallet</strong>
+              <div style={{ display: "flex", gap: 4 }}>
+                <button
+                  type="button"
+                  className={`chip-btn compact ${withdrawAsset === "XLM" ? "active" : ""}`}
+                  onClick={() => setWithdrawAsset("XLM")}
+                >
+                  XLM
+                </button>
+                <button
+                  type="button"
+                  className={`chip-btn compact ${withdrawAsset === "USDC" ? "active" : ""}`}
+                  onClick={() => setWithdrawAsset("USDC")}
+                >
+                  USDC
+                </button>
+                {snapshot && (
+                  <button
+                    type="button"
+                    className="chip-btn compact"
+                    onClick={() => {
+                      const raw = withdrawAsset === "XLM" ? snapshot.walletXlmBalance7 : snapshot.walletUsdcBalance7;
+                      setWithdrawAmt((Number(raw) / 1e7).toFixed(4));
+                    }}
+                  >
+                    Max
+                  </button>
+                )}
+              </div>
+            </div>
+            <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+              <input
+                style={{ width: 96 }}
+                value={withdrawAmt}
+                onChange={(e) => setWithdrawAmt(e.target.value)}
+                aria-label="Withdraw amount"
+              />
+              <input
+                style={{ flex: 1, minWidth: 140 }}
+                value={withdrawDest}
+                placeholder="Destination G... / C... address"
+                onChange={(e) => setWithdrawDest(e.target.value)}
+                aria-label="Withdraw destination address"
+              />
+              <button className="chip-btn compact" onClick={handleWithdrawToWallet}>
+                Withdraw {withdrawAsset}
+              </button>
+            </div>
+          </div>
+        )}
 
         {errorMsg && (
           <div className="live-strip banner-crit" style={{ marginTop: 12, fontSize: 12 }}>

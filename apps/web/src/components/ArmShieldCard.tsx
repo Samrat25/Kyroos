@@ -11,6 +11,7 @@ import {
 } from "@kyroos/sdk";
 import {
   ensureProtectedVaultAndBalance,
+  estimateVaultCallFee,
   getActiveSmartAccountAddress,
   registerAccountWithKeeper,
   stellarExpertTxUrl,
@@ -151,6 +152,13 @@ export function ArmShieldCard({
         session.kind === "external"
           ? `~0.04 XLM gas deducted from Wallet ${session.address.slice(0, 6)}...${stage2Enabled ? ` + max ${(Number(draft.maxCostBps) / 100).toFixed(2)}% DEX slippage if Stage 2 fires` : ""}`
           : `~0.04 XLM network gas${stage2Enabled ? ` + max ${(Number(draft.maxCostBps) / 100).toFixed(2)}% DEX slippage if Stage 2 fires` : ""}`,
+      estimateFee: activeSa
+        ? () =>
+            estimateVaultCallFee(session, cfg.kyroos.kyroosProtector, "activate_policy", [
+              Address.fromString(activeSa).toScVal(),
+              encodedParams,
+            ])
+        : undefined,
       rawArgsJson: JSON.stringify(
         {
           personal_vault: displayVault,
