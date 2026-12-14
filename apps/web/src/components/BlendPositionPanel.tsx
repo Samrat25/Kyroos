@@ -29,6 +29,24 @@ function parseFixed7(value: string): bigint {
   return BigInt(whole) * 10_000_000n + BigInt(padded);
 }
 
+function formatBorrowInput7(amount7: bigint): string {
+  if (amount7 <= 0n) return "0";
+  const whole = amount7 / 10_000_000n;
+  const cents = (amount7 % 10_000_000n) / 100_000n;
+  return cents === 0n ? whole.toString() : `${whole}.${cents.toString().padStart(2, "0")}`;
+}
+
+function computeMaxAdditionalBorrow7(snapshot: LiveTestnetSnapshot, addCol7: bigint, targetHf7: bigint): bigint {
+  if (snapshot.xlmPrice.pMin14 <= 0n || snapshot.usdcPrice.pMax14 <= 0n) return 0n;
+  const totalCol7 = snapshot.collateralXlm7 + addCol7;
+  const num = totalCol7 * snapshot.xlmPrice.pMin14 * snapshot.xlmReserve.cFactor7 * snapshot.usdcReserve.lFactor7;
+  const den = snapshot.usdcPrice.pMax14 * 10_000_000n * targetHf7;
+  if (den <= 0n) return 0n;
+  const maxTotalDebt7 = num / den;
+  const additional7 = maxTotalDebt7 > snapshot.debtUsdc7 ? maxTotalDebt7 - snapshot.debtUsdc7 : 0n;
+  return (additional7 / 100_000n) * 100_000n;
+}
+
 interface Props {
   session: ActiveSession;
   snapshot: LiveTestnetSnapshot | null;
@@ -80,8 +98,19 @@ export function BlendPositionPanel({
   }, [snapshot, supplyXlm, borrowUsdc]);
 
   const MIN_INITIAL_HF7 = 10_500_000n;
+  const RECOMMENDED_HF7 = 15_000_000n;
+  const addCol7 = parseFixed7(supplyXlm);
   const parsedBorrow7 = parseFixed7(borrowUsdc);
   const borrowBelowMinHf = parsedBorrow7 > 0n && previewHf7 !== null && previewHf7 < MIN_INITIAL_HF7;
+
+  const recommendedBorrow7 = useMemo(
+    () => (snapshot ? computeMaxAdditionalBorrow7(snapshot, addCol7, RECOMMENDED_HF7) : null),
+    [snapshot, addCol7],
+  );
+  const maxBorrow7 = useMemo(
+    () => (snapshot ? computeMaxAdditionalBorrow7(snapshot, addCol7, MIN_INITIAL_HF7) : null),
+    [snapshot, addCol7],
+  );
 
   const applyPreset = (mode: "safe" | "trigger") => {
     if (!snapshot) return;
@@ -470,6 +499,26 @@ export function BlendPositionPanel({
           <div className="field-row">
             <label>Borrow Blend USDC</label>
             <input value={borrowUsdc} onChange={(e) => setBorrowUsdc(e.target.value)} />
+            {snapshot && (
+              <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginTop: 6 }}>
+                <button
+                  type="button"
+                  className="chip-btn compact"
+                  style={{ fontSize: 11 }}
+                  onClick={() => setBorrowUsdc(formatBorrowInput7(recommendedBorrow7 ?? 0n))}
+                >
+                  Recommended (Safe ~1.50 HF): {formatFixed7(recommendedBorrow7 ?? 0n, 2)} USDC
+                </button>
+                <button
+                  type="button"
+                  className="chip-btn compact"
+                  style={{ fontSize: 11 }}
+                  onClick={() => setBorrowUsdc(formatBorrowInput7(maxBorrow7 ?? 0n))}
+                >
+                  Max (At Most ~1.05 HF): {formatFixed7(maxBorrow7 ?? 0n, 2)} USDC
+                </button>
+              </div>
+            )}
           </div>
         </div>
 
@@ -492,7 +541,7 @@ export function BlendPositionPanel({
         {borrowBelowMinHf && previewHf7 !== null && (
           <div className="live-strip banner-crit" style={{ marginBottom: 12, fontSize: 12 }}>
             <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
-              <ShieldAlert size={14} />
+              <ShieldAlert size={14} style={{ flexShrink: 0 }} />
               Borrow blocked: Projected Safety Score ({formatFixed7(previewHf7, 2)}) is below 1.05 at live Reflector/RedStone
               prices (prevents Testnet Blend mock-oracle divergence). Reduce Borrow USDC or add XLM collateral.
             </span>
