@@ -79,11 +79,18 @@ export function BlendPositionPanel({
     );
   }, [snapshot, supplyXlm, borrowUsdc]);
 
+  const MIN_INITIAL_HF7 = 10_500_000n;
+  const parsedBorrow7 = parseFixed7(borrowUsdc);
+  const borrowBelowMinHf = parsedBorrow7 > 0n && previewHf7 !== null && previewHf7 < MIN_INITIAL_HF7;
+
   const applyPreset = (mode: "safe" | "trigger") => {
     if (!snapshot) return;
     const priceNum = Number(snapshot.xlmPrice.pMin14) / 1e14;
+    const usdcPriceNum = Number(snapshot.usdcPrice.pMax14) / 1e14 || 1;
+    const cFactor = Number(snapshot.xlmReserve.cFactor7) / 1e7 || 0.9;
+    const lFactor = Number(snapshot.usdcReserve.lFactor7) / 1e7 || 0.95;
     const xlmAmt = 2500;
-    const maxBorrowable = xlmAmt * priceNum * 0.9 * 0.95;
+    const maxBorrowable = (xlmAmt * priceNum * cFactor * lFactor) / usdcPriceNum;
     const targetBorrow = mode === "safe" ? maxBorrowable / 1.55 : maxBorrowable / 1.18;
     setSupplyXlm(String(xlmAmt));
     setBorrowUsdc(Math.max(10, Math.floor(targetBorrow)).toString());
@@ -94,6 +101,12 @@ export function BlendPositionPanel({
     const col7 = parseFixed7(supplyXlm);
     const debt7 = parseFixed7(borrowUsdc);
     if (col7 <= 0n && debt7 <= 0n) return;
+    if (debt7 > 0n && previewHf7 !== null && previewHf7 < MIN_INITIAL_HF7) {
+      setErrorMsg(
+        `Borrow blocked: Projected Safety Score (${formatFixed7(previewHf7, 2)}) under live Reflector/RedStone prices must be at least 1.05 to avoid Blend Testnet mock-oracle mismatches.`,
+      );
+      return;
+    }
     setErrorMsg(null);
 
     const reqs: Array<{ address: string; amount7: bigint; requestType: 2 | 4 }> = [];
@@ -462,12 +475,36 @@ export function BlendPositionPanel({
 
         <div className="mono-row" style={{ marginBottom: 12 }}>
           <span>Projected Post-Tx Safety Score</span>
-          <strong style={{ color: previewHf7 !== null && previewHf7 <= 11_500_000n ? "#fcd34d" : "#6ee7b7" }}>
+          <strong
+            style={{
+              color:
+                previewHf7 !== null && previewHf7 < MIN_INITIAL_HF7
+                  ? "#fca5a5"
+                  : previewHf7 !== null && previewHf7 <= 11_500_000n
+                    ? "#fcd34d"
+                    : "#6ee7b7",
+            }}
+          >
             {previewHf7 !== null ? formatFixed7(previewHf7, 2) : "No Debt (∞)"}
           </strong>
         </div>
 
-        <button className="primary-btn" style={{ width: "100%" }} onClick={handleOpenPosition} disabled={!session}>
+        {borrowBelowMinHf && previewHf7 !== null && (
+          <div className="live-strip banner-crit" style={{ marginBottom: 12, fontSize: 12 }}>
+            <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
+              <ShieldAlert size={14} />
+              Borrow blocked: Projected Safety Score ({formatFixed7(previewHf7, 2)}) is below 1.05 at live Reflector/RedStone
+              prices (prevents Testnet Blend mock-oracle divergence). Reduce Borrow USDC or add XLM collateral.
+            </span>
+          </div>
+        )}
+
+        <button
+          className="primary-btn"
+          style={{ width: "100%" }}
+          onClick={handleOpenPosition}
+          disabled={!session || borrowBelowMinHf}
+        >
           Preview &amp; Open Protected Position
         </button>
       </div>

@@ -335,10 +335,10 @@ export function computePositionThresholds(input: {
 
   const nowP = Number(input.xlmPrice14);
   const dropToLiq = nowP > 0 && liquidationXlmPrice14 > 0n
-    ? Math.max(-99, ((Number(liquidationXlmPrice14) - nowP) / nowP) * 100)
+    ? Math.min(0, Math.max(-99, ((Number(liquidationXlmPrice14) - nowP) / nowP) * 100))
     : -100;
   const dropToRescue = nowP > 0 && triggerXlmPrice14 > 0n
-    ? ((Number(triggerXlmPrice14) - nowP) / nowP) * 100
+    ? Math.min(0, ((Number(triggerXlmPrice14) - nowP) / nowP) * 100)
     : -100;
 
   return {

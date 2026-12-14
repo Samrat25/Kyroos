@@ -97,7 +97,21 @@ test("computePositionThresholds and buildScheduleVdaCsv derive real liquidation/
   assert.ok(m.liquidationXlmPrice14 > 0n);
   assert.ok(m.triggerXlmPrice14 > m.liquidationXlmPrice14);
   assert.ok(m.dropToLiquidationPct < 0);
+  assert.ok(m.dropToRescuePct < 0);
   assert.ok(m.maxSafeLtvPct > 85 && m.maxSafeLtvPct < 86);
+
+  // Underwater position (HF < 1.0) clamps drop percentages to 0 rather than positive numbers
+  const underwater = computePositionThresholds({
+    collateralXlm7: 10_000_000_000n,
+    debtUsdc7: 2_000_000_000n,
+    xlmPrice14: 12_300_000_000_000n,
+    usdcPrice14: 100_000_000_000_000n,
+    cFactor7: 9_000_000n,
+    lFactor7: 9_500_000n,
+    triggerHf7: 11_500_000n,
+  });
+  assert.equal(underwater.dropToRescuePct, 0);
+  assert.equal(underwater.dropToLiquidationPct, 0);
 
   const csv = buildScheduleVdaCsv([
     {

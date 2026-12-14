@@ -293,13 +293,21 @@ export function ShieldCommandCenter({
               <div>
                 {t.dropToRescue}:{" "}
                 <strong style={{ color: "#fcd34d" }}>
-                  {hasDebt ? `${metrics.dropToRescuePct.toFixed(1)}%` : "—"}
+                  {!hasDebt
+                    ? "—"
+                    : hf7 <= triggerHf7
+                      ? "0.0% (Triggered)"
+                      : `${Math.min(0, metrics.dropToRescuePct).toFixed(1)}%`}
                 </strong>
               </div>
               <div>
                 {t.dropToLiquidation}:{" "}
                 <strong style={{ color: "#fca5a5" }}>
-                  {hasDebt ? `${metrics.dropToLiquidationPct.toFixed(1)}%` : "—"}
+                  {!hasDebt
+                    ? "—"
+                    : hf7 <= 10_000_000n
+                      ? "0.0% (In Rescue Zone)"
+                      : `${Math.min(0, metrics.dropToLiquidationPct).toFixed(1)}%`}
                 </strong>
               </div>
             </div>
