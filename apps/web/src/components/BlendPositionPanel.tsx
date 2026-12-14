@@ -9,8 +9,8 @@ import {
   type LiveTestnetSnapshot,
 } from "@kyroos/sdk";
 import {
+  buildVaultPreflightSteps,
   depositAssetToVaultWithWallet,
-  ensureProtectedVaultAndBalance,
   estimateVaultCallFee,
   getActivePositionAddress,
   getActiveSmartAccountAddress,
@@ -107,7 +107,7 @@ export function BlendPositionPanel({
       summaryLines: [
         `Supply ${supplyXlm} XLM collateral to Blend TestnetV2 & borrow ${borrowUsdc} Blend USDC`,
         session.kind === "external"
-          ? `Uses your non-custodial Personal Vault (auto-activated if first time) & transfers needed ${supplyXlm} XLM directly from Wallet ${session.address.slice(0, 6)}...`
+          ? `Uses your non-custodial Personal Vault & moves needed ${supplyXlm} XLM from Wallet ${session.address.slice(0, 6)}...`
           : `Collateral & borrowed USDC remain inside your biometric Smart Account (${targetAddr.slice(0, 6)}...)`,
         `Projected Safety Score after tx: ${previewHf7 ? formatFixed7(previewHf7, 2) : "∞"}`,
       ],
@@ -126,33 +126,52 @@ export function BlendPositionPanel({
             return estimateVaultCallFee(session, cfg.blendV2.pool, "submit", [v, v, v, encodeBlendRequests(reqs)]);
           }
         : undefined,
-      onConfirm: async () => {
-        try {
-          let activeSession: ActiveSession = session;
-          let vaultId = targetAddr;
-          if (session.kind === "external") {
-            const ensured = await ensureProtectedVaultAndBalance(session, col7, onProgress);
-            activeSession = ensured.session;
-            vaultId = ensured.vaultAddress;
-            onSessionUpdated(ensured.session);
-          }
-          onProgress("Submitting Supply & Borrow on Blend TestnetV2 (approve wallet popup)...");
-          const vaultVal = Address.fromString(vaultId).toScVal();
-          const res = await submitSessionContractCall(activeSession, cfg.blendV2.pool, "submit", [
-            vaultVal,
-            vaultVal,
-            vaultVal,
-            encodeBlendRequests(reqs),
-          ]);
-          setLastTx({ label: "Protected Position Opened", hash: res.hash });
-          onTxSuccess(`Opened Blend V2 position (${supplyXlm} XLM / $${borrowUsdc} USDC)`, res.hash);
-        } catch (err) {
-          setErrorMsg(err instanceof Error ? err.message : String(err));
-          throw err;
-        } finally {
-          onProgress(null);
-        }
-      },
+      steps:
+        session.kind === "external"
+          ? buildVaultPreflightSteps({
+              session,
+              requiredXlm7: col7,
+              currentVaultXlm7: snapshot?.walletXlmBalance7 ?? 0n,
+              onSessionUpdated,
+              finalStep: {
+                id: "blend-submit",
+                label: "Open Position on Blend V2",
+                detail: `Supply ${supplyXlm} XLM & Borrow $${borrowUsdc} USDC`,
+                buttonText: "Open Blend Position (Wallet Popup)",
+                run: async (readySession, vaultId) => {
+                  const vaultVal = Address.fromString(vaultId).toScVal();
+                  const res = await submitSessionContractCall(readySession, cfg.blendV2.pool, "submit", [
+                    vaultVal,
+                    vaultVal,
+                    vaultVal,
+                    encodeBlendRequests(reqs),
+                  ]);
+                  setLastTx({ label: "Protected Position Opened", hash: res.hash });
+                  onTxSuccess(`Opened Blend V2 position (${supplyXlm} XLM / $${borrowUsdc} USDC)`, res.hash);
+                  return { hash: res.hash };
+                },
+              },
+            })
+          : undefined,
+      onConfirm:
+        session.kind === "smart-account"
+          ? async () => {
+              try {
+                const vaultVal = Address.fromString(targetAddr).toScVal();
+                const res = await submitSessionContractCall(session, cfg.blendV2.pool, "submit", [
+                  vaultVal,
+                  vaultVal,
+                  vaultVal,
+                  encodeBlendRequests(reqs),
+                ]);
+                setLastTx({ label: "Protected Position Opened", hash: res.hash });
+                onTxSuccess(`Opened Blend V2 position (${supplyXlm} XLM / $${borrowUsdc} USDC)`, res.hash);
+              } catch (err) {
+                setErrorMsg(err instanceof Error ? err.message : String(err));
+                throw err;
+              }
+            }
+          : undefined,
     });
   };
 
@@ -190,32 +209,56 @@ export function BlendPositionPanel({
               nativeToScVal(BigInt(Math.floor(Date.now() / 1000) + 300), { type: "u64" }),
             ])
         : undefined,
-      onConfirm: async () => {
-        try {
-          let activeSession: ActiveSession = session;
-          let vaultId = targetAddr;
-          if (session.kind === "external") {
-            const ensured = await ensureProtectedVaultAndBalance(session, in7, onProgress);
-            activeSession = ensured.session;
-            vaultId = ensured.vaultAddress;
-            onSessionUpdated(ensured.session);
-          }
-          onProgress("Swapping XLM -> Blend USDC via Soroswap (approve wallet popup)...");
-          const deadline = Math.floor(Date.now() / 1000) + 300;
-          const res = await submitSessionContractCall(activeSession, cfg.kyroos.swapAdapter, "swap_exact_in", [
-            Address.fromString(vaultId).toScVal(),
-            Address.fromString(cfg.tokens.xlmSac).toScVal(),
-            Address.fromString(cfg.tokens.blendUsdc).toScVal(),
-            nativeToScVal(in7, { type: "i128" }),
-            nativeToScVal(1n, { type: "i128" }),
-            nativeToScVal(BigInt(deadline), { type: "u64" }),
-          ]);
-          setLastTx({ label: "Emergency Buffer Swapped", hash: res.hash });
-          onTxSuccess(`Added Blend USDC to Emergency Cash Buffer`, res.hash);
-        } finally {
-          onProgress(null);
-        }
-      },
+      steps:
+        session.kind === "external"
+          ? buildVaultPreflightSteps({
+              session,
+              requiredXlm7: in7,
+              currentVaultXlm7: snapshot?.walletXlmBalance7 ?? 0n,
+              onSessionUpdated,
+              finalStep: {
+                id: "soroswap-topup",
+                label: "Swap XLM -> Blend USDC",
+                detail: "Soroswap Testnet Router -> Vault",
+                buttonText: "Swap to USDC Reserve (Wallet Popup)",
+                run: async (readySession, vaultId) => {
+                  const deadline = Math.floor(Date.now() / 1000) + 300;
+                  const res = await submitSessionContractCall(
+                    readySession,
+                    cfg.kyroos.swapAdapter,
+                    "swap_exact_in",
+                    [
+                      Address.fromString(vaultId).toScVal(),
+                      Address.fromString(cfg.tokens.xlmSac).toScVal(),
+                      Address.fromString(cfg.tokens.blendUsdc).toScVal(),
+                      nativeToScVal(in7, { type: "i128" }),
+                      nativeToScVal(1n, { type: "i128" }),
+                      nativeToScVal(BigInt(deadline), { type: "u64" }),
+                    ],
+                  );
+                  setLastTx({ label: "Emergency Buffer Swapped", hash: res.hash });
+                  onTxSuccess(`Added Blend USDC to Emergency Cash Buffer`, res.hash);
+                  return { hash: res.hash };
+                },
+              },
+            })
+          : undefined,
+      onConfirm:
+        session.kind === "smart-account"
+          ? async () => {
+              const deadline = Math.floor(Date.now() / 1000) + 300;
+              const res = await submitSessionContractCall(session, cfg.kyroos.swapAdapter, "swap_exact_in", [
+                Address.fromString(targetAddr).toScVal(),
+                Address.fromString(cfg.tokens.xlmSac).toScVal(),
+                Address.fromString(cfg.tokens.blendUsdc).toScVal(),
+                nativeToScVal(in7, { type: "i128" }),
+                nativeToScVal(1n, { type: "i128" }),
+                nativeToScVal(BigInt(deadline), { type: "u64" }),
+              ]);
+              setLastTx({ label: "Emergency Buffer Swapped", hash: res.hash });
+              onTxSuccess(`Added Blend USDC to Emergency Cash Buffer`, res.hash);
+            }
+          : undefined,
     });
   };
 

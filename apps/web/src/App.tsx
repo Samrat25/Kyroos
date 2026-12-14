@@ -55,7 +55,6 @@ export function App() {
   const [secsAgo, setSecsAgo] = useState(0);
   const [busyMsg, setBusyMsg] = useState<string | null>(null);
   const [txPreview, setTxPreview] = useState<TxPreviewSpec | null>(null);
-  const [txBusy, setTxBusy] = useState(false);
   const [toast, setToast] = useState<{ text: string; txHash?: string; isError?: boolean } | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
 
@@ -155,33 +154,6 @@ export function App() {
     setSession(null);
     setToast(null);
   };
-
-  const handlePreviewConfirm = async () => {
-    if (!txPreview) return;
-    setTxBusy(true);
-    try {
-      const fn = txPreview.onConfirm;
-      setTxPreview({
-        ...txPreview,
-        onConfirm: async () => {},
-      });
-      await fn();
-      setTxPreview(null);
-    } catch (err) {
-      setToast({ text: err instanceof Error ? err.message : String(err), isError: true });
-      setTxPreview(null);
-    } finally {
-      setTxBusy(false);
-      setBusyMsg(null);
-    }
-  };
-
-  const wrappedPreview: TxPreviewSpec | null = txPreview
-    ? {
-        ...txPreview,
-        onConfirm: handlePreviewConfirm,
-      }
-    : null;
 
   const copyAddr = (id: string) => {
     void navigator.clipboard?.writeText(id);
@@ -422,9 +394,12 @@ export function App() {
 
       {/* Plain-English Transaction Preview Modal before Wallet / Passkey Prompt */}
       <TxPreviewModal
-        preview={wrappedPreview}
-        busy={txBusy}
-        onClose={() => !txBusy && setTxPreview(null)}
+        preview={txPreview}
+        onClose={() => {
+          setTxPreview(null);
+          setBusyMsg(null);
+        }}
+        onAfterStep={() => void refreshLive()}
       />
     </div>
   );

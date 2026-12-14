@@ -10,7 +10,7 @@ import {
   type LiveTestnetSnapshot,
 } from "@kyroos/sdk";
 import {
-  ensureProtectedVaultAndBalance,
+  buildVaultPreflightSteps,
   estimateVaultCallFee,
   getActiveSmartAccountAddress,
   registerAccountWithKeeper,
@@ -47,7 +47,7 @@ export function ArmShieldCard({
   session,
   snapshot,
   onSessionUpdated,
-  onProgress,
+  onProgress: _onProgress,
   onRequestPreview,
   onTxSuccess,
 }: Props) {
@@ -176,31 +176,48 @@ export function ArmShieldCard({
         null,
         2,
       ),
-      onConfirm: async () => {
-        try {
-          let activeSession: ActiveSession = session;
-          let vaultId = activeSa ?? "";
-          if (session.kind === "external") {
-            const ensured = await ensureProtectedVaultAndBalance(session, 0n, onProgress);
-            activeSession = ensured.session;
-            vaultId = ensured.vaultAddress;
-            onSessionUpdated(ensured.session);
-          }
-          onProgress("Arming Kyroos Shield policy on-chain (approve wallet popup)...");
-          const res = await submitSessionContractCall(activeSession, cfg.kyroos.kyroosProtector, "activate_policy", [
-            Address.fromString(vaultId).toScVal(),
-            encodedParams,
-          ]);
-          await registerAccountWithKeeper(
-            vaultId,
-            session.kind === "external" ? `Wallet Vault (${session.address.slice(0, 6)})` : "WebAuthn Shield",
-          );
-          setLastTxHash(res.hash);
-          onTxSuccess(`Kyroos Shield armed on-chain (Rule #${String(res.returnValue ?? "1")})`, res.hash);
-        } finally {
-          onProgress(null);
-        }
-      },
+      steps:
+        session.kind === "external"
+          ? buildVaultPreflightSteps({
+              session,
+              requiredXlm7: 0n,
+              currentVaultXlm7: snapshot?.walletXlmBalance7 ?? 0n,
+              onSessionUpdated,
+              finalStep: {
+                id: "activate-policy",
+                label: "Arm Kyroos Auto-Shield",
+                detail: `Install 5 CallContract Policy Rules (${triggerHf} -> ${targetHf})`,
+                buttonText: "Arm Auto-Shield (Wallet Popup)",
+                run: async (readySession, vaultId) => {
+                  const res = await submitSessionContractCall(
+                    readySession,
+                    cfg.kyroos.kyroosProtector,
+                    "activate_policy",
+                    [Address.fromString(vaultId).toScVal(), encodedParams],
+                  );
+                  await registerAccountWithKeeper(
+                    vaultId,
+                    `Wallet Vault (${readySession.address.slice(0, 6)})`,
+                  );
+                  setLastTxHash(res.hash);
+                  onTxSuccess(`Kyroos Shield armed on-chain (Rule #${String(res.returnValue ?? "1")})`, res.hash);
+                  return { hash: res.hash };
+                },
+              },
+            })
+          : undefined,
+      onConfirm:
+        session.kind === "smart-account"
+          ? async () => {
+              const res = await submitSessionContractCall(session, cfg.kyroos.kyroosProtector, "activate_policy", [
+                Address.fromString(session.address).toScVal(),
+                encodedParams,
+              ]);
+              await registerAccountWithKeeper(session.address, "WebAuthn Shield");
+              setLastTxHash(res.hash);
+              onTxSuccess(`Kyroos Shield armed on-chain (Rule #${String(res.returnValue ?? "1")})`, res.hash);
+            }
+          : undefined,
     });
   };
 
