@@ -84,7 +84,7 @@ Deployed isolated pool `CCZCSAVBDFGVWHF577HINE5XC7SUUO5UA3ZNN5SRWVQLVWSIPZ7ZHG22
 | Initial `syncTestnetDemoOracle` (`xlm7=1170760`, `usdc7=9997882`) | `CBUSTX5FFSAXWJC7YKWTAFLMFILTB3U7CVLTA5XMTEHU7BXNKRHTCXGH` | [`afc886c7f77df4451501bc49492e4740dc155fa112452f82dd45e2d71fa670d5`](https://stellar.expert/explorer/testnet/tx/afc886c7f77df4451501bc49492e4740dc155fa112452f82dd45e2d71fa670d5) | Confirmed |
 
 ### 4c. New Isolated Demo Pool (`CBAIM3...`) Using `CBUSTX...`
-- **Deployed Pool ID:** `CBAIM3BJ5YTCZ3TBJC3MVKMAJ6FSKLSZ5OM6GQ5G7KN2MKIU5VEA64JR` *(status `6` / inactive; not added to `networks.json`)*
+- **Deployed Pool ID:** `CBAIM3BJ5YTCZ3TBJC3MVKMAJ6FSKLSZ5OM6GQ5G7KN2MKIU5VEA64JR` *(PARKED — "created, not active", status `6`; no more BLND / Blend USDC work; not added to `networks.json`)*
 - **Proposed Safe Reserve Factors (rationale vs. shared pool's `0.90/0.95`):**
   - **XLM (`index = 0`):** `c_factor = 7_500_000` (`0.75`), `l_factor = 8_500_000` (`0.85`). Against USDC's `l_factor = 0.95`, effective max borrow LTV at `HF = 1.00` is `0.75 * 0.95 = 71.25%` (vs. `0.90 * 0.95 = 85.5%` on `CCEBVD...`), preserving ~`28.75%` collateral buffer for volatile XLM drops and Testnet Soroswap slippage between Kyroos `trigger_hf = 1.15` (LTV `~62.0%`) and Blend liquidation (`HF = 1.00`).
   - **USDC (`index = 1`):** `c_factor = 9_000_000` (`0.90`), `l_factor = 9_500_000` (`0.95`). Applies a `5.26%` (`1 / 0.95`) tail depeg margin on stablecoin liabilities while bounding recursive stablecoin collateralization at `0.90`.
@@ -107,4 +107,44 @@ Deployed isolated pool `CCZCSAVBDFGVWHF577HINE5XC7SUUO5UA3ZNN5SRWVQLVWSIPZ7ZHG22
   - `blendUsdc` (`CAQCFVLOBK5GIULPNZRGATJJMIZL5BSP7X5YJVMGCPTUEPFM4AVSRCJU`): SAC `admin = GATALTGTWIOT6BUDBCZM3Q4OQ4BO2COLOAZ7IYSKPLC2PMSOPPGF5V56` (private Blend Testnet admin; no public mint/faucet entrypoint).
   - `BLND` (`CB22KRA3YZVCNCQI64JQ5WE7UY2VAV7WFLK6A2JN3HEX56T2EDAFO7QF`): SAC `admin = CC3WJVJINN4E3LPMNTWKK7LQZLYDQMZHZA7EZGXATPHHBPKNZRIO3KZ6` (Blend Emitter contract, distributes only to existing reward-zone pools; no public faucet entrypoint).
   - Comet LP (`CA5UT...`): mints only via `join_pool` / `dep_tokn_amt_in_get_lp_tokns_out` backed by real `BLND` and/or `USDC`.
-- **Stopped cleanly:** Pool `CBAIM3...` and demo oracle `CBUSTX...` were NOT added to `packages/math-vectors/networks.json`. Waiting on user decision before proceeding.
+- **Stopped cleanly:** Pool `CBAIM3...` and `CCZCS...` are parked as **`"created, not active"`**; no more BLND or Blend USDC work.
+
+---
+
+## 5. Demo Token Track (`kUSDC`, `XLM/kUSDC`, Controlled Demo Guard & Blend-Compatible `KyroosDemoPool`)
+
+### 5a. Contract Oracle Price Trace & Controlled Demo Guard Design
+- **Where Protector, Policy, and SwapAdapter read prices:**
+  - `KyroosProtector::protect()` (`contracts/kyroos-protector/src/lib.rs:207,370-379,542-550,674-685`) calls `DualOracleGuard::validate_price(Asset::Stellar(addr))` on every active/target reserve in `pool.get_reserve_list()` for trigger check (`hf_before_7 <= trigger_hf_7`), `hf_before_7`/`hf_after_7` calculation, Stage 1/2 sizing, and swap `min_out` floor. It never reads `pool.get_config().oracle`.
+  - `KyroosPolicy::enforce()` (`contracts/kyroos-policy/src/lib.rs:292-315,409-448`) calls `DualOracleGuard::validate_price` (and receives `p_min_14`/`p_max_14` from `set_execution_oracle_bounds`) to enforce swap `min_out >= oracle_floor`.
+  - `SwapAdapter::swap_exact_in()` (`contracts/swap-adapter/src/lib.rs:149-173`) calls `DualOracleGuard::validate_price` to enforce `min_out >= oracle_floor`.
+- **Two-Guard Separation:**
+  - **Real Guard (`CCHRNP3KGTZGB2VPRXXI6NJ2M2PVBDIYAYTL6J5DCE5D4JLHGPFFSXER`):** Stays strictly on live **Reflector CEX/DEX** + **RedStone SEP-40 Adapter** (`CCV3CLXAT5KMKXWNCETEA3ISTLS7Y32PODDZUJ4L3O7HOUXM4VBOQBEF`). `kUSDC` is aliased to `Asset::Other("USDC")` (`"USDC"` RedStone feed) so it tracks 1:1 USD (`~$0.9998`).
+  - **Demo Guard — `"demo guard, controlled prices"` (`CBLYJ36IKBXJYMXBORAOAEJCJJED6V2ESP4OUZJ473MK3DLT7GZDLELK`):** A second instance of the exact same `dual_oracle_guard.wasm` (`sha256 = b53d80bc...`), fed by two controlled `kyroos-demo-oracle` instances (**DemoOracleA** `CBOLL...` and **DemoOracleB** `CB2RL...`). Both store 7-decimal ticks keyed directly by `Asset::Stellar(xlmSac)` and `Asset::Stellar(kUSDC)` (6 initial spaced ticks via `seed_ticks`, matching `min_ticks = 6`). Paired with `demoSwapAdapter`, `demoKyroosPolicy`, and `demoKyroosProtector`.
+- **Crash Modes & Keeper Sync Pause:**
+  - **Keeper pause:** `KEEPER_DEMO_CRASH_PAUSED=true` (or `POST /api/demo-oracle/pause` behind Bearer auth) pauses `syncTestnetDemoOracle` so the keeper does not overwrite crashed prices back to live Reflector/RedStone.
+  - **Gradual crash (protect demo):** Stepping `DemoOracleA` and `DemoOracleB` down together over 4–6 sequential ticks (`<= 300 bps` spread per step) shifts the 6-tick trimmed TWAP (`compute_trimmed_twap_14` trims top 2 and bottom 2, averages middle 2) cleanly without tripping `OracleDivergence (#1105)`, letting `demoKyroosProtector::protect()` rescue on-chain.
+  - **Sudden drop ("guard halts" demo):** Dropping only `DemoOracleA` (or a single sharp `lastprice` drop diverging `> 600 bps` / `2 * max_dev_bps`) fails closed in `DualOracleGuard` with `OracleDivergence (#1105)`.
+- **`KyroosPolicy` Timelock Check:**
+  - `contracts/kyroos-policy/src/lib.rs:26,654-690` enforces `ALLOWLIST_TIMELOCK_SECS = 86_400` (24 hours) on `propose_pool`/`execute_pool`, whereas `__constructor` populates `initial_pools` immediately — so deploying updated `KyroosPolicy` instances with `KyroosDemoPool` in `initial_pools` avoided a 24h wait and updated all 5 contracts past Part A fixes (`5f1ad01`).
+
+### 5b. Deployed Testnet Demo Token Track & 5-Contract Redeploy (`scripts/deploy-demo-track.mjs`)
+
+| Component | Contract ID | Primary Deploy / Seed TX Hash | Role / Label |
+| --- | --- | --- | --- |
+| `KusdcToken (kUSDC)` | `CBDHYNSQHFACGJTZAVO3JVKSWQB6D2MOWNTD6H3TKUQOMVSSOAXVKHMP` | [`5512fa0041c0a32fa9a664a76fedb08fe8f47457a4dbc60eb38eac0f8c57408c`](https://stellar.expert/explorer/testnet/tx/5512fa0041c0a32fa9a664a76fedb08fe8f47457a4dbc60eb38eac0f8c57408c) | SEP-41 Demo USD + bounded faucet (`<= 10,000 kUSDC`); minted `60,000 kUSDC` (`49929a25...`) |
+| Soroswap `XLM/kUSDC` Pair | `CCWRXWGGEXWIWNJDFV4FDIUQLCM3RKBPOQNLXBOZFC3VRON5R2YPX72P` | [`deda4cab39f2d6681a385b44e2a254f224ef485fb20978f2ef5047a237a6328d`](https://stellar.expert/explorer/testnet/tx/deda4cab39f2d6681a385b44e2a254f224ef485fb20978f2ef5047a237a6328d) | Seeded `2,000 XLM + 242.8940 kUSDC` at live `$0.1214285` (`5d7a2f2c...`) |
+| `DemoOracleA` | `CBOLLTK3Y4NGWSOXHZI6UD5UD32N44KJWQA3Z5RLMTTL22NWF4YN3SFD` | [`9498e876c692cd6520756fbfcee404d7ca1712383f3c9ac1201afdf68716a109`](https://stellar.expert/explorer/testnet/tx/9498e876c692cd6520756fbfcee404d7ca1712383f3c9ac1201afdf68716a109) | `Testnet demo oracle (Kyroos-controlled)` A (6 ticks seeded `f311c397...`) |
+| `DemoOracleB` | `CB2RLYLC7OEJJ6SOKFDWOIIFJ4O42EV3SKYDUWD7FFIEIAT5XJA35R36` | [`4a533660822eadaeef24d1196bb38e64ff4be9fd979444adfddc06e7e6f74347`](https://stellar.expert/explorer/testnet/tx/4a533660822eadaeef24d1196bb38e64ff4be9fd979444adfddc06e7e6f74347) | `Testnet demo oracle (Kyroos-controlled)` B (6 ticks seeded `8818095a...`) |
+| `DemoDualOracleGuard` | `CBLYJ36IKBXJYMXBORAOAEJCJJED6V2ESP4OUZJ473MK3DLT7GZDLELK` | [`023fa9ba452f9ad70f69209e25b05121f44eb6a25aedf4d8f3b7f403b236ea2c`](https://stellar.expert/explorer/testnet/tx/023fa9ba452f9ad70f69209e25b05121f44eb6a25aedf4d8f3b7f403b236ea2c) | **`demo guard, controlled prices`** (same `dual_oracle_guard.wasm`) |
+| `KyroosDemoPool` | `CCSPLVYGT57Y7BCNXXXBG4TRPXS73DC4AMUKNXGYT62KWSBWUWLRLCAG` | [`684a3a708b5707bd222fe5826899cb507cf6ff4e66d5ea6960dda6fc466afba5`](https://stellar.expert/explorer/testnet/tx/684a3a708b5707bd222fe5826899cb507cf6ff4e66d5ea6960dda6fc466afba5) | Blend-compatible Testnet demo pool; seeded `50,000 kUSDC` (`fed271a5...`) |
+| `RedStoneSep40Adapter` | `CCV3CLXAT5KMKXWNCETEA3ISTLS7Y32PODDZUJ4L3O7HOUXM4VBOQBEF` | [`6e0f40a7ff800d0c54ed7f1bbdc058fbd2ede54507c3c75ffbd4f09bb3099d19`](https://stellar.expert/explorer/testnet/tx/6e0f40a7ff800d0c54ed7f1bbdc058fbd2ede54507c3c75ffbd4f09bb3099d19) | Core (real stack, includes `kUSDC -> "USDC"`) |
+| `DualOracleGuard` (real) | `CCHRNP3KGTZGB2VPRXXI6NJ2M2PVBDIYAYTL6J5DCE5D4JLHGPFFSXER` | [`461dd2bbb52433ce57dde1b22ede3625b76afde9232dea2b92a2f2311f2b7d40`](https://stellar.expert/explorer/testnet/tx/461dd2bbb52433ce57dde1b22ede3625b76afde9232dea2b92a2f2311f2b7d40) | Core real guard (Reflector CEX/DEX + RedStone SEP-40 Adapter) |
+| `SwapAdapter` (real) | `CBOVU5ALIS6MDILSQVOYQ2VHAE5VJANOGQ6CMT5VMF3RYDGWKPZXQGGF` | [`801df3d503f10fdf441b1a853c7b860bbdfe13f9d8b4170af465657e561279c9`](https://stellar.expert/explorer/testnet/tx/801df3d503f10fdf441b1a853c7b860bbdfe13f9d8b4170af465657e561279c9) | Core real swap adapter |
+| `KyroosPolicy` (real) | `CADNNOFQE7JD5FQIIUGPB22S4ASTUAAVAAN7BACT7K5JUBMQH57YFAGK` | [`352c0a908dc33eb01a8759d451f229511a44cca91bc8d26da9e7bbef97b67cc3`](https://stellar.expert/explorer/testnet/tx/352c0a908dc33eb01a8759d451f229511a44cca91bc8d26da9e7bbef97b67cc3) | Core real policy (`initial_pools = [CCSPLV..., CCEBVD...]`) |
+| `KyroosProtector` (real) | `CAP3XIOGXY7ZIWRZARXGTOXPS7YRDOEVUM4ISWKCRVQY4XJA5X6QG3YG` | [`1842f2379cf5313296afc21ede252ddd1172d9954f6c096d1dfc059b8f23a7f0`](https://stellar.expert/explorer/testnet/tx/1842f2379cf5313296afc21ede252ddd1172d9954f6c096d1dfc059b8f23a7f0) | Core real protector |
+| `SwapAdapter` (demo) | `CCTSGAMJOYUSBQY22SFV6WU2UWF2HPVQFQBX7MHAVGID7ZWSIUQGC2LU` | [`64ca4cc3ed64dcd4b3d85b643e2fa463a1d2eb2c34a30cab16cfd29b8f70e652`](https://stellar.expert/explorer/testnet/tx/64ca4cc3ed64dcd4b3d85b643e2fa463a1d2eb2c34a30cab16cfd29b8f70e652) | Demo stack swap adapter (reads `DemoDualOracleGuard`) |
+| `KyroosPolicy` (demo) | `CBN2SORHZVUCL4VSBPIRHDBUV2TJH7LGRBCXRZOWIX52GM4MT63VQ7QC` | [`68339a4ffdfc30106c0f6913f44dc67c10fafdd2afd61ed94d1d9dcd92c97374`](https://stellar.expert/explorer/testnet/tx/68339a4ffdfc30106c0f6913f44dc67c10fafdd2afd61ed94d1d9dcd92c97374) | Demo stack policy (`initial_pools = [CCSPLV...]`) |
+| `KyroosProtector` (demo) | `CCCDBVARNEERLTGJAU6YVAX35WFSNVWXOF65GTOXKEHZMMH7PIK7P7L2` | [`98cbf78bbb011e500542fad409eb51551ef5ce2f8cb7cd198b7af5ce9f37becf`](https://stellar.expert/explorer/testnet/tx/98cbf78bbb011e500542fad409eb51551ef5ce2f8cb7cd198b7af5ce9f37becf) | Demo stack protector (reads `DemoDualOracleGuard`) |
+
+- **E2E execution status:** Held pending explicit owner approval.

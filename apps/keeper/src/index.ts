@@ -6,6 +6,8 @@ import {
   type LiveTestnetSnapshot,
 } from "@kyroos/sdk";
 import { KeeperDb } from "./db.js";
+import { TelegramAlerter } from "./alerts.js";
+import { runContractTtlJob } from "./ttlJob.js";
 import {
   discoverInstalledSmartAccounts,
   loadKeeperKeypair,
@@ -49,16 +51,29 @@ async function main() {
   ]);
 
   const startedAt = Date.now();
+  const alerter = new TelegramAlerter();
+  const demoCrashPausedDefault = process.env.KEEPER_DEMO_CRASH_PAUSED === "true";
+  if (demoCrashPausedDefault && db.getMeta("demo_crash_paused") === null) {
+    db.setMeta("demo_crash_paused", "true");
+  }
+  const isDemoCrashPaused = () =>
+    process.env.KEEPER_DEMO_CRASH_PAUSED === "true" || db.getMeta("demo_crash_paused") === "true";
+
+  const definedContracts = Object.fromEntries(
+    Object.entries(cfg.kyroos).filter((e): e is [string, string] => typeof e[1] === "string"),
+  );
   const status: KeeperStatusSnapshot = {
     running: true,
+    mode: dryRun ? "DRY_RUN" : "LIVE",
     latestLedger: 0,
     rpcEndpoint: primaryRpc,
     lastRoundMs: 0,
     uptimeSecs: 0,
     keeperPublicKey: keeperKeypair?.publicKey() ?? null,
     executionEnabled: Boolean(keeperKeypair && !dryRun),
+    demoCrashPaused: isDemoCrashPaused(),
     watchedCount: db.getWatchedAccounts().length,
-    contracts: { ...cfg.kyroos },
+    contracts: definedContracts,
     xlmPrice: { reflectorUsd: null, redstoneUsd: null, divergenceBps: null, status: "UNAVAILABLE" },
   };
 
@@ -78,6 +93,7 @@ async function main() {
     db,
     () => ({
       ...status,
+      demoCrashPaused: isDemoCrashPaused(),
       watchedCount: db.getWatchedAccounts().length,
       uptimeSecs: Math.floor((Date.now() - startedAt) / 1000),
     }),
@@ -144,16 +160,22 @@ async function main() {
         }
         return res;
       },
+      setDemoCrashPaused: async (paused) => {
+        db.setMeta("demo_crash_paused", paused ? "true" : "false");
+        return { demoCrashPaused: paused };
+      },
     },
   );
 
   const boundPort = await feedServer.listen(port, host);
   console.log(
-    `[kyroos-keeper] SQLite WAL (${dbPath}) + REST/SSE on http://127.0.0.1:${boundPort} (exec=${status.executionEnabled ? status.keeperPublicKey : "DRY_RUN"})`,
+    `[kyroos-keeper] MODE=${status.mode} (${dryRun ? "dry-run shadow default; set KEEPER_EXECUTE=true to submit tx" : "LIVE execution enabled"}) | SQLite WAL (${dbPath}) | http://127.0.0.1:${boundPort}`,
   );
 
   let lastLoggedLedger = 0;
-  let lastDiscoveryLedger = 0;
+  let lastDiscoveryLedger = Number(db.getMeta("last_discovery_ledger") ?? "0") || 0;
+  let lastDiscoveryCursor = db.getMeta("last_discovery_cursor");
+  let ttlCheckCounter = 0;
 
   const pollOnce = async () => {
     const t0 = Date.now();
@@ -162,13 +184,25 @@ async function main() {
       status.latestLedger = latestLedger;
       status.rpcEndpoint = provider.url;
 
-      // Auto-discover newly installed Smart Accounts via KyroosPolicy events
+      // Auto-discover newly installed Smart Accounts + rule IDs via paginated getEvents -> SQLite WAL
       const startFrom = lastDiscoveryLedger > 0 ? lastDiscoveryLedger : Math.max(1, latestLedger - 2000);
-      const discovered = await discoverInstalledSmartAccounts(provider.url, startFrom).catch(() => []);
-      for (const item of discovered) {
-        db.upsertWatchedAccount(item.smartAccount, item.ruleId, "Auto-discovered");
+      const discovery = await discoverInstalledSmartAccounts(provider.url, startFrom, {
+        cursor: lastDiscoveryCursor,
+      }).catch(() => null);
+      if (discovery) {
+        for (const item of discovery.accounts) {
+          db.upsertWatchedAccount(item.smartAccount, item.ruleId, "Auto-discovered");
+        }
+        for (const removed of discovery.uninstalled) {
+          db.removeWatchedAccount(removed);
+        }
+        if (discovery.nextCursor) {
+          lastDiscoveryCursor = discovery.nextCursor;
+          db.setMeta("last_discovery_cursor", discovery.nextCursor);
+        }
+        lastDiscoveryLedger = Math.max(latestLedger - 5, 1);
+        db.setMeta("last_discovery_ledger", String(lastDiscoveryLedger));
       }
-      lastDiscoveryLedger = Math.max(latestLedger - 5, 1);
 
       let baseSnap: LiveTestnetSnapshot | null = null;
       try {
@@ -202,7 +236,9 @@ async function main() {
       }
 
       if (process.env.KEEPER_SYNC_DEMO_ORACLE === "true" && keeperKeypair) {
-        if (baseSnap?.oracleStatus !== "OK") {
+        if (isDemoCrashPaused()) {
+          console.log("[kyroos-keeper] Demo oracle sync PAUSED for crash simulation");
+        } else if (baseSnap?.oracleStatus !== "OK") {
           console.warn(
             `[kyroos-keeper] Testnet demo oracle sync HALTED (guard status=${baseSnap?.oracleStatus ?? "UNAVAILABLE"}; refusing to write price)`,
           );
@@ -304,6 +340,35 @@ async function main() {
           timestamp: Date.now(),
         });
 
+        db.recordShadowDecision({
+          ledger: latestLedger,
+          smartAccount: dec.smartAccount,
+          hf7: (inp?.hf7 ?? 0n).toString(),
+          triggerHf7: dec.effectiveTrigger7.toString(),
+          wouldHaveDone: dec.shouldAct ? "PROTECT" : dec.nextState,
+          reason: dec.reason,
+        });
+
+        if (dec.nextState === "PAUSED_ORACLE_HALT") {
+          void alerter.send({
+            severity: "ORACLE_HALT",
+            key: dec.smartAccount,
+            message: `${dec.smartAccount} halted at ledger #${latestLedger}: ${dec.reason}`,
+          }).catch(() => {});
+        } else if (dec.nextState === "REFUSED_THIN_POOL") {
+          void alerter.send({
+            severity: "THIN_POOL_REFUSAL",
+            key: dec.smartAccount,
+            message: `${dec.smartAccount} Stage 2 refused at ledger #${latestLedger}: ${dec.reason}`,
+          }).catch(() => {});
+        } else if (dec.nextState === "WARN" || dec.nextState === "ACT") {
+          void alerter.send({
+            severity: "LOW_HF_WARNING",
+            key: dec.smartAccount,
+            message: `${dec.smartAccount} state=${dec.nextState} HF=${((Number(inp?.hf7 ?? 0n)) / 1e7).toFixed(3)}`,
+          }).catch(() => {});
+        }
+
         if (dec.shouldAct && ruleByAccount.has(dec.smartAccount)) {
           if (db.tryReserveAction(dec.actionId, dec.smartAccount, latestLedger)) {
             const ruleId = ruleByAccount.get(dec.smartAccount)!;
@@ -336,6 +401,22 @@ async function main() {
           }
         }
       }
+
+      if (ttlCheckCounter % 120 === 0) {
+        const ttlReport = await runContractTtlJob({
+          rpcUrl: provider.url,
+          latestLedger,
+          keeperKeypair,
+          dryRun,
+        }).catch(() => []);
+        const needing = ttlReport.filter((r) => r.needsExtend);
+        if (needing.length > 0) {
+          console.log(
+            `[kyroos-keeper] TTL check (${ttlReport.length} contracts): ${needing.map((n) => `${n.label}:${n.action}`).join(", ")}`,
+          );
+        }
+      }
+      ttlCheckCounter += 1;
 
       if (latestLedger !== lastLoggedLedger) {
         lastLoggedLedger = latestLedger;

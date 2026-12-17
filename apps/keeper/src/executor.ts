@@ -221,47 +221,114 @@ export async function simulateAndExecuteProtect(opts: {
   };
 }
 
+export interface DiscoveredAccountEvent {
+  smartAccount: string;
+  ruleId: number;
+  ledger: number;
+  kind: "installed" | "uninstalled";
+}
+
+export interface DiscoveryBatchResult {
+  accounts: Array<{ smartAccount: string; ruleId: number }>;
+  uninstalled: string[];
+  nextCursor: string | null;
+  latestLedger: number;
+}
+
+/**
+ * Queries Soroban RPC `getEvents` with full cursor pagination across KyroosPolicy
+ * `policy_installed` and `policy_uninstalled` events to maintain SQLite rule registries.
+ */
 export async function discoverInstalledSmartAccounts(
   rpcUrl: string,
   startLedger: number,
-): Promise<Array<{ smartAccount: string; ruleId: number }>> {
+  opts?: {
+    cursor?: string | null;
+    policyIds?: string[];
+    pageLimit?: number;
+    maxPages?: number;
+    fetchImpl?: typeof fetch;
+  },
+): Promise<DiscoveryBatchResult> {
   const cfg = getTestnetConfig();
-  if (startLedger <= 0) return [];
-  const res = await fetch(rpcUrl, {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({
-      jsonrpc: "2.0",
-      id: 1,
-      method: "getEvents",
-      params: {
-        startLedger,
-        filters: [
-          {
-            type: "contract",
-            contractIds: [cfg.kyroos.kyroosPolicy],
-          },
-        ],
-        pagination: { limit: 50 },
-      },
-    }),
-  });
-  if (!res.ok) return [];
-  const payload = (await res.json()) as {
-    result?: { events?: Array<{ topic?: string[]; value?: string }> };
-  };
-  const found: Array<{ smartAccount: string; ruleId: number }> = [];
-  for (const ev of payload.result?.events ?? []) {
-    try {
-      const topics = (ev.topic ?? []).map((t) => scValToNative(xdr.ScVal.fromXDR(t, "base64")));
-      if (topics[0] === "policy_installed" && typeof topics[1] === "string") {
-        const val = ev.value ? scValToNative(xdr.ScVal.fromXDR(ev.value, "base64")) : null;
-        const ruleId = typeof val?.context_rule_id === "number" ? val.context_rule_id : 1;
-        found.push({ smartAccount: topics[1], ruleId });
-      }
-    } catch {
-      // ignore unrelated/malformed events
-    }
+  if (startLedger <= 0 && !opts?.cursor) {
+    return { accounts: [], uninstalled: [], nextCursor: null, latestLedger: 0 };
   }
-  return found;
+  const policyIds = opts?.policyIds ?? [
+    cfg.kyroos.kyroosPolicy,
+    ...(cfg.kyroos.demoKyroosPolicy ? [cfg.kyroos.demoKyroosPolicy] : []),
+  ];
+  const limit = opts?.pageLimit ?? 100;
+  const maxPages = opts?.maxPages ?? 20;
+  const fetchFn = opts?.fetchImpl ?? fetch;
+
+  const installedMap = new Map<string, number>();
+  const uninstalledSet = new Set<string>();
+  let cursor = opts?.cursor ?? undefined;
+  let lastSeenCursor: string | null = opts?.cursor ?? null;
+  let latestLedger = 0;
+
+  for (let page = 0; page < maxPages; page += 1) {
+    const pagination = cursor ? { limit, cursor } : { limit };
+    const params = cursor
+      ? { filters: [{ type: "contract", contractIds: policyIds }], pagination }
+      : { startLedger, filters: [{ type: "contract", contractIds: policyIds }], pagination };
+
+    const res = await fetchFn(rpcUrl, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        jsonrpc: "2.0",
+        id: page + 1,
+        method: "getEvents",
+        params,
+      }),
+    });
+    if (!res.ok) break;
+    const payload = (await res.json()) as {
+      result?: {
+        latestLedger?: number;
+        cursor?: string;
+        events?: Array<{ ledger?: number; pagingToken?: string; topic?: string[]; value?: string }>;
+      };
+    };
+    if (typeof payload.result?.latestLedger === "number") {
+      latestLedger = payload.result.latestLedger;
+    }
+    const events = payload.result?.events ?? [];
+    for (const ev of events) {
+      if (ev.pagingToken) lastSeenCursor = ev.pagingToken;
+      try {
+        const topics = (ev.topic ?? []).map((t) => scValToNative(xdr.ScVal.fromXDR(t, "base64")));
+        if (topics[0] === "policy_installed" && typeof topics[1] === "string") {
+          const val = ev.value ? scValToNative(xdr.ScVal.fromXDR(ev.value, "base64")) : null;
+          const ruleId = typeof val?.context_rule_id === "number" ? val.context_rule_id : 1;
+          installedMap.set(topics[1], ruleId);
+          uninstalledSet.delete(topics[1]);
+        } else if (topics[0] === "policy_uninstalled" && typeof topics[1] === "string") {
+          installedMap.delete(topics[1]);
+          uninstalledSet.add(topics[1]);
+        }
+      } catch {
+        // ignore unrelated/malformed events
+      }
+    }
+
+    const next = payload.result?.cursor;
+    if (next) lastSeenCursor = next;
+    if (!next || events.length < limit || next === cursor) {
+      break;
+    }
+    cursor = next;
+  }
+
+  return {
+    accounts: Array.from(installedMap.entries()).map(([smartAccount, ruleId]) => ({
+      smartAccount,
+      ruleId,
+    })),
+    uninstalled: Array.from(uninstalledSet),
+    nextCursor: lastSeenCursor,
+    latestLedger,
+  };
 }

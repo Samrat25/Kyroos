@@ -54,6 +54,7 @@ export interface TestnetConfig {
   };
   tokens: {
     xlmSac: string;
+    kusdc?: string;
     blendUsdc: string;
     circleUsdc: string;
     weth?: string;
@@ -69,6 +70,8 @@ export interface TestnetConfig {
     aggregatorV3: string;
     pairs: {
       xlmBlendUsdc: string;
+      xlmCircleUsdc?: string;
+      xlmKusdc?: string;
     };
   };
   kyroos: {
@@ -79,6 +82,13 @@ export interface TestnetConfig {
     kyroosProtector: string;
     keeperPublicKey: string;
     demoOracle?: string;
+    demoOracleA?: string;
+    demoOracleB?: string;
+    demoDualOracleGuard?: string;
+    demoPool?: string;
+    demoSwapAdapter?: string;
+    demoKyroosPolicy?: string;
+    demoKyroosProtector?: string;
   };
 }
 
@@ -803,7 +813,7 @@ export async function syncTestnetDemoOracle(
   },
 ): Promise<{ txHash: string; xlmPrice7: bigint; usdcPrice7: bigint }> {
   const cfg = getTestnetConfig();
-  const demoOracleId = input.demoOracleId ?? cfg.kyroos.demoOracle;
+  const demoOracleId = input.demoOracleId ?? cfg.kyroos.demoOracleA ?? cfg.kyroos.demoOracle;
   if (!demoOracleId) {
     throw new Error("Missing Testnet demo oracle contract ID (kyroos.demoOracle)");
   }

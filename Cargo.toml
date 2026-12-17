@@ -6,6 +6,8 @@ members = [
     "contracts/dual-oracle-guard",
     "contracts/redstone-sep40-adapter",
     "contracts/kyroos-demo-oracle",
+    "contracts/kusdc-token",
+    "contracts/kyroos-demo-pool",
     "contracts/swap-adapter",
     "contracts/kyroos-protector",
     "contracts/lab-mocks",

@@ -186,6 +186,53 @@ impl KyroosDemoOracle {
         write_asset_price(&e, &usdc, usdc_price)
     }
 
+    /// Seeds `count` staggered historical ticks (`<= 16`, spaced by `resolution = 300s`)
+    /// so `DualOracleGuard::validate_price` (`min_ticks = 6`) has valid history immediately.
+    pub fn seed_ticks(
+        e: Env,
+        xlm_price: i128,
+        usdc_price: i128,
+        count: u32,
+    ) -> Result<(), DemoOracleError> {
+        require_admin(&e)?;
+        if count == 0 || count > MAX_HISTORY_LEN || xlm_price <= 0 || usdc_price <= 0 {
+            return Err(DemoOracleError::InvalidPrice);
+        }
+        let xlm: Address = e
+            .storage()
+            .instance()
+            .get(&DemoOracleKey::XlmAsset)
+            .ok_or(DemoOracleError::NotInitialized)?;
+        let usdc: Address = e
+            .storage()
+            .instance()
+            .get(&DemoOracleKey::UsdcAsset)
+            .ok_or(DemoOracleError::NotInitialized)?;
+        let now = e.ledger().timestamp();
+        let step = DEMO_RESOLUTION_SECS as u64;
+        for (addr, price) in [(xlm, xlm_price), (usdc, usdc_price)] {
+            let mut hist = Vec::new(&e);
+            for i in 0..count {
+                let offset = (i as u64).saturating_mul(step);
+                hist.push_back(PriceData {
+                    price,
+                    timestamp: now.saturating_sub(offset),
+                });
+            }
+            let latest = PriceData {
+                price,
+                timestamp: now,
+            };
+            e.storage()
+                .instance()
+                .set(&DemoOracleKey::Latest(addr.clone()), &latest);
+            e.storage()
+                .instance()
+                .set(&DemoOracleKey::History(addr), &hist);
+        }
+        Ok(())
+    }
+
     /// Pure SEP-40 `lastprice` getter (no storage writes or TTL extension).
     pub fn lastprice(e: Env, asset: Asset) -> Option<PriceData> {
         let addr = resolve_asset_addr(&e, &asset)?;
@@ -457,5 +504,37 @@ mod tests {
             client.try_set_price(&f.xlm, &0_i128),
             Err(Ok(DemoOracleError::InvalidPrice))
         );
+    }
+
+    #[test]
+    fn seed_ticks_populates_six_history_ticks_for_dual_oracle_guard_with_real_auth() {
+        let f = OracleFixture::setup();
+        let client = KyroosDemoOracleClient::new(&f.e, &f.oracle);
+
+        set_contract_auth(
+            &f.e,
+            &f.admin,
+            &f.oracle,
+            "seed_ticks",
+            std::vec![
+                to_scval(&f.e, 1_200_000_i128),
+                to_scval(&f.e, 10_000_000_i128),
+                to_scval(&f.e, 6u32),
+            ],
+            1,
+        );
+        client.seed_ticks(&1_200_000_i128, &10_000_000_i128, &6u32);
+
+        let xlm_hist = client
+            .prices(&Asset::Stellar(f.xlm.clone()), &6)
+            .expect("6 xlm ticks");
+        assert_eq!(xlm_hist.len(), 6);
+        assert_eq!(xlm_hist.get(0).unwrap().timestamp, 1_797_500_000);
+        assert_eq!(xlm_hist.get(5).unwrap().timestamp, 1_797_500_000 - 5 * 300);
+
+        let usdc_hist = client
+            .prices(&Asset::Stellar(f.usdc.clone()), &6)
+            .expect("6 usdc ticks");
+        assert_eq!(usdc_hist.len(), 6);
     }
 }

@@ -1,14 +1,17 @@
+import { randomBytes, timingSafeEqual } from "node:crypto";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import type { KeeperDb, KeeperEventRecord } from "./db.js";
 
 export interface KeeperStatusSnapshot {
   running: boolean;
+  mode?: "DRY_RUN" | "LIVE";
   latestLedger: number;
   rpcEndpoint: string;
   lastRoundMs: number;
   uptimeSecs: number;
   keeperPublicKey?: string | null;
   executionEnabled?: boolean;
+  demoCrashPaused?: boolean;
   watchedCount?: number;
   contracts?: Record<string, string>;
   xlmPrice?: {
@@ -22,12 +25,32 @@ export interface KeeperStatusSnapshot {
 export interface KeeperActionHandlers {
   registerAccount?: (payload: { smartAccount: string; ruleId?: number | null; label?: string }) => Promise<unknown>;
   protectAccount?: (payload: { smartAccount: string; dryRun?: boolean }) => Promise<unknown>;
+  setDemoCrashPaused?: (paused: boolean) => Promise<{ demoCrashPaused: boolean }>;
+}
+
+export interface KeeperServerOptions {
+  apiToken?: string;
+  corsOrigins?: string[];
+}
+
+const DEFAULT_CORS_ORIGINS = ["http://127.0.0.1:5173", "http://localhost:5173"];
+
+function safeBearerMatch(authHeader: string | undefined, expectedToken: string): boolean {
+  if (!authHeader || !expectedToken) return false;
+  const m = /^Bearer\s+(.+)$/i.exec(authHeader.trim());
+  if (!m?.[1]) return false;
+  const actual = Buffer.from(m[1].trim(), "utf8");
+  const expected = Buffer.from(expectedToken, "utf8");
+  if (actual.length !== expected.length) return false;
+  return timingSafeEqual(actual, expected);
 }
 
 export class KeeperFeedServer {
   private readonly db: KeeperDb;
   private readonly getStatus: () => KeeperStatusSnapshot;
   private readonly handlers: KeeperActionHandlers;
+  private readonly apiToken: string;
+  private readonly corsOrigins: Set<string>;
   private readonly clients = new Set<ServerResponse>();
   private server: Server | null = null;
 
@@ -35,10 +58,20 @@ export class KeeperFeedServer {
     db: KeeperDb,
     getStatus: () => KeeperStatusSnapshot,
     handlers: KeeperActionHandlers = {},
+    options: KeeperServerOptions = {},
   ) {
     this.db = db;
     this.getStatus = getStatus;
     this.handlers = handlers;
+    this.apiToken =
+      options.apiToken?.trim() ||
+      process.env.KEEPER_API_TOKEN?.trim() ||
+      randomBytes(24).toString("hex");
+    const envOrigins = (process.env.KEEPER_CORS_ORIGINS ?? "")
+      .split(",")
+      .map((s) => s.trim())
+      .filter(Boolean);
+    this.corsOrigins = new Set(options.corsOrigins ?? (envOrigins.length > 0 ? envOrigins : DEFAULT_CORS_ORIGINS));
   }
 
   broadcast(evt: KeeperEventRecord): void {
@@ -48,14 +81,49 @@ export class KeeperFeedServer {
     }
   }
 
-  dispatch(method: string, url: string): { status: number; headers: Record<string, string>; body: string } {
+  resolveCorsHeaders(originHeader?: string): Record<string, string> {
+    if (!originHeader || !this.corsOrigins.has(originHeader)) {
+      return { vary: "Origin" };
+    }
+    return {
+      "access-control-allow-origin": originHeader,
+      "access-control-allow-methods": "GET, POST, OPTIONS",
+      "access-control-allow-headers": "content-type, authorization",
+      vary: "Origin",
+    };
+  }
+
+  isAuthorized(authHeader?: string): boolean {
+    return safeBearerMatch(authHeader, this.apiToken);
+  }
+
+  dispatch(
+    method: string,
+    url: string,
+    headers?: { authorization?: string; origin?: string },
+  ): { status: number; headers: Record<string, string>; body: string } {
+    const cors = this.resolveCorsHeaders(headers?.origin);
+    if (headers?.origin && !this.corsOrigins.has(headers.origin)) {
+      return {
+        status: 403,
+        headers: { ...cors, "content-type": "application/json" },
+        body: JSON.stringify({ error: "Origin not allowed by CORS policy" }),
+      };
+    }
     if (method === "OPTIONS") {
-      return { status: 204, headers: {}, body: "" };
+      return { status: 204, headers: cors, body: "" };
+    }
+    if (method === "POST" && !this.isAuthorized(headers?.authorization)) {
+      return {
+        status: 401,
+        headers: { ...cors, "content-type": "application/json", "www-authenticate": "Bearer" },
+        body: JSON.stringify({ error: "Unauthorized: valid Bearer token required" }),
+      };
     }
     if (url === "/api/health" || url === "/api/status") {
       return {
         status: 200,
-        headers: { "content-type": "application/json" },
+        headers: { ...cors, "content-type": "application/json" },
         body: JSON.stringify({
           ...this.getStatus(),
           vaults: this.db.getSnapshots(),
@@ -67,13 +135,36 @@ export class KeeperFeedServer {
     if (url.startsWith("/api/events")) {
       return {
         status: 200,
-        headers: { "content-type": "application/json" },
+        headers: { ...cors, "content-type": "application/json" },
         body: JSON.stringify({ events: this.db.getRecentEvents(50) }),
+      };
+    }
+    if (url.startsWith("/api/shadow-logs")) {
+      const parsed = new URL(url, "http://127.0.0.1");
+      const fmt = parsed.searchParams.get("format") ?? "json";
+      if (fmt === "csv") {
+        return {
+          status: 200,
+          headers: {
+            ...cors,
+            "content-type": "text/csv; charset=utf-8",
+            "content-disposition": 'attachment; filename="kyroos-shadow-log.csv"',
+          },
+          body: this.db.exportShadowLogsCsv(500),
+        };
+      }
+      return {
+        status: 200,
+        headers: { ...cors, "content-type": "application/json" },
+        body: JSON.stringify({
+          testnetShadowLogs: this.db.getShadowDecisions(500),
+          mainnetShadowLogs: this.db.getMainnetShadowLogs(500),
+        }),
       };
     }
     return {
       status: 404,
-      headers: { "content-type": "application/json" },
+      headers: { ...cors, "content-type": "application/json" },
       body: JSON.stringify({ error: "Not found" }),
     };
   }
@@ -88,13 +179,23 @@ export class KeeperFeedServer {
   }
 
   private handleRequest(req: IncomingMessage, res: ServerResponse): void {
-    res.setHeader("access-control-allow-origin", "*");
-    res.setHeader("access-control-allow-methods", "GET, POST, OPTIONS");
-    res.setHeader("access-control-allow-headers", "content-type");
+    const origin = typeof req.headers.origin === "string" ? req.headers.origin : undefined;
+    const auth = typeof req.headers.authorization === "string" ? req.headers.authorization : undefined;
+    const cors = this.resolveCorsHeaders(origin);
+    for (const [k, v] of Object.entries(cors)) {
+      res.setHeader(k, v);
+    }
+
+    if (origin && !this.corsOrigins.has(origin)) {
+      res.writeHead(403, { "content-type": "application/json" });
+      res.end(JSON.stringify({ error: "Origin not allowed by CORS policy" }));
+      return;
+    }
 
     const url = req.url ?? "/";
     if (url === "/api/stream") {
       res.writeHead(200, {
+        ...cors,
         "content-type": "text/event-stream",
         "cache-control": "no-cache",
         connection: "keep-alive",
@@ -104,6 +205,16 @@ export class KeeperFeedServer {
       req.on("close", () => {
         this.clients.delete(res);
       });
+      return;
+    }
+
+    if (req.method === "POST" && !this.isAuthorized(auth)) {
+      res.writeHead(401, {
+        ...cors,
+        "content-type": "application/json",
+        "www-authenticate": "Bearer",
+      });
+      res.end(JSON.stringify({ error: "Unauthorized: valid Bearer token required" }));
       return;
     }
 
@@ -144,7 +255,22 @@ export class KeeperFeedServer {
       return;
     }
 
-    const out = this.dispatch(req.method ?? "GET", url);
+    if (req.method === "POST" && url === "/api/demo-oracle/pause" && this.handlers.setDemoCrashPaused) {
+      void (async () => {
+        try {
+          const body = await this.readJsonBody(req);
+          const result = await this.handlers.setDemoCrashPaused!(Boolean(body.paused));
+          res.writeHead(200, { "content-type": "application/json" });
+          res.end(JSON.stringify(result));
+        } catch (err) {
+          res.writeHead(400, { "content-type": "application/json" });
+          res.end(JSON.stringify({ error: err instanceof Error ? err.message : String(err) }));
+        }
+      })();
+      return;
+    }
+
+    const out = this.dispatch(req.method ?? "GET", url, { authorization: auth, origin });
     res.writeHead(out.status, out.headers);
     res.end(out.body);
   }

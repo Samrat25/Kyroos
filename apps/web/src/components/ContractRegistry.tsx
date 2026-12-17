@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import { Check, Copy, Cpu, ExternalLink, Landmark, Radio, Search, Shield } from "lucide-react";
+import { Check, Coins, Copy, Cpu, ExternalLink, Landmark, Radio, Search, Shield } from "lucide-react";
 import { getTestnetConfig } from "@kyroos/sdk";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -95,17 +95,59 @@ export function ContractRegistry() {
         note: "Isolated Blend V2 Testnet demo pool (demo infrastructure only — Kyroos is a protection layer, not a lender).",
         icon: Landmark,
       },
-      ...(cfg.kyroos.demoOracle
+      ...(cfg.kyroos.demoOracleA || cfg.kyroos.demoOracle
         ? [
             {
               label: "TESTNET DEMO ORACLE",
               ticker: "DEMO",
               category: "oracle" as const,
-              id: cfg.kyroos.demoOracle,
+              id: cfg.kyroos.demoOracleA ?? cfg.kyroos.demoOracle!,
               role: "Testnet demo oracle (Kyroos-controlled)",
               tier: "Demo Only",
               note: "Testnet demo oracle (Kyroos-controlled, 7 decimals) synced from DualOracleGuard validate_price when healthy; demo infrastructure, not a product.",
               icon: Radio,
+            },
+          ]
+        : []),
+      ...(cfg.kyroos.demoDualOracleGuard
+        ? [
+            {
+              label: "DEMO DUAL ORACLE GUARD",
+              ticker: "DEMO",
+              category: "oracle" as const,
+              id: cfg.kyroos.demoDualOracleGuard,
+              role: "demo guard, controlled prices",
+              tier: "Demo Only",
+              note: "Second instance of dual_oracle_guard.wasm fed by DemoOracleA + DemoOracleB for gradual crash & guard-halt demos (real guard stays on Reflector + RedStone).",
+              icon: Radio,
+            },
+          ]
+        : []),
+      ...(cfg.kyroos.demoPool
+        ? [
+            {
+              label: "KYROOS DEMO POOL",
+              ticker: "DEMO",
+              category: "defi" as const,
+              id: cfg.kyroos.demoPool,
+              role: "Blend-compatible Testnet demo pool",
+              tier: "Demo Only",
+              note: "Kyroos Blend V2-compatible Testnet demo pool (XLM 0.75/0.85, kUSDC 0.90/0.95); demo infrastructure, not a lender product.",
+              icon: Landmark,
+            },
+          ]
+        : []),
+      ...(cfg.tokens.kusdc
+        ? [
+            {
+              label: "KYROOS DEMO USD (kUSDC)",
+              ticker: "TOKEN",
+              category: "defi" as const,
+              id: cfg.tokens.kusdc,
+              role: "SEP-41 Testnet Demo Token + Faucet",
+              tier: "Demo Only",
+              note: "Bounded Testnet demo USD token paired 1:1 with USD oracle feeds & seeded in Soroswap XLM/kUSDC.",
+              icon: Coins,
             },
           ]
         : []),
