@@ -242,8 +242,14 @@ impl MockAmm {
         Self::execute_swap(&e, &user, &user, &token_in, &token_out, amount_in, min_out)
     }
 
-    pub fn router_pair_for(e: Env, _token_a: Address, _token_b: Address) -> Address {
-        e.current_contract_address()
+    pub fn router_pair_for(e: Env, token_a: Address, token_b: Address) -> Address {
+        let a: Address = e.storage().instance().get(&AmmKey::TokenA).unwrap();
+        let b: Address = e.storage().instance().get(&AmmKey::TokenB).unwrap();
+        if (token_a == a && token_b == b) || (token_a == b && token_b == a) {
+            e.current_contract_address()
+        } else {
+            panic_with_error!(&e, MockAmmError::InvalidPair);
+        }
     }
 
     pub fn swap_exact_tokens_for_tokens(

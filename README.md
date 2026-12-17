@@ -20,8 +20,9 @@
    - Trimmed median/TWAP over Reflector SEP-40 `prices(asset, 6)` paired with `redstone-sep40-adapter` (normalizing RedStone Testnet's 8-decimal, ms-timestamp feed to 14-decimal SEP-40).
    - Fails closed on staleness (`> 600s`) or cross-feed divergence (`> 200 bps`), with strictly pure getters (no persistent TTL mutation).
 
-3. **Pluggable Swap Tier (`contracts/swap-adapter`)**
-   - Unified adapter supporting `SoroswapRouterDirect` (Testnet), `SoroswapAggregatorV3` (Mainnet), and `MockAmm` (Lab), enforcing `token_in != token_out` (`SameToken`) and post-swap balance deltas (`>= min_out`).
+3. **Verified Swap Tier (`contracts/swap-adapter`)**
+   - Supports Testnet-verified `SoroswapRouterDirect` (direct pair only via `router_pair_for`, `authorize_as_current_contract` token transfer authorization, `token_in != token_out` (`SameToken`), `min_out` enforced against `DualOracleGuard` floor, and post-swap balance deltas `>= min_out`).
+   - `SoroswapAggregatorV3` returns `SwapAdapterError::Unsupported` (`1303`) until the Mainnet aggregator interface is verified. (`MockAmm` lives strictly inside `contracts/lab-mocks` for local tests/lab and is absent from `swap_adapter.wasm`.)
 
 4. **Off-Chain SDK, 5s Open Keeper & Web Dashboard**
    - `@kyroos/sdk`: Bit-exact `BigInt` math matching `packages/math-vectors/vectors.json` + OpenZeppelin `v0.8.0` `AuthDigestPreimage` & canonical Low-S WebAuthn signer (`BrowserWebAuthnAdapter`).

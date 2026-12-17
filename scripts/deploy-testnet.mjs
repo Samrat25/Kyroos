@@ -203,6 +203,8 @@ async function main() {
     const swapDeploy = await deployContract(server, deployer, "SwapAdapter", swapWasmHash, [
       xdr.ScVal.scvU32(0),
       new Address(t.soroswap.router).toScVal(),
+      new Address(t.kyroos.dualOracleGuard).toScVal(),
+      nativeToScVal(500n, { type: "i128" }),
     ]);
     const policyWasmHash = await uploadWasm(server, deployer, "kyroos_policy.wasm");
     const policyDeploy = await deployContract(server, deployer, "KyroosPolicy", policyWasmHash, [
@@ -240,7 +242,7 @@ async function main() {
     const guardDeploy = await deployContract(server, deployer, "DualOracleGuard", guardWasmHash, [
       new Address(t.oracles.reflectorExternalCexDex).toScVal(),
       new Address(t.kyroos.redstoneSep40Adapter).toScVal(),
-      xdr.ScVal.scvU64(xdr.Uint64.fromString("604800")),
+      xdr.ScVal.scvU64(xdr.Uint64.fromString("21600")),
       nativeToScVal(300n, { type: "i128" }),
       xdr.ScVal.scvU32(6),
       aliases,
@@ -301,7 +303,7 @@ async function main() {
   const guardDeploy = await deployContract(server, deployer, "DualOracleGuard", guardWasmHash, [
     new Address(t.oracles.reflectorExternalCexDex).toScVal(),
     new Address(rsDeploy.contractId).toScVal(),
-    xdr.ScVal.scvU64(xdr.Uint64.fromString("604800")),
+    xdr.ScVal.scvU64(xdr.Uint64.fromString("21600")),
     nativeToScVal(300n, { type: "i128" }),
     xdr.ScVal.scvU32(6),
     aliases,
@@ -312,6 +314,8 @@ async function main() {
   const swapDeploy = await deployContract(server, deployer, "SwapAdapter", swapWasmHash, [
     xdr.ScVal.scvU32(0),
     new Address(t.soroswap.router).toScVal(),
+    new Address(guardDeploy.contractId).toScVal(),
+    nativeToScVal(500n, { type: "i128" }),
   ]);
 
   // 4. KyroosPolicy

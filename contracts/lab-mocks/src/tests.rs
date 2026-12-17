@@ -105,7 +105,15 @@ fn setup_fixture<'a>() -> TestFixture<'a> {
             30i128,
         ),
     );
-    let swap_adapter = e.register(SwapAdapter, (SwapBackend::MockAmm, amm.clone()));
+    let swap_adapter = e.register(
+        SwapAdapter,
+        (
+            SwapBackend::SoroswapRouterDirect,
+            amm.clone(),
+            oracle_guard.clone(),
+            500i128,
+        ),
+    );
     let policy = e.register(
         KyroosPolicy,
         (
@@ -726,7 +734,7 @@ fn activate_policy_installs_all_5_rules_atomically() {
 }
 
 #[test]
-fn k01_exploit1_toplevel_swap_usdc_zero_min_out_rejected() {
+fn oracle_floor_toplevel_swap_usdc_zero_min_out_rejected() {
     let f = setup_fixture();
     let e = &f.e;
     e.set_auths(&[]);
@@ -737,7 +745,7 @@ fn k01_exploit1_toplevel_swap_usdc_zero_min_out_rejected() {
         "transfer",
         std::vec![
             to_scval(e, &f.smart_account),
-            to_scval(e, &f.amm),
+            to_scval(e, &f.swap_adapter),
             to_scval(e, full_idle_usdc),
         ],
         std::vec![],
@@ -781,7 +789,70 @@ fn k01_exploit1_toplevel_swap_usdc_zero_min_out_rejected() {
     );
     assert!(
         res.is_err(),
-        "K-01 exploit 1 succeeded: top-level zero-signer swap_exact_in(min_out=0) should be rejected"
+        "Oracle floor defense-in-depth should reject min_out=0 swap even without ActiveExecution"
+    );
+}
+
+#[test]
+fn k01_exploit1_toplevel_swap_passing_oracle_floor_outside_protect_rejected() {
+    let f = setup_fixture();
+    let e = &f.e;
+    e.set_auths(&[]);
+
+    // Drain $3,000 USDC via swap with min_out >= oracle_floor (~21,304 XLM) OUTSIDE protect().
+    // Isolates K-01 ActiveExecution check specifically (oracle floor alone allows this min_out).
+    let full_idle_usdc = 30_000_000_000i128;
+    let valid_min_out = 213_500_000_000i128;
+    let inv_usdc_xfer = fn_inv(
+        &f.usdc,
+        "transfer",
+        std::vec![
+            to_scval(e, &f.smart_account),
+            to_scval(e, &f.swap_adapter),
+            to_scval(e, full_idle_usdc),
+        ],
+        std::vec![],
+    );
+    let inv_swap = fn_inv(
+        &f.swap_adapter,
+        "swap_exact_in",
+        std::vec![
+            to_scval(e, &f.smart_account),
+            to_scval(e, &f.usdc),
+            to_scval(e, &f.xlm),
+            to_scval(e, full_idle_usdc),
+            to_scval(e, valid_min_out),
+            to_scval(e, 9_999_999_999u64),
+        ],
+        std::vec![inv_usdc_xfer],
+    );
+    let payload = AuthPayload {
+        signers: Map::new(e),
+        context_rule_ids: Vec::from_array(e, [f.rule_swap, f.rule_usdc]),
+    };
+    let entry = SorobanAuthorizationEntry {
+        credentials: SorobanCredentials::Address(SorobanAddressCredentials {
+            address: (&f.smart_account).into(),
+            nonce: 1011,
+            signature_expiration_ledger: 2000,
+            signature: to_scval(e, payload),
+        }),
+        root_invocation: inv_swap,
+    };
+    e.set_auths(&[entry]);
+
+    let swap = SwapAdapterClient::new(e, &f.swap_adapter);
+    let res = swap.try_swap_exact_in(
+        &f.smart_account,
+        &f.usdc,
+        &f.xlm,
+        &full_idle_usdc,
+        &valid_min_out,
+        &9_999_999_999u64,
+    );
+    assert!(
+        res.is_err(),
+        "K-01 exploit 1 succeeded: top-level zero-signer swap_exact_in outside protect() must be rejected by ActiveExecution"
     );
 }
 
@@ -1000,7 +1071,12 @@ fn real_auth_stage2_mode_b_swap_and_repay_zero_signer_policy_succeeds() {
 
     let router_adapter = e.register(
         SwapAdapter,
-        (SwapBackend::SoroswapRouterDirect, f.amm.clone()),
+        (
+            SwapBackend::SoroswapRouterDirect,
+            f.amm.clone(),
+            f.oracle_guard.clone(),
+            500i128,
+        ),
     );
     let policy_client = kyroos_policy::KyroosPolicyClient::new(e, &f.policy);
     policy_client.propose_adapter(&router_adapter, &true);
