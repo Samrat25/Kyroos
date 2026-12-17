@@ -16,9 +16,9 @@
 
 ---
 
-## 2. Part B1 — Testnet Demo Pool Deployment (`scripts/deploy-demo-pool.mjs --deploy`) — HALTED ON `#1204`
+## 2. Abandoned attempt: pool created but not activated (set_status returned PoolError #1204, StatusNotAllowed)
 
-Deployed isolated pool `CCZCSAVBDFGVWHF577HINE5XC7SUUO5UA3ZNN5SRWVQLVWSIPZ7ZHG22` through Blend `PoolFactory` (`CDV6RX4CGPCOKGTBFS52V3LMWQGZN3LCQTXF5RVPOOCG4XVMHXQ4NTF6`):
+Deployed isolated pool `CCZCSAVBDFGVWHF577HINE5XC7SUUO5UA3ZNN5SRWVQLVWSIPZ7ZHG22` through Blend `PoolFactory` (`CDV6RX4CGPCOKGTBFS52V3LMWQGZN3LCQTXF5RVPOOCG4XVMHXQ4NTF6`). Not added to `packages/math-vectors/networks.json`.
 
 | Step | Contract / Target | TX Hash | Status |
 | --- | --- | --- | --- |
@@ -29,4 +29,29 @@ Deployed isolated pool `CCZCSAVBDFGVWHF577HINE5XC7SUUO5UA3ZNN5SRWVQLVWSIPZ7ZHG22
 | `set_reserve(USDC)` | `CCZCSAVBDFGVWHF577HINE5XC7SUUO5UA3ZNN5SRWVQLVWSIPZ7ZHG22` | [`dae8ca2062a2d5acbade306279c51d6e9e638528cb11aa54dd823d047c80e4d0`](https://stellar.expert/explorer/testnet/tx/dae8ca2062a2d5acbade306279c51d6e9e638528cb11aa54dd823d047c80e4d0) | Confirmed |
 | `set_status(0)` | `CCZCSAVBDFGVWHF577HINE5XC7SUUO5UA3ZNN5SRWVQLVWSIPZ7ZHG22` | — | **FAILED** (`HostError: Error(Contract, #1204)` = `PoolError::StatusNotAllowed`) |
 
-**Stop Reason (per B1 rule):** Stopped immediately upon `HostError: Error(Contract, #1204)` during `prepareTransaction` for `set_status(0)` (Blend V2 pool transition to active status `0` disallowed before backstop deposit/activation). `packages/math-vectors/networks.json` was left untouched.
+**Meaning of `#1204` & activation requirements (verified from contract interfaces):** From `stellar contract info interface` on `CCEBVDYM32YNYCVNRXQKDFFPISJJCV557CDZEIRBEE4NCV4KHPQ44HGF`, `PoolError #1204` maps to `StatusNotAllowed` in the Blend pool contract (`set_status(pool_status: u32)` / `update_status() -> u32`). On the Blend backstop contract (`CBDVWXT433PRVTUNM56C3JREF3HIZHRBA64NB2C3B2UNCKIS65ZYCLZA`), `pool_data(CCZCS...)` currently shows `tokens = 0`, `shares = 0`, `blnd = 0`, `usdc = 0` (compared to active pool `CCEBVD...` with `tokens = 559229465935`, `usdc = 333624723326`, `blnd = 4504668564469`), and anyone with Blend backstop LP tokens can call `backstop.deposit(from, pool_address, amount)`. **Not verifiable from ABI alone:** the exact numeric backstop threshold, exact state-machine preconditions between `set_status` and `update_status`, and whether `set_status(0)` is restricted to `admin` or requires prior backstop deposit are internal to the Blend pool Rust implementation (not present in the WASM spec). **Note:** Per B1 instructions, no backstop was funded, and `packages/math-vectors/networks.json` still targets `CCEBVDYM32YNYCVNRXQKDFFPISJJCV557CDZEIRBEE4NCV4KHPQ44HGF`.
+
+---
+
+## 3. Existing Testnet Pool (`CCEBVD...`) Config & Oracle Sync Check (Pre-B2 Stop)
+
+> **Shared Infrastructure Notice (Testnet Only):** The existing pool `CCEBVDYM32YNYCVNRXQKDFFPISJJCV557CDZEIRBEE4NCV4KHPQ44HGF` is shared Blend Testnet infrastructure (`get_admin` = `GATALTGTWIOT6BUDBCZM3Q4OQ4BO2COLOAZ7IYSKPLC2PMSOPPGF5V56`), not owned by Kyroos. Any price write / sync on its oracle (`CAZOKR2Y5E2OSWSIBRVZMJ47RUTQPIGVWSAQ2UISGAVC46XKPGDG5PKI`) alters the oracle price for everyone using that pool on Testnet.
+
+### 3a. Live Pool Config (`CCEBVDYM32YNYCVNRXQKDFFPISJJCV557CDZEIRBEE4NCV4KHPQ44HGF`)
+- `status`: `0` (active)
+- `admin`: `GATALTGTWIOT6BUDBCZM3Q4OQ4BO2COLOAZ7IYSKPLC2PMSOPPGF5V56`
+- `oracle`: `CAZOKR2Y5E2OSWSIBRVZMJ47RUTQPIGVWSAQ2UISGAVC46XKPGDG5PKI` (`decimals = 7`, `res = 300`, `base = Other("USD")`)
+- `get_reserve_list()`:
+  1. `CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC` (XLM SAC)
+  2. `CAZAQB3D7KSLSNOSQKYD2V4JP5V2Y3B4RDJZRLBFCCIXDCTE3WHSY3UE` (wETH)
+  3. `CAP5AMC2OHNVREO66DFIN6DHJMPOBAJ2KCDDIMFBR7WWJH5RZBFM3UEI` (wBTC)
+  4. `CAQCFVLOBK5GIULPNZRGATJJMIZL5BSP7X5YJVMGCPTUEPFM4AVSRCJU` (Blend USDC)
+- XLM reserve (`index = 0`, `enabled = true`, `decimals = 7`): `c_factor = 9000000` (`0.90`), `l_factor = 9000000` (`0.90`)
+- USDC reserve (`index = 3`, `enabled = true`, `decimals = 7`): `c_factor = 9500000` (`0.95`), `l_factor = 9500000` (`0.95`)
+
+### 3b. Oracle Sync Simulation (`CAZOKR...set_price_stable`, no submit)
+- `mockOracle` (`CAZOKR2Y5E2OSWSIBRVZMJ47RUTQPIGVWSAQ2UISGAVC46XKPGDG5PKI`) instance storage `admin`: `GATALTGTWIOT6BUDBCZM3Q4OQ4BO2COLOAZ7IYSKPLC2PMSOPPGF5V56`
+- `DEPLOYER_SECRET` public key: `GDEUWH5KSWBPO5SEEBUX4XUJUAQ5EA76LJZFWRL7T4RGO6FSCJ6MUBSW`
+- Simulation result for `set_price_stable([10000000, 1200000, 20000000000, 600000000000])`: RPC `simulateTransaction` returned `auth` requiring signature from `GATALTGTWIOT6BUDBCZM3Q4OQ4BO2COLOAZ7IYSKPLC2PMSOPPGF5V56` (`CAZOKR...set_price_stable`). **`DEPLOYER_SECRET` does NOT match the required signer (`false`)**, so submitting `--sync-only` against `CAZOKR...` would fail authorization.
+- Current live prices (`scripts/check-oracles.mjs`): Blend MockOracle XLM = `$0.420000` (`4200000`, 7 dec) vs RedStone `$0.117235` / Reflector `$0.117403` (`DualOracleGuard` spot spread `14 bps`, MockOracle vs RedStone spread `25825 bps`).
+- **Halted per rule 2d:** B2 redeploy and B3 E2E were NOT executed; awaiting decision between two options.
