@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
-import { Address, xdr } from "@stellar/stellar-sdk";
-import { ChevronDown, ChevronUp, ExternalLink, Lock, ShieldCheck, Sliders } from "lucide-react";
+import { Address } from "@stellar/stellar-sdk";
+import { ChevronDown, ChevronUp, ExternalLink, FileCheck2, KeyRound, Sliders } from "lucide-react";
 import {
   computePositionThresholds,
   encodeKyroosAccountParams,
@@ -9,6 +9,14 @@ import {
   validatePolicyDraft,
   type LiveTestnetSnapshot,
 } from "@kyroos/sdk";
+import { Alert, AlertDescription } from "@/components/ui/alert";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Switch } from "@/components/ui/switch";
 import {
   ensureProtectedVaultAndBalance,
   getActiveSmartAccountAddress,
@@ -16,7 +24,7 @@ import {
   stellarExpertTxUrl,
   submitSessionContractCall,
   type ActiveSession,
-} from "../wallet";
+} from "@/wallet";
 import type { TxPreviewSpec } from "./TxPreviewModal";
 
 function parseFixed7(value: string): bigint {
@@ -139,7 +147,7 @@ export function ArmShieldCard({
         `Stage 1: Repay from your $${snapshot ? formatFixed7(snapshot.walletUsdcBalance7, 2) : "0.00"} USDC Emergency Cash Buffer first (0% DEX swap fee)`,
         stage2Enabled
           ? `Stage 2 Backup: Iterative DEX unwind capped at ${maxCostBps} bps max cost & $${maxRepayUsd}/action`
-          : `Stage 2 Disabled (1 bps strict guard — Reserve-First USDC only)`,
+          : "Stage 2 Disabled (1 bps strict guard — Reserve-First USDC only)",
         `Cooldown: ${cooldownLedgers} ledgers (~${Number(cooldownLedgers) * 5}s) · Daily cap: $${dailyCapUsd}`,
       ],
       bounds: [
@@ -196,190 +204,253 @@ export function ArmShieldCard({
     });
   };
 
+  const presets: Array<{ id: Preset; title: string; sub: string; badge: string }> = [
+    { id: "chill", title: "Chill (Early Cushion)", sub: "Trigger 1.25 -> Target 1.45", badge: "Conservative" },
+    { id: "balanced", title: "Balanced (Default)", sub: "Trigger 1.15 -> Target 1.30", badge: "Recommended" },
+    { id: "tight", title: "Tight (Max Capital)", sub: "Trigger 1.08 -> Target 1.21", badge: "Tight" },
+  ];
+
   return (
-    <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
-      <div className="card">
-        <h3>
-          <span style={{ display: "flex", alignItems: "center", gap: 8 }}>
-            <Sliders size={16} /> 1. Safety Presets & Dynamic Safety Gate
-          </span>
-          <span className="badge-custody">
-            <Lock size={11} /> Your Wallet, Your Cash
-          </span>
-        </h3>
-
-        <div className="grid-3">
-          <button
-            type="button"
-            className={`chip-btn ${preset === "chill" ? "active" : ""}`}
-            style={{ justifyContent: "space-between", height: "auto", padding: "12px 14px", textAlign: "left" }}
-            onClick={() => applyPreset("chill")}
-          >
+    <div className="space-y-4">
+      <Card className="border-border bg-card py-5">
+        <CardHeader className="px-5 pb-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
-              <div style={{ fontWeight: 700 }}>Chill (Early Cushion)</div>
-              <div style={{ fontSize: 12, color: "var(--muted)" }}>Trigger 1.25 &rarr; Target 1.45</div>
+              <CardTitle className="flex items-center gap-2 text-base font-semibold text-zinc-100">
+                <Sliders className="size-4 text-zinc-400" />
+                {title}: Safety Presets &amp; Gate
+              </CardTitle>
+              <CardDescription className="mt-0.5 text-xs text-zinc-500">
+                Choose a guardrail profile or fine-tune trigger bounds enforced by KyroosPolicy
+              </CardDescription>
             </div>
-          </button>
-          <button
-            type="button"
-            className={`chip-btn ${preset === "balanced" ? "active" : ""}`}
-            style={{ justifyContent: "space-between", height: "auto", padding: "12px 14px", textAlign: "left" }}
-            onClick={() => applyPreset("balanced")}
-          >
-            <div>
-              <div style={{ fontWeight: 700 }}>Balanced (Default)</div>
-              <div style={{ fontSize: 12, color: "var(--muted)" }}>Trigger 1.15 &rarr; Target 1.30</div>
-            </div>
-          </button>
-          <button
-            type="button"
-            className={`chip-btn ${preset === "tight" ? "active" : ""}`}
-            style={{ justifyContent: "space-between", height: "auto", padding: "12px 14px", textAlign: "left" }}
-            onClick={() => applyPreset("tight")}
-          >
-            <div>
-              <div style={{ fontWeight: 700 }}>Tight (Max Efficiency)</div>
-              <div style={{ fontSize: 12, color: "var(--muted)" }}>Trigger 1.08 &rarr; Target 1.21</div>
-            </div>
-          </button>
-        </div>
+            <Badge variant="outline" className="border-zinc-700 bg-zinc-900 text-[11px] text-zinc-300">
+              <KeyRound className="mr-1 size-3 text-zinc-400" /> Self-Custody Vault
+            </Badge>
+          </div>
+        </CardHeader>
 
-        <div className="live-strip" style={{ marginTop: 14 }}>
-          <span>
-            <strong>Blend Live Safety Gate:</strong> Pool c_factor{" "}
-            {snapshot ? (Number(snapshot.xlmReserve.cFactor7) / 1e7).toFixed(2) : "0.90"} &times; l_factor{" "}
-            {snapshot ? (Number(snapshot.usdcReserve.lFactor7) / 1e7).toFixed(2) : "0.95"} &rarr;{" "}
-            <strong>{safetyGate.maxSafeLtvPct.toFixed(1)}% Max LTV</strong>
-          </span>
-          <span className="pill pill-info">
-            Safe Max Leverage at {triggerHf} HF: {safetyGate.maxSafeLeverageX.toFixed(2)}x
-          </span>
-        </div>
-
-        <div style={{ marginTop: 12 }}>
-          <button type="button" className="chip-btn compact" onClick={() => setShowAdvanced((s) => !s)}>
-            {showAdvanced ? <ChevronUp size={13} /> : <ChevronDown size={13} />} Customize Exact Trigger & Cap Inputs
-          </button>
-          {showAdvanced && (
-            <div className="grid-3" style={{ marginTop: 12 }}>
-              <div className="field-row">
-                <label>Trigger Safety Score (HF)</label>
-                <input value={triggerHf} onChange={(e) => setTriggerHf(e.target.value)} />
-              </div>
-              <div className="field-row">
-                <label>Target Restore Score (HF)</label>
-                <input value={targetHf} onChange={(e) => setTargetHf(e.target.value)} />
-              </div>
-              <div className="field-row">
-                <label>Cooldown (ledgers, 12 &approx; 60s)</label>
-                <input value={cooldownLedgers} onChange={(e) => setCooldownLedgers(e.target.value)} />
-              </div>
-            </div>
-          )}
-        </div>
-      </div>
-
-      <div className="card">
-        <h3>
-          <span>2. Two-Stage Defense Order</span>
-          <span className="pill pill-ok">Reserve-First Always Active</span>
-        </h3>
-        <div className="grid-2">
-          <div
-            style={{
-              padding: 14,
-              borderRadius: 10,
-              background: "var(--safe-soft)",
-              border: "1px solid rgba(31, 138, 76, 0.45)",
-            }}
-          >
-            <strong>Stage 1 &mdash; USDC Emergency Cash Buffer (Always First)</strong>
-            <div style={{ fontSize: 13, color: "#d1fae5", marginTop: 6 }}>
-              Available in your account:{" "}
-              <strong>${snapshot ? formatFixed7(snapshot.walletUsdcBalance7, 2) : "0.00"} Blend USDC</strong>
-            </div>
-            <div style={{ fontSize: 12, color: "var(--muted)", marginTop: 4 }}>
-              0% DEX slippage · 0% forced collateral sale · 0% upfront fee.
-            </div>
+        <CardContent className="space-y-4 px-5">
+          <div className="grid gap-3 md:grid-cols-3">
+            {presets.map((p) => {
+              const selected = preset === p.id;
+              return (
+                <button
+                  key={p.id}
+                  type="button"
+                  onClick={() => applyPreset(p.id)}
+                  className={
+                    selected
+                      ? "flex flex-col items-start gap-1.5 rounded-lg border border-zinc-500 bg-[#222227] p-3.5 text-left transition-colors"
+                      : "flex flex-col items-start gap-1.5 rounded-lg border border-zinc-800 bg-[#141416] p-3.5 text-left transition-colors hover:border-zinc-700"
+                  }
+                >
+                  <div className="flex w-full items-center justify-between gap-2">
+                    <span className="text-sm font-semibold text-zinc-100">{p.title}</span>
+                    <Badge
+                      variant="outline"
+                      className={
+                        selected
+                          ? "border-zinc-600 bg-zinc-800 text-[10px] text-zinc-100"
+                          : "border-zinc-800 bg-zinc-900 text-[10px] text-zinc-500"
+                      }
+                    >
+                      {p.badge}
+                    </Badge>
+                  </div>
+                  <span className="text-xs text-zinc-400">{p.sub}</span>
+                </button>
+              );
+            })}
           </div>
 
-          <div
-            style={{
-              padding: 14,
-              borderRadius: 10,
-              background: "var(--surface-2)",
-              border: "1px solid var(--border)",
-            }}
-          >
-            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 8 }}>
-              <strong>Stage 2 &mdash; DEX Swap Backup (Mode B)</strong>
-              <button
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-zinc-800 bg-[#141416] px-3.5 py-2.5 text-xs">
+            <span className="text-zinc-400">
+              <strong className="text-zinc-200">Blend Live Safety Gate:</strong> c_factor{" "}
+              {snapshot ? (Number(snapshot.xlmReserve.cFactor7) / 1e7).toFixed(2) : "0.90"} &times; l_factor{" "}
+              {snapshot ? (Number(snapshot.usdcReserve.lFactor7) / 1e7).toFixed(2) : "0.95"} &rarr;{" "}
+              <strong className="text-zinc-100">{safetyGate.maxSafeLtvPct.toFixed(1)}% Max LTV</strong>
+            </span>
+            <Badge variant="outline" className="border-zinc-700 bg-zinc-900 text-[11px] text-zinc-200">
+              Safe Leverage at {triggerHf} HF: {safetyGate.maxSafeLeverageX.toFixed(2)}x
+            </Badge>
+          </div>
+
+          <Collapsible open={showAdvanced} onOpenChange={setShowAdvanced}>
+            <CollapsibleTrigger asChild>
+              <Button
                 type="button"
-                className={`chip-btn compact ${stage2Enabled ? "active" : ""}`}
-                onClick={() => setStage2Enabled((v) => !v)}
+                size="sm"
+                variant="outline"
+                className="border-zinc-800 bg-[#141416] text-xs text-zinc-300 hover:bg-zinc-900"
               >
-                {stage2Enabled ? "ENABLED" : "DISABLED"}
-              </button>
+                {showAdvanced ? <ChevronUp className="size-3.5" /> : <ChevronDown className="size-3.5" />}
+                Customize Exact Trigger &amp; Cooldown Inputs
+              </Button>
+            </CollapsibleTrigger>
+            <CollapsibleContent className="mt-3 grid gap-3 md:grid-cols-3">
+              <div className="space-y-1.5">
+                <Label htmlFor="trigger-hf" className="text-xs text-zinc-400">
+                  Trigger Safety Score (HF)
+                </Label>
+                <Input
+                  id="trigger-hf"
+                  value={triggerHf}
+                  onChange={(e) => setTriggerHf(e.target.value)}
+                  className="border-zinc-800 bg-[#141416] font-mono text-zinc-100"
+                />
+              </div>
+              <div className="space-y-1.5">
+                <Label htmlFor="target-hf" className="text-xs text-zinc-400">
+                  Target Restore Score (HF)
+                </Label>
+                <Input
+                  id="target-hf"
+                  value={targetHf}
+                  onChange={(e) => setTargetHf(e.target.value)}
+                  className="border-zinc-800 bg-[#141416] font-mono text-zinc-100"
+                />
+              </div>
+              <div className="space-y-1.5">
+                <Label htmlFor="cooldown-ledgers" className="text-xs text-zinc-400">
+                  Cooldown (ledgers, 12 &approx; 60s)
+                </Label>
+                <Input
+                  id="cooldown-ledgers"
+                  value={cooldownLedgers}
+                  onChange={(e) => setCooldownLedgers(e.target.value)}
+                  className="border-zinc-800 bg-[#141416] font-mono text-zinc-100"
+                />
+              </div>
+            </CollapsibleContent>
+          </Collapsible>
+        </CardContent>
+      </Card>
+
+      <Card className="border-border bg-card py-5">
+        <CardHeader className="px-5 pb-3">
+          <div className="flex items-center justify-between gap-2">
+            <CardTitle className="text-base font-semibold text-zinc-100">Two-Stage Defense Order</CardTitle>
+            <Badge variant="outline" className="border-emerald-500/30 bg-emerald-500/10 text-[11px] text-emerald-400">
+              Reserve-First Always Active
+            </Badge>
+          </div>
+        </CardHeader>
+
+        <CardContent className="space-y-4 px-5">
+          <div className="grid gap-4 md:grid-cols-2">
+            <div className="rounded-lg border border-emerald-500/30 bg-emerald-500/5 p-4">
+              <div className="text-sm font-semibold text-emerald-300">
+                Stage 1: USDC Emergency Cash Buffer
+              </div>
+              <div className="mt-1.5 text-xs text-zinc-300">
+                Available in vault:{" "}
+                <strong className="text-emerald-400">
+                  ${snapshot ? formatFixed7(snapshot.walletUsdcBalance7, 2) : "0.00"} Blend USDC
+                </strong>
+              </div>
+              <p className="mt-1 text-xs text-zinc-500">
+                0% DEX slippage · 0% forced collateral sale · 0% upfront fee.
+              </p>
             </div>
-            <div className="grid-3">
-              <div className="field-row" style={{ margin: 0 }}>
-                <label>Max Cost (bps)</label>
-                <input value={maxCostBps} disabled={!stage2Enabled} onChange={(e) => setMaxCostBps(e.target.value)} />
+
+            <div className="space-y-3 rounded-lg border border-zinc-800 bg-[#141416] p-4">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-sm font-semibold text-zinc-100">Stage 2: Mode B Swap Unwind</span>
+                <div className="flex items-center gap-2">
+                  <Label htmlFor="stage2-switch" className="text-[11px] text-zinc-400">
+                    {stage2Enabled ? "Enabled" : "Disabled"}
+                  </Label>
+                  <Switch id="stage2-switch" checked={stage2Enabled} onCheckedChange={setStage2Enabled} />
+                </div>
               </div>
-              <div className="field-row" style={{ margin: 0 }}>
-                <label>Max / Action ($)</label>
-                <input value={maxRepayUsd} onChange={(e) => setMaxRepayUsd(e.target.value)} />
-              </div>
-              <div className="field-row" style={{ margin: 0 }}>
-                <label>Daily Cap ($)</label>
-                <input value={dailyCapUsd} onChange={(e) => setDailyCapUsd(e.target.value)} />
+
+              <div className="grid grid-cols-3 gap-2">
+                <div className="space-y-1">
+                  <Label htmlFor="max-cost-bps" className="text-[11px] text-zinc-500">
+                    Max Cost (bps)
+                  </Label>
+                  <Input
+                    id="max-cost-bps"
+                    value={maxCostBps}
+                    disabled={!stage2Enabled}
+                    onChange={(e) => setMaxCostBps(e.target.value)}
+                    className="h-8 border-zinc-800 bg-[#18181b] font-mono text-xs text-zinc-100"
+                  />
+                </div>
+                <div className="space-y-1">
+                  <Label htmlFor="max-repay-usd" className="text-[11px] text-zinc-500">
+                    Max / Action ($)
+                  </Label>
+                  <Input
+                    id="max-repay-usd"
+                    value={maxRepayUsd}
+                    onChange={(e) => setMaxRepayUsd(e.target.value)}
+                    className="h-8 border-zinc-800 bg-[#18181b] font-mono text-xs text-zinc-100"
+                  />
+                </div>
+                <div className="space-y-1">
+                  <Label htmlFor="daily-cap-usd" className="text-[11px] text-zinc-500">
+                    Daily Cap ($)
+                  </Label>
+                  <Input
+                    id="daily-cap-usd"
+                    value={dailyCapUsd}
+                    onChange={(e) => setDailyCapUsd(e.target.value)}
+                    className="h-8 border-zinc-800 bg-[#18181b] font-mono text-xs text-zinc-100"
+                  />
+                </div>
               </div>
             </div>
           </div>
-        </div>
 
-        <div className="field-row" style={{ marginTop: 14 }}>
-          <label>Personal Vault (OZ v0.8.0 Self-Custody)</label>
-          <input
-            value={smartAccount}
-            placeholder="Auto-activated on first Arm or Open Position..."
-            onChange={(e) => setSmartAccount(e.target.value)}
-          />
-        </div>
+          <div className="space-y-1.5">
+            <Label htmlFor="personal-vault" className="text-xs text-zinc-400">
+              Personal Vault (OZ v0.8.0 Self-Custody)
+            </Label>
+            <Input
+              id="personal-vault"
+              value={smartAccount}
+              placeholder="Auto-activated on first Arm or Open Position..."
+              onChange={(e) => setSmartAccount(e.target.value)}
+              className="border-zinc-800 bg-[#141416] font-mono text-xs text-zinc-200"
+            />
+          </div>
 
-        {errors.length > 0 && (
-          <div style={{ color: "#fca5a5", fontSize: 12, marginBottom: 10 }}>{errors.join(" · ")}</div>
-        )}
+          {errors.length > 0 && (
+            <Alert className="border-red-500/40 bg-red-500/10 py-2 text-zinc-100">
+              <AlertDescription className="text-xs text-red-300">{errors.join(" · ")}</AlertDescription>
+            </Alert>
+          )}
+        </CardContent>
 
-        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 10 }}>
-          <span style={{ fontSize: 12, color: "var(--muted)" }}>
-            Review exact XDR &amp; hard bounds in plain English before signing.
+        <CardFooter className="flex flex-wrap items-center justify-between gap-3 border-t border-zinc-800/80 px-5 pt-4">
+          <span className="text-xs text-zinc-500">
+            Review exact ScVal bounds in plain English before signing.
           </span>
-          <button
-            className="safe-btn"
+          <Button
+            className="bg-zinc-100 text-zinc-950 hover:bg-zinc-200"
             disabled={errors.length > 0 || !session}
             onClick={handleArmWithPreview}
           >
-            <ShieldCheck size={16} /> Preview &amp; Arm Shield ({signLabel})
-          </button>
-        </div>
+            <FileCheck2 className="size-4" /> Preview &amp; Arm Shield ({signLabel})
+          </Button>
+        </CardFooter>
+
         {lastTxHash && (
-          <div style={{ marginTop: 10, fontSize: 12 }}>
+          <div className="px-5 pt-2 text-xs text-zinc-400">
             Armed Tx Confirmed:{" "}
             <a
               href={stellarExpertTxUrl(lastTxHash)}
               target="_blank"
               rel="noreferrer"
-              style={{ color: "#6ee7b7", display: "inline-flex", alignItems: "center", gap: 4 }}
+              className="inline-flex items-center gap-1 font-mono text-emerald-400 hover:underline"
             >
-              {lastTxHash.slice(0, 14)}... <ExternalLink size={12} />
+              {lastTxHash.slice(0, 14)}... <ExternalLink className="size-3" />
             </a>
           </div>
         )}
-      </div>
+      </Card>
     </div>
   );
 }
-
-// Keep unused xdr import reference minimal cleanly
-void xdr;
