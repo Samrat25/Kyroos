@@ -1,0 +1,235 @@
+{
+  "startedAt": "2026-12-17T19:17:32.091Z",
+  "keeperInitialStatus": {
+    "running": true,
+    "mode": "LIVE",
+    "latestLedger": 6302270,
+    "rpcEndpoint": "https://soroban-testnet.stellar.org",
+    "lastRoundMs": 43981,
+    "uptimeSecs": 44,
+    "keeperPublicKey": "GDEUWH5KSWBPO5SEEBUX4XUJUAQ5EA76LJZFWRL7T4RGO6FSCJ6MUBSW",
+    "executionEnabled": true,
+    "demoCrashPaused": true,
+    "watchedCount": 5,
+    "contracts": {
+      "redstoneSep40Adapter": "CCV3CLXAT5KMKXWNCETEA3ISTLS7Y32PODDZUJ4L3O7HOUXM4VBOQBEF",
+      "dualOracleGuard": "CCHRNP3KGTZGB2VPRXXI6NJ2M2PVBDIYAYTL6J5DCE5D4JLHGPFFSXER",
+      "swapAdapter": "CBOVU5ALIS6MDILSQVOYQ2VHAE5VJANOGQ6CMT5VMF3RYDGWKPZXQGGF",
+      "kyroosPolicy": "CADNNOFQE7JD5FQIIUGPB22S4ASTUAAVAAN7BACT7K5JUBMQH57YFAGK",
+      "kyroosProtector": "CBFCPY3DTGMKCKYEFEOAQMAVROKE44BTSCZ2YPM7GXLW2XFCEQL5XZ4Q",
+      "demoOracleA": "CBOLLTK3Y4NGWSOXHZI6UD5UD32N44KJWQA3Z5RLMTTL22NWF4YN3SFD",
+      "demoOracleB": "CB2RLYLC7OEJJ6SOKFDWOIIFJ4O42EV3SKYDUWD7FFIEIAT5XJA35R36",
+      "demoDualOracleGuard": "CBLYJ36IKBXJYMXBORAOAEJCJJED6V2ESP4OUZJ473MK3DLT7GZDLELK",
+      "demoPool": "CCSPLVYGT57Y7BCNXXXBG4TRPXS73DC4AMUKNXGYT62KWSBWUWLRLCAG",
+      "demoSwapAdapter": "CCTSGAMJOYUSBQY22SFV6WU2UWF2HPVQFQBX7MHAVGID7ZWSIUQGC2LU",
+      "demoKyroosPolicy": "CBN2SORHZVUCL4VSBPIRHDBUV2TJH7LGRBCXRZOWIX52GM4MT63VQ7QC",
+      "demoKyroosProtector": "CCBCBX7HWLXK73PIZZBA22HL4GNEZKL4NHDEGRUTNC72JOLNVHIET6KA",
+      "keeperPublicKey": "GDEUWH5KSWBPO5SEEBUX4XUJUAQ5EA76LJZFWRL7T4RGO6FSCJ6MUBSW",
+      "deployedAt": "2026-12-17T19:16:05.976Z"
+    },
+    "xlmPrice": {
+      "reflectorUsd": "0.1204",
+      "redstoneUsd": "0.1204",
+      "divergenceBps": 0,
+      "status": "OK"
+    },
+    "vaults": [
+      {
+        "smartAccount": "CBQSEFQCXDMNNKPIH4GHIS5DINTG7RMSVYUGUEV3CEC5ERPM3XGB2NN3",
+        "ledger": 6302270,
+        "hf7": "14789423",
+        "state": "WATCH",
+        "pRef14": "12039110000000",
+        "pSec14": "12039110000000",
+        "timestamp": 1797535025080
+      },
+      {
+        "smartAccount": "CCKHU5O5COI4XH6SMYLBDBCWHHAABACAFHH4RKYYKSWROMT5PSPAOV7Q",
+        "ledger": 6302270,
+        "hf7": "14789423",
+        "state": "WATCH",
+        "pRef14": "12039110000000",
+        "pSec14": "12039110000000",
+        "timestamp": 1797535025078
+      },
+      {
+        "smartAccount": "CDGWRCBFU673KDNHIRNHYVMP7CVPJZDV75LXLBVYPNPBV5QFBBWYBTNE",
+        "ledger": 6302270,
+        "hf7": "14228039",
+        "state": "WATCH",
+        "pRef14": "12039110000000",
+        "pSec14": "12039110000000",
+        "timestamp": 1797535025075
+      },
+      {
+        "smartAccount": "CAM5LYGBKC2W7APR75WUGJZV6CRKUBOOBGQYZLG2AN2X3WKTVVKN4QBA",
+        "ledger": 6302270,
+        "hf7": "14228039",
+        "state": "WATCH",
+        "pRef14": "12039110000000",
+        "pSec14": "12039110000000",
+        "timestamp": 1797535025072
+      },
+      {
+        "smartAccount": "CDJLSP7ESAEX5IZ3YKJP4CK2QW5UGSE7C4XCZGQUFN2UMSS2Z625XPLE",
+        "ledger": 6302270,
+        "hf7": "16400157",
+        "state": "WATCH",
+        "pRef14": "12039110000000",
+        "pSec14": "12039110000000",
+        "timestamp": 1797535025069
+      }
+    ],
+    "watchedAccounts": [
+      {
+        "smartAccount": "CDJLSP7ESAEX5IZ3YKJP4CK2QW5UGSE7C4XCZGQUFN2UMSS2Z625XPLE",
+        "ruleId": 5,
+        "label": "Auto-discovered",
+        "createdAt": 1797535009801
+      },
+      {
+        "smartAccount": "CAM5LYGBKC2W7APR75WUGJZV6CRKUBOOBGQYZLG2AN2X3WKTVVKN4QBA",
+        "ruleId": 5,
+        "label": "Auto-discovered",
+        "createdAt": 1797535009799
+      },
+      {
+        "smartAccount": "CDGWRCBFU673KDNHIRNHYVMP7CVPJZDV75LXLBVYPNPBV5QFBBWYBTNE",
+        "ruleId": 5,
+        "label": "Auto-discovered",
+        "createdAt": 1797535009798
+      },
+      {
+        "smartAccount": "CCKHU5O5COI4XH6SMYLBDBCWHHAABACAFHH4RKYYKSWROMT5PSPAOV7Q",
+        "ruleId": 5,
+        "label": "Auto-discovered",
+        "createdAt": 1797535009797
+      },
+      {
+        "smartAccount": "CBQSEFQCXDMNNKPIH4GHIS5DINTG7RMSVYUGUEV3CEC5ERPM3XGB2NN3",
+        "ruleId": 5,
+        "label": "Auto-discovered",
+        "createdAt": 1797535009795
+      }
+    ],
+    "recentActions": []
+  },
+  "smartAccount": "CBWK6TOGQLPFJW2WFMYYQMZIAEZOPG36ULM254ULAD66PBMDIJZ4AJHQ",
+  "ruleId": 1,
+  "txs": {
+    "deploySmartAccount": "8904eaf59668d7829b28159cd8c318254cf1afbce0f63a41f1a44226cc322030",
+    "fundXlm": "5269adcc69ecffff6da9c655f9fe833acfb6b13bc38436e471017b2d49211a4d",
+    "faucetKusdc": "91005f3692fbd89723506ed36825c0f7b5de40d66dc0a2b26c13031e4281ce66",
+    "supplyAndBorrow": "c110e6c68b9e0fff8becef58a853fd1cce4c5c203716fa1630e12f3fc8a39663",
+    "spendBorrowedKusdc": "410a7e92d0e974953e49b790836206cd990b308b841aedc4000cf0d396d4d2fe",
+    "activatePolicy": "4a4fd4cc15a25efd351599ba1c281d6acafee2c9a050e5a17e655da2c0636e36"
+  },
+  "snapshots": {
+    "preCrash": {
+      "collateralXlm7": "12000000000",
+      "debtUsdc7": "860000000",
+      "reserveKusdc7": "170000000",
+      "hf7": "11969115",
+      "xlmGuardPMin14": "12039110000000"
+    },
+    "beforeStage1": {
+      "collateralXlm7": "12000000000",
+      "debtUsdc7": "860000000",
+      "reserveKusdc7": "170000000",
+      "hf7": "10936046"
+    },
+    "afterStage1": {
+      "collateralXlm7": "12000000000",
+      "debtUsdc7": "723461538",
+      "reserveKusdc7": "33461538",
+      "hf7": "13000000"
+    },
+    "beforeStage2": {
+      "collateralXlm7": "12000000000",
+      "debtUsdc7": "723461538",
+      "reserveKusdc7": "33461538",
+      "hf7": "11227272"
+    },
+    "afterStage2": {
+      "collateralXlm7": "10464534831",
+      "debtUsdc7": "547331331",
+      "reserveKusdc7": "0",
+      "hf7": "12941305"
+    }
+  },
+  "stage1": {
+    "source": "direct-executor",
+    "exec": {
+      "simulated": true,
+      "executed": true,
+      "txHash": "21682dc9acf18d974f09101e5ccc1c19d28b18fb8cb332addfd20549f07711b8",
+      "ledger": 6302311,
+      "result": {
+        "hf_after_7": "13000000",
+        "hf_before_7": "10936046",
+        "partial": false,
+        "refused": false,
+        "stage1_repaid": "136538462",
+        "stage2_repaid": "0",
+        "stage2_swapped_col": "0"
+      },
+      "resources": {
+        "cpuInstructions": 45172274,
+        "readEntries": 25,
+        "writeEntries": 8,
+        "readBytes": 0,
+        "writeBytes": 1984,
+        "minResourceFee": "3064385"
+      }
+    }
+  },
+  "stage2": {
+    "source": "keeper-daemon",
+    "event": {
+      "id": 16,
+      "actionId": "b855dd131bf5530a4f225fce3dc3e125a4660ab17f7a3df42b495ddfa1c4ece5",
+      "smartAccount": "CBWK6TOGQLPFJW2WFMYYQMZIAEZOPG36ULM254ULAD66PBMDIJZ4AJHQ",
+      "ledger": 6302331,
+      "kind": "REFUSED_THIN_POOL",
+      "detail": "Refused Stage 2 swap due to thin pool / slippage cap (collaterals intact): {\"txHash\":\"aa4bee3e86f3ab2005aa0098fe779ca435f9387beeca7f18a9c521d2c5d354ca\",\"hf_before_7\":\"11227272\",\"hf_after_7\":\"12941305\",\"stage1_repaid\":\"33461538\",\"stage2_swapped_col\":\"1535465169\",\"stage2_repaid\":\"142668669\",\"resources\":{\"cpuInstructions\":83083224,\"readEntries\":34,\"writeEntries\":16,\"readBytes\":0,\"writeBytes\":4544,\"minResourceFee\":\"1989344\"}}",
+      "createdAt": 1797535311097
+    },
+    "parsed": {
+      "txHash": "aa4bee3e86f3ab2005aa0098fe779ca435f9387beeca7f18a9c521d2c5d354ca",
+      "hf_before_7": "11227272",
+      "hf_after_7": "12941305",
+      "stage1_repaid": "33461538",
+      "stage2_swapped_col": "1535465169",
+      "stage2_repaid": "142668669",
+      "resources": {
+        "cpuInstructions": 83083224,
+        "readEntries": 34,
+        "writeEntries": 16,
+        "readBytes": 0,
+        "writeBytes": 4544,
+        "minResourceFee": "1989344"
+      }
+    }
+  },
+  "suddenDrop": {
+    "suddenOut": "[sudden] DemoOracleA=$0.09500 vs DemoOracleB=$0.06175 (tx=229604a92f0aa941500f5c9c21dfd269b6887d34cad784c5692a0abb23a8fb4f)\n[sudden] DemoDualOracleGuard response: validate_price sim failed: HostError: Error(Contract, #1105)\n",
+    "oracleStatus": "HALT_DIVERGENCE",
+    "keeperHaltState": {
+      "oracleStatus": {
+        "reflectorUsd": "0.0950",
+        "redstoneUsd": "0.0617",
+        "divergenceBps": 5384,
+        "status": "UNAVAILABLE"
+      },
+      "vault": {
+        "smartAccount": "CBWK6TOGQLPFJW2WFMYYQMZIAEZOPG36ULM254ULAD66PBMDIJZ4AJHQ",
+        "ledger": 6302335,
+        "hf7": "12941305",
+        "state": "PAUSED_ORACLE_HALT",
+        "pRef14": "9500000000000",
+        "pSec14": "6175000000000",
+        "timestamp": 1797535346640
+      }
+    }
+  }
+}

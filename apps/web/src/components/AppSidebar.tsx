@@ -1,4 +1,4 @@
-import { Activity, Coins, Database, Flame, KeyRound, Layers, LogOut, Shield, Sliders } from "lucide-react";
+import { Activity, Coins, Database, Flame, KeyRound, Layers, LogOut, Shield, Sliders, Wallet } from "lucide-react";
 import {
   Sidebar,
   SidebarContent,
@@ -17,7 +17,7 @@ import { Button } from "@/components/ui/button";
 import type { TranslationDict } from "@/i18n";
 import type { ActiveSession } from "@/wallet";
 
-export type NavView = "shield" | "position" | "arm" | "lab" | "registry" | "activity";
+export type NavView = "shield" | "position" | "portfolio" | "arm" | "lab" | "registry" | "activity";
 
 interface Props {
   view: NavView;
@@ -43,6 +43,7 @@ export function AppSidebar({
   const generalItems: Array<{ id: NavView; label: string; icon: typeof Shield }> = [
     { id: "shield", label: t.tabShield, icon: Shield },
     { id: "position", label: "Position & Buffer", icon: Layers },
+    { id: "portfolio", label: "Portfolio & CSV", icon: Wallet },
   ];
 
   const protectionItems: Array<{ id: NavView; label: string; icon: typeof Sliders }> = [

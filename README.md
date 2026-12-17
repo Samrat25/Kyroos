@@ -18,7 +18,7 @@
 
 2. **Oracle Validation Tier (`contracts/dual-oracle-guard`, `contracts/redstone-sep40-adapter`)**
    - Trimmed median/TWAP over Reflector SEP-40 `prices(asset, 6)` paired with `redstone-sep40-adapter` (normalizing RedStone Testnet's 8-decimal, ms-timestamp feed to 14-decimal SEP-40).
-   - Fails closed on staleness (`> 600s`) or cross-feed divergence (`> 200 bps`), with strictly pure getters (no persistent TTL mutation).
+   - Fails closed on staleness (`> 21,600s` on Testnet guard / `< 6` Reflector ticks) or cross-feed divergence (`> 200 bps` real guard / `300 bps` demo guard), with strictly pure getters (no persistent TTL mutation).
 
 3. **Verified Swap Tier (`contracts/swap-adapter`)**
    - Supports Testnet-verified `SoroswapRouterDirect` (direct pair only via `router_pair_for`, `authorize_as_current_contract` token transfer authorization, `token_in != token_out` (`SameToken`), `min_out` enforced against `DualOracleGuard` floor, and post-swap balance deltas `>= min_out`).
@@ -26,9 +26,9 @@
 
 4. **Off-Chain SDK, 5s Open Keeper & Web Dashboard**
    - `@kyroos/sdk`: Bit-exact `BigInt` math matching `packages/math-vectors/vectors.json` + OpenZeppelin `v0.8.0` `AuthDigestPreimage` & canonical Low-S WebAuthn signer (`BrowserWebAuthnAdapter`).
-   - `apps/keeper`: Open permissionless 5-second daemon with dual-RPC round pinning, staggered trigger bands, `400M` CPU simulation checks, SQLite WAL persistence, and local REST/SSE telemetry.
-   - `apps/web`: Static React 18 + Vite 6 dashboard featuring `HealthMeter`, `PriceBar`, `CostOfSafety`, Interactive Nov–Dec 2026 Crash Simulator, Policy Wizard with decoded XDR preview, Keeper Feed, and `en`/`hi`/`bn` localization.
-   - `lab/`: Deterministic acceptance suite covering **Scenarios A–G**.
+   - `apps/keeper`: Open permissionless 5-second daemon (`KEEPER_EXECUTE=false` safe dry-run default) with dual-RPC round pinning, dynamic `getEvents` rule discovery + SQLite WAL registry, Bearer/CORS-protected endpoints, Telegram alerts, TTL extension job, and JSON/CSV shadow exports.
+   - `apps/web`: Static React 18 + Vite 6 application with separate `/` Landing Page and `/app` Workspace (`ShieldCommandCenter` with What-If slider & Days-to-Liq estimate, `PortfolioPanel` + CSV export, `CrashLab` with Scenarios `B/C/D/E/G` + Crash button, `ArmShieldCard`, `ActivityFeed` with Stellar Expert tx links, and `en`/`bn`/`hi` localization).
+   - `lab/`: Deterministic TypeScript/SQLite acceptance suite covering **Scenarios A–H**.
 
 ---
 
@@ -69,9 +69,12 @@ pnpm lab:run-all
 
 ---
 
-## Branch-by-Branch Review Workflow
-This repository is organized into clean, reviewable branches off `main`:
-1. `main` — Monorepo foundation, `AGENTS.md`, `docs/`, `packages/math-vectors`, CI, and `.coderabbit.yaml`
-2. `feat/contracts` — Soroban smart contracts (`kyroos-common`, `kyroos-policy`, `kyroos-protector`, `dual-oracle-guard`, `redstone-sep40-adapter`, `swap-adapter`, `lab-mocks`) + real-auth & exploit regression suite
-3. `feat/sdk-keeper` — `@kyroos/sdk` (`BigInt` math + `v0.8.0` WebAuthn passkey signer) + 5s open permissionless keeper (`apps/keeper`)
-4. `feat/web-and-lab` — React/Vite Web SPA (`apps/web`) + Deterministic Lab Scenarios A–G (`lab/`)
+---
+
+## What Is Tested / What Is Simulated / What Is Not Verified
+
+| Category | Exact Coverage & Evidence |
+| --- | --- |
+| **Tested (Rust Host + TS Unit Suites)** | `contracts/` Soroban tests (`cargo test --workspace`) run in `soroban-env-host` using real `env.set_auths()` (including GHSA-jpg9-m7w4-c7wc `#3017`, YieldBlox 2-tick spike `#1105`, Blend Status 3 "On Ice", Comet `SameToken`, K2 `#44452` pure oracle getters, K-01..K-12, and `ProtectParams::swap_deadline` <= 600s window vs unbounded zero-signer `signature_expiration_ledger`). `@kyroos/sdk`, `@kyroos/keeper`, and `@kyroos/web` unit tests verify math bit-parity, `BigInt` scaling, Bearer/CORS auth, paginated `getEvents` discovery, and UI oracle safety. |
+| **Simulated (Deterministic TS & Controlled Demo Pool E2E)** | `lab/` Scenarios **A–H** run offline in Node/SQLite (`pnpm lab:run-all`). Live E2E transactions (`scripts/verify-demo-pool-e2e.mjs`) execute on Stellar Testnet against Kyroos-controlled demo infrastructure (`KyroosDemoPool`, `KusdcToken`, **Testnet demo oracle (Kyroos-controlled)** `DemoOracleA`/`B`, and **demo guard, controlled prices** `DemoDualOracleGuard`)—detailed with tx hashes and Soroban `ConfigSetting` headroom percentages in [docs/TESTNET_PROOF.md](docs/TESTNET_PROOF.md). |
+| **Not Verified** | **(1)** End-to-end execution of the redeployed contracts against the external shared Blend Testnet pool (`CCEBVD...`), whose `mockOracle` (`CAZOKR...`) is externally controlled and never written by Kyroos, and whose factory clones (`CCZCSAV...`/`CBAIM3...`) require `BLND:USDC` backstop liquidity (`#1204`). **(2)** Live Soroban persistent archival + `RestoreFootprintOp` recovery (`PARTIAL` in [docs/SECURITY.md](docs/SECURITY.md)). **(3)** Mainnet execution and Mainnet `SoroswapAggregatorV3` (returns `Unsupported` `#1303`; Mainnet support is read-only shadow mode only). |

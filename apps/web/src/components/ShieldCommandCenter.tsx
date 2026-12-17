@@ -1,4 +1,4 @@
-import { useMemo } from "react";
+import { useMemo, useState } from "react";
 import { Address, xdr } from "@stellar/stellar-sdk";
 import {
   AlertTriangle,
@@ -25,6 +25,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
 import { Progress } from "@/components/ui/progress";
+import { Slider } from "@/components/ui/slider";
 import type { TranslationDict } from "@/i18n";
 import {
   estimateVaultCallFee,
@@ -66,8 +67,62 @@ export function ShieldCommandCenter({
   const activeSa = getActiveSmartAccountAddress(session);
   const activeAddr = getActivePositionAddress(session);
   const policy = snapshot?.policyState ?? null;
+  const [whatIfDropPct, setWhatIfDropPct] = useState(15);
   const triggerHf7 = policy?.triggerHf7 ?? 11_500_000n;
   const targetHf7 = policy?.targetHf7 ?? 13_000_000n;
+
+  const whatIf = useMemo(() => {
+    const xlmP = snapshot?.xlmPrice.pMin14 ?? null;
+    const usdcP = snapshot?.usdcPrice.pMax14 ?? null;
+    if (!snapshot || snapshot.debtUsdc7 <= 0n || xlmP === null || usdcP === null || xlmP <= 0n || usdcP <= 0n) {
+      return null;
+    }
+    const shockedXlm14 = (xlmP * BigInt(100 - whatIfDropPct)) / 100n;
+    const colUsd = (Number(snapshot.collateralXlm7) / 1e7) * (Number(shockedXlm14) / 1e14);
+    const debtUsd = (Number(snapshot.debtUsdc7) / 1e7) * (Number(usdcP) / 1e14);
+    const c = Number(snapshot.xlmReserve.cFactor7) / 1e7;
+    const l = Number(snapshot.usdcReserve.lFactor7) / 1e7;
+    const liab = l > 0 ? debtUsd / l : debtUsd;
+    const projectedHf = liab > 0 ? (colUsd * c) / liab : 99.9;
+    const stage1AtDrop7 = computeStage1Repay(
+      snapshot.collateralXlm7,
+      shockedXlm14,
+      snapshot.xlmReserve.cFactor7,
+      snapshot.debtUsdc7,
+      usdcP,
+      snapshot.usdcReserve.lFactor7,
+      targetHf7,
+      snapshot.walletUsdcBalance7 > 0n ? snapshot.walletUsdcBalance7 : snapshot.debtUsdc7,
+    );
+    return {
+      shockedXlmUsd: Number(shockedXlm14) / 1e14,
+      projectedHf,
+      stage1AtDrop7,
+    };
+  }, [snapshot, whatIfDropPct, targetHf7]);
+
+  const daysToLiq = useMemo(() => {
+    if (!snapshot || snapshot.debtUsdc7 <= 0n || !snapshot.hf7) return null;
+    const hfVal = Number(snapshot.hf7) / 1e7;
+    if (hfVal <= 1) return { days: 0, aprPct: 0, utilPct: 0 };
+    const bSup = Number(snapshot.usdcReserve.bSupply);
+    const dSup = Number(snapshot.usdcReserve.dSupply);
+    const u = bSup > 0 ? Math.min(1, Math.max(0, dSup / bSup)) : 0;
+    // Blend reserve kink model parameters from contracts/kyroos-demo-pool (r_base=1%, r1=4%, r2=6%, r3=15%)
+    const apr =
+      u <= 0.8
+        ? 0.01 + 0.04 * (u / 0.8)
+        : u <= 0.95
+          ? 0.05 + 0.06 * ((u - 0.8) / 0.15)
+          : 0.11 + 0.15 * ((u - 0.95) / 0.05);
+    const dailyRate = apr / 365;
+    const days = dailyRate > 0 ? Math.log(hfVal) / Math.log(1 + dailyRate) : 9999;
+    return {
+      days: Math.max(0, Math.round(days)),
+      aprPct: apr * 100,
+      utilPct: u * 100,
+    };
+  }, [snapshot]);
 
   const metrics = useMemo(() => {
     const xlmP = snapshot?.xlmPrice.pMin14 ?? null;
@@ -335,8 +390,8 @@ export function ShieldCommandCenter({
           </CardHeader>
 
           <CardContent className="px-5 space-y-4">
-            {/* 3-Column KPI Header matching NEXUSCOIN card stats */}
-            <div className="grid grid-cols-3 gap-3">
+            {/* 4-Column KPI Header */}
+            <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
               <div>
                 <div className="text-[11px] text-zinc-500">Health Factor</div>
                 <div
@@ -366,6 +421,24 @@ export function ShieldCommandCenter({
                       ? "0.0% (In Rescue Zone)"
                       : `${Math.min(0, metrics.dropToLiquidationPct).toFixed(1)}%`}
                 </div>
+              </div>
+              <div>
+                <div className="text-[11px] text-zinc-500">Days to Liq (Est.)</div>
+                <div
+                  className="mt-0.5 text-lg font-semibold text-zinc-100 tabular-nums"
+                  title={
+                    daysToLiq
+                      ? `Assumes constant XLM price at ${daysToLiq.aprPct.toFixed(2)}% borrow APR (${daysToLiq.utilPct.toFixed(1)}% util)`
+                      : undefined
+                  }
+                >
+                  {!hasDebt || !daysToLiq ? "∞" : `${daysToLiq.days.toLocaleString()}d`}
+                </div>
+                {hasDebt && daysToLiq && (
+                  <div className="text-[10px] text-zinc-500 tabular-nums">
+                    @{daysToLiq.aprPct.toFixed(1)}% APR
+                  </div>
+                )}
               </div>
             </div>
 
@@ -412,6 +485,42 @@ export function ShieldCommandCenter({
                   ${snapshot ? formatFixed7(snapshot.walletUsdcBalance7, 2) : "0.00"} USDC
                 </div>
               </div>
+            </div>
+
+            <div className="space-y-2 rounded-lg border border-zinc-800 bg-[#141416] p-3">
+              <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                <span className="font-medium text-zinc-300">What-If XLM Price Drop</span>
+                <span className="font-mono text-zinc-400 tabular-nums">
+                  -{whatIfDropPct}%{" "}
+                  {whatIf
+                    ? `($${whatIf.shockedXlmUsd.toFixed(4)} → Proj. HF ${whatIf.projectedHf.toFixed(2)})`
+                    : "(Open a debt position to stress-test)"}
+                </span>
+              </div>
+              <Slider
+                min={0}
+                max={40}
+                step={1}
+                value={[whatIfDropPct]}
+                onValueChange={(v) => setWhatIfDropPct(v[0] ?? 0)}
+              />
+              {whatIf && (
+                <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                  <span
+                    className={
+                      whatIf.projectedHf <= 1.0
+                        ? "text-red-400"
+                        : whatIf.projectedHf <= Number(triggerHf7) / 1e7
+                          ? "text-amber-400"
+                          : "text-emerald-400"
+                    }
+                  >
+                    {whatIf.projectedHf <= Number(triggerHf7) / 1e7
+                      ? `Triggers Shield (needs ~$${formatFixed7(whatIf.stage1AtDrop7, 2)} USDC Stage 1 repay)`
+                      : "Above trigger threshold — no rescue required"}
+                  </span>
+                </div>
+              )}
             </div>
           </CardContent>
         </Card>

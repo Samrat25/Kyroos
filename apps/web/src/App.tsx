@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { Activity, ExternalLink, Flame, Layers, Shield, Sliders } from "lucide-react";
+import { Activity, ExternalLink, Flame, Layers, Shield, Sliders, Wallet } from "lucide-react";
 import { toast } from "sonner";
 import {
   fetchLiveTestnetSnapshot,
@@ -21,6 +21,8 @@ import { ArmShieldCard } from "./components/ArmShieldCard";
 import { CrashLab } from "./components/CrashLab";
 import { ContractRegistry } from "./components/ContractRegistry";
 import { ActivityFeed } from "./components/ActivityFeed";
+import { LandingPage } from "./components/LandingPage";
+import { PortfolioPanel } from "./components/PortfolioPanel";
 import { TxPreviewModal, type TxPreviewSpec } from "./components/TxPreviewModal";
 import {
   connectExternalStellarWallet,
@@ -36,9 +38,20 @@ import {
 
 const KEEPER_URL = (import.meta.env.VITE_KEEPER_URL as string | undefined) ?? "http://127.0.0.1:8787";
 
+function readRouteAppMode(): { inApp: boolean; initialView?: NavView } {
+  if (typeof window === "undefined") return { inApp: false };
+  const path = window.location.pathname;
+  const viewParam = new URLSearchParams(window.location.search).get("view") as NavView | null;
+  const validViews: NavView[] = ["shield", "position", "portfolio", "arm", "lab", "registry", "activity"];
+  const safeView = viewParam && validViews.includes(viewParam) ? viewParam : undefined;
+  return { inApp: path.startsWith("/app"), initialView: safeView };
+}
+
 export function App() {
+  const initialRoute = readRouteAppMode();
   const [locale, setLocale] = useState<Locale>("en");
-  const [view, setView] = useState<NavView>("shield");
+  const [inApp, setInApp] = useState<boolean>(initialRoute.inApp);
+  const [view, setView] = useState<NavView>(initialRoute.initialView ?? "shield");
   const [session, setSession] = useState<ActiveSession>(() => loadSavedSession());
   const [snapshot, setSnapshot] = useState<LiveTestnetSnapshot | null>(null);
   const [ownerWalletXlm7, setOwnerWalletXlm7] = useState<bigint | null>(null);
@@ -94,6 +107,16 @@ export function App() {
   }, [activePositionAddr, session?.kind, session?.address]);
 
   useEffect(() => {
+    const onPopState = () => {
+      const next = readRouteAppMode();
+      setInApp(next.inApp);
+      if (next.initialView) setView(next.initialView);
+    };
+    window.addEventListener("popstate", onPopState);
+    return () => window.removeEventListener("popstate", onPopState);
+  }, []);
+
+  useEffect(() => {
     void refreshLive();
     const poll = setInterval(() => void refreshLive(), 5000);
     const tick = setInterval(() => setSecsAgo((s) => s + 1), 1000);
@@ -102,6 +125,14 @@ export function App() {
       clearInterval(tick);
     };
   }, [refreshLive]);
+
+  const launchApp = (targetView: NavView = "shield") => {
+    setView(targetView);
+    setInApp(true);
+    if (typeof window !== "undefined") {
+      window.history.pushState(null, "", "/app");
+    }
+  };
 
   const handleCreatePasskeyVault = async () => {
     setBusyMsg("Creating Biometric Passkey + Deploying OZ v0.8.0 Smart Account on Testnet...");
@@ -164,10 +195,23 @@ export function App() {
   const mobileTabs: Array<{ id: NavView; label: string; icon: typeof Shield }> = [
     { id: "shield", label: t.tabShield, icon: Shield },
     { id: "position", label: "Position", icon: Layers },
-    { id: "arm", label: t.tabArmRule, icon: Sliders },
+    { id: "portfolio", label: "Portfolio", icon: Wallet },
     { id: "lab", label: t.tabCrashLab, icon: Flame },
     { id: "activity", label: t.tabActivity, icon: Activity },
   ];
+
+  if (!inApp) {
+    return (
+      <LandingPage
+        t={t}
+        locale={locale}
+        onLocaleChange={setLocale}
+        snapshot={snapshot}
+        keeperOnline={keeperOnline}
+        onLaunchApp={launchApp}
+      />
+    );
+  }
 
   return (
     <SidebarProvider>
@@ -262,6 +306,16 @@ export function App() {
                   notifySuccess(msg, hash);
                   void refreshLive();
                 }}
+              />
+            )}
+
+            {view === "portfolio" && (
+              <PortfolioPanel
+                session={session}
+                snapshot={snapshot}
+                recentEvents={recentEvents}
+                onGoArmRule={() => setView("arm")}
+                onGoPosition={() => setView("position")}
               />
             )}
 

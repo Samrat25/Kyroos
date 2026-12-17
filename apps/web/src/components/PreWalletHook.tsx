@@ -53,8 +53,10 @@ export function PreWalletHook({
     const liquidated = steps.some((s) => s.unprotectedLiquidated);
     const rescued = steps.some((s) => s.kyroosAction.startsWith("STAGE1") || s.kyroosAction.startsWith("STAGE2"));
     const refusedThin = steps.some((s) => s.kyroosAction === "REFUSED_THIN_POOL");
+    const colSoldUsd = Number(last.kyroosColSoldUsd7) / 1e7;
+    const swapFeesUsd = Number(last.kyroosSwapFees7) / 1e7;
 
-    return { kyroosEq, unprotEq, saved, savedPct, liquidated, rescued, refusedThin };
+    return { kyroosEq, unprotEq, saved, savedPct, liquidated, rescued, refusedThin, colSoldUsd, swapFeesUsd };
   }, [shockPct, preset]);
 
   return (
@@ -171,7 +173,7 @@ export function PreWalletHook({
               </div>
               <p className="text-xs leading-relaxed text-zinc-400">
                 {simResult.liquidated
-                  ? "Liquidation auctions extract ~5%–10% penalty ($419–$1,011 lost on $10K)."
+                  ? "Auction unwind triggers forced collateral selloff without reserve buffer protection."
                   : "Passive alert models leave borrowers exposed to manual reaction delays."}
               </p>
             </CardContent>
@@ -212,7 +214,7 @@ export function PreWalletHook({
               <p className="text-xs leading-relaxed text-zinc-400">
                 {simResult.refusedThin
                   ? "Stage 1 USDC buffer protects first; Stage 2 refuses >2% DEX slippage automatically."
-                  : "$0 swap fee on initial dip; 64.4% less collateral sold across historical Nov–Dec replay."}
+                  : `$0 swap fee on Stage 1 reserve repay · $${simResult.colSoldUsd.toFixed(0)} collateral unwound · $${simResult.swapFeesUsd.toFixed(2)} est. DEX fee.`}
               </p>
             </CardContent>
           </Card>

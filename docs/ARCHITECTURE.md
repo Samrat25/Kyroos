@@ -7,10 +7,10 @@ Kyroos Finance is a **protection layer, not a lender**. We do not run production
    - Open Permissionless 5-Second Keeper (`apps/keeper`) monitoring Blend V2 positions and submitting `KyroosProtector::protect()` transactions.
 2. **Smart Account & Policy Authorization Tier:**
    - **User OpenZeppelin Smart Account (`v0.8.0`):** Holds idle USDC reserve buffer + Blend collateral/debt identity. Authorizes `KyroosProtector` via `ContextRuleType::CallContract(...)` rules bound to `KyroosPolicy`.
-   - **`KyroosPolicy`:** Enforces policy enabled/unpaused state, ledger cooldown (`>= 12` ledgers), trigger/target Health Factor bounds, max repay per action, daily repay cap, and destination locking.
+   - **`KyroosPolicy`:** Enforces policy enabled/unpaused state, ledger cooldown (`>= 12` ledgers), trigger/target Health Factor bounds, max repay per action, daily repay cap, destination locking, and zero-signer `ActiveExecution` scoping (`swap_deadline` enforced on-chain by `KyroosProtector` within a `600s` window).
    - **`KyroosProtector`:** Stateless coordinator computing directed-rounding deleverage sizes and executing Stage 1 / Stage 2 actions.
 3. **Oracle Validation Tier:**
-   - **`DualOracleGuard`:** Reads Reflector SEP-40 (`prices(asset, 6)` trimmed median/TWAP) and `redstone-sep40-adapter` (SEP-40 facade over RedStone Multi-Feed Adapter). Fails closed if either feed is stale, non-positive, or diverges beyond `max_dev_bps` (default 200 bps).
+   - **`DualOracleGuard`:** Reads Reflector SEP-40 (`prices(asset, 6)` trimmed median/TWAP) and `redstone-sep40-adapter` (SEP-40 facade over RedStone Multi-Feed Adapter). Fails closed if either feed is stale (`max_age_secs = 21600`, `min_ticks = 6` in Testnet deploy), non-positive, or diverges beyond `max_dev_bps` (`200 bps` on real guard; `300 bps` on isolated demo guard). Pure getters (anti-TTL-griefing K2 #44452).
 4. **DeFi Settlement Tier:**
    - **Stage 1:** Reserve-First USDC repay via `pool.submit(user, user, user, [Repay])` (zero swap, zero flash loan).
    - **Stage 2:** Mode B Iterative Withdraw-Swap-Repay via `SwapAdapter` (`SoroswapRouterDirect` verified on Testnet; `SoroswapAggregatorV3` returns `Unsupported` (`1303`) until Mainnet aggregator ABI is verified).

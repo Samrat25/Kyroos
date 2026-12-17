@@ -32,6 +32,19 @@ interface RecentAction {
 
 const KEEPER_URL = (import.meta.env.VITE_KEEPER_URL as string | undefined) ?? "http://127.0.0.1:8787";
 
+function extractTxHash(detail: string): string | null {
+  try {
+    const parsed = JSON.parse(detail) as { txHash?: unknown };
+    if (typeof parsed.txHash === "string" && /^[a-f0-9]{64}$/i.test(parsed.txHash)) {
+      return parsed.txHash;
+    }
+  } catch {
+    // fallback to plain-text regex extraction
+  }
+  const match = detail.match(/(?:txHash["':=\s]+|tx=)?([a-f0-9]{64})/i);
+  return match ? match[1]! : null;
+}
+
 export function ActivityFeed({
   title,
   smartAccountFilter,
@@ -216,18 +229,33 @@ export function ActivityFeed({
                 </div>
               ) : (
                 <div className="space-y-2">
-                  {keeperEvents.slice(0, 15).map((evt, idx) => (
-                    <div
-                      key={`${evt.actionId}-${evt.ledger}-${idx}`}
-                      className="rounded-lg border border-zinc-800 bg-[#141416] p-3 text-xs"
-                    >
-                      <div className="flex items-center justify-between">
-                        <strong className="text-zinc-200">{evt.kind}</strong>
-                        <span className="font-mono text-zinc-500">Ledger #{evt.ledger}</span>
+                  {keeperEvents.slice(0, 15).map((evt, idx) => {
+                    const txHash = extractTxHash(evt.detail);
+                    return (
+                      <div
+                        key={`${evt.actionId}-${evt.ledger}-${idx}`}
+                        className="rounded-lg border border-zinc-800 bg-[#141416] p-3 text-xs"
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <strong className="text-zinc-200">{evt.kind}</strong>
+                          <div className="flex items-center gap-2.5">
+                            {txHash && (
+                              <a
+                                href={stellarExpertTxUrl(txHash)}
+                                target="_blank"
+                                rel="noreferrer"
+                                className="inline-flex items-center gap-1 font-mono text-emerald-400 hover:underline"
+                              >
+                                {txHash.slice(0, 10)}... <ExternalLink className="size-3" />
+                              </a>
+                            )}
+                            <span className="font-mono text-zinc-500">Ledger #{evt.ledger}</span>
+                          </div>
+                        </div>
+                        <p className="mt-1 break-words text-zinc-400">{evt.detail}</p>
                       </div>
-                      <p className="mt-1 break-words text-zinc-400">{evt.detail}</p>
-                    </div>
-                  ))}
+                    );
+                  })}
                 </div>
               )}
             </ScrollArea>

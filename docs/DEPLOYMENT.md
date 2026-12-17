@@ -116,8 +116,8 @@ the production `VITE_KEEPER_URL`; a passkey vault funded; a Blend position creat
 
 | Time | Show | Say |
 |---|---|---|
-| 0:00 | Crash Lab, no wallet connected. Drag XLM $0.1536 → $0.1040. | “This is a simulation using the same math as the contracts: the unprotected position gets liquidated; the protected one survives at HF 1.30.” |
-| 0:25 | End-of-replay numbers (~$5,294 protected vs ~$3,896 unprotected per $10k at these settings). | “Reserve-First repay means zero swap fee for the first rescue — that gap is the benefit.” (Label it simulation; quote the settings.) |
+| 0:00 | Landing page (`/`) -> Launch Testnet Workspace (`/app?view=lab`), no wallet connected. Select Scenario B. | "This is a deterministic fixed-point simulation using the same math as the contracts: the unprotected position gets liquidated while Reserve-First repays debt from USDC first." |
+| 0:25 | Compare live computed `End Kyroos Equity`, `Collateral Sold`, and `DEX Fees` footer metrics (`CrashSimulator`). | "Reserve-First avoids selling volatile collateral on the initial dip — label this clearly as fixed-point simulation." |
 | 0:45 | Connect passkey vault → Shield tab: live HF ≈ 1.15, policy armed, oracle strip green. | “Now the real thing: this position is at the trigger, on Testnet, right now.” |
 | 1:15 | Trigger the rescue (keeper acts automatically / Crash Lab protect button). Activity feed + keeper status. | “The keeper submitted `protect()` permissionlessly — the policy, not the keeper, decides what's allowed.” |
 | 1:35 | HF after ≈ 1.30, Stellar Expert tx link, USDC reserve ↓ / debt ↓. | “One real transaction, bounded by the user's own caps, funds never left the user's Smart Account.” |

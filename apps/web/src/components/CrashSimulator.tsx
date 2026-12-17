@@ -11,28 +11,141 @@ import {
 } from "recharts";
 import { formatFixed7, simulateCrashTrajectory } from "@kyroos/sdk";
 import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
 import { Label } from "@/components/ui/label";
 import { Slider } from "@/components/ui/slider";
 
+export type DemoScenarioId = "B" | "C" | "D" | "E" | "G";
+
 interface Props {
   title: string;
+  activeScenario?: DemoScenarioId;
+  onScenarioChange?: (id: DemoScenarioId) => void;
 }
 
-const NOV_DEC_2026_TRAJECTORY = [
-  15_360_000_000_000n, // Day 0: $0.1536
-  14_400_000_000_000n, // Day 1: $0.1440
-  13_800_000_000_000n, // Day 2: $0.1380
-  12_500_000_000_000n, // Day 3: $0.1250
-  11_200_000_000_000n, // Day 4: $0.1120
-  10_400_000_000_000n, // Day 5 Trough: $0.1040
-  12_000_000_000_000n, // Day 6 Recovery: $0.1200
-];
+const SCENARIO_PRESETS: Record<
+  DemoScenarioId,
+  {
+    label: string;
+    note: string;
+    reserveUsd: number;
+    leverageX: number;
+    triggerHf: number;
+    estCostBps: bigint;
+    maxCostBps: bigint;
+    trajectory: bigint[];
+  }
+> = {
+  B: {
+    label: "Scenario B · Reserve-First Crash",
+    note: "Nov–Dec 2026 drawdown (-32%) absorbed first by $2,000 idle USDC reserve.",
+    reserveUsd: 2000,
+    leverageX: 2.63,
+    triggerHf: 1.15,
+    estCostBps: 50n,
+    maxCostBps: 200n,
+    trajectory: [
+      15_360_000_000_000n,
+      14_400_000_000_000n,
+      13_800_000_000_000n,
+      12_500_000_000_000n,
+      11_200_000_000_000n,
+      10_400_000_000_000n,
+      12_000_000_000_000n,
+    ],
+  },
+  C: {
+    label: "Scenario C · Stage 2 Iterative Unwind",
+    note: "$0 USDC reserve forces bounded Mode B Withdraw-Swap-Repay chunks.",
+    reserveUsd: 0,
+    leverageX: 2.63,
+    triggerHf: 1.15,
+    estCostBps: 75n,
+    maxCostBps: 200n,
+    trajectory: [
+      15_360_000_000_000n,
+      14_100_000_000_000n,
+      12_900_000_000_000n,
+      11_600_000_000_000n,
+      10_500_000_000_000n,
+      9_800_000_000_000n,
+      11_200_000_000_000n,
+    ],
+  },
+  D: {
+    label: "Scenario D · Pool On Ice Survival",
+    note: "Blend Status 3 disables flash_loan; direct vault Mode B unwind completes safely.",
+    reserveUsd: 500,
+    leverageX: 2.4,
+    triggerHf: 1.15,
+    estCostBps: 80n,
+    maxCostBps: 200n,
+    trajectory: [
+      15_360_000_000_000n,
+      13_900_000_000_000n,
+      12_400_000_000_000n,
+      11_000_000_000_000n,
+      10_200_000_000_000n,
+      10_800_000_000_000n,
+      11_600_000_000_000n,
+    ],
+  },
+  E: {
+    label: "Scenario E · Thin DEX Slippage Refusal",
+    note: "Simulated 604 bps impact exceeds 200 bps cap; Stage 2 refuses swap cleanly.",
+    reserveUsd: 250,
+    leverageX: 2.6,
+    triggerHf: 1.15,
+    estCostBps: 604n,
+    maxCostBps: 200n,
+    trajectory: [
+      15_360_000_000_000n,
+      14_200_000_000_000n,
+      12_700_000_000_000n,
+      11_300_000_000_000n,
+      10_600_000_000_000n,
+      11_000_000_000_000n,
+      11_800_000_000_000n,
+    ],
+  },
+  G: {
+    label: "Scenario G · Dual-Oracle Halt",
+    note: "Abrupt >200 bps spread fails DualOracleGuard closed (#1105); zero rescues run.",
+    reserveUsd: 1500,
+    leverageX: 2.5,
+    triggerHf: 1.18,
+    estCostBps: 50n,
+    maxCostBps: 200n,
+    trajectory: [
+      15_360_000_000_000n,
+      15_100_000_000_000n,
+      10_400_000_000_000n,
+      10_400_000_000_000n,
+      14_900_000_000_000n,
+      15_200_000_000_000n,
+      15_360_000_000_000n,
+    ],
+  },
+};
 
-export function CrashSimulator({ title }: Props) {
-  const [reserveUsd, setReserveUsd] = useState(2000);
-  const [leverageX, setLeverageX] = useState(2.63);
-  const [triggerHf, setTriggerHf] = useState(1.15);
+export function CrashSimulator({ title, activeScenario, onScenarioChange }: Props) {
+  const [internalScenario, setInternalScenario] = useState<DemoScenarioId>("B");
+  const scenarioId = activeScenario ?? internalScenario;
+  const preset = SCENARIO_PRESETS[scenarioId];
+
+  const [reserveUsd, setReserveUsd] = useState(preset.reserveUsd);
+  const [leverageX, setLeverageX] = useState(preset.leverageX);
+  const [triggerHf, setTriggerHf] = useState(preset.triggerHf);
+
+  const selectScenario = (id: DemoScenarioId) => {
+    const next = SCENARIO_PRESETS[id];
+    setInternalScenario(id);
+    onScenarioChange?.(id);
+    setReserveUsd(next.reserveUsd);
+    setLeverageX(next.leverageX);
+    setTriggerHf(next.triggerHf);
+  };
 
   const sim = useMemo(() => {
     return simulateCrashTrajectory({
@@ -43,11 +156,11 @@ export function CrashSimulator({ title }: Props) {
       lFactor7: 9_500_000n,
       triggerHf7: BigInt(Math.round(triggerHf * 1e7)),
       targetHf7: 13_000_000n,
-      maxCostBps: 200n,
-      estCostBps: 50n,
-      priceTrajectory14: NOV_DEC_2026_TRAJECTORY,
+      maxCostBps: preset.maxCostBps,
+      estCostBps: preset.estCostBps,
+      priceTrajectory14: preset.trajectory,
     });
-  }, [reserveUsd, leverageX, triggerHf]);
+  }, [reserveUsd, leverageX, triggerHf, preset]);
 
   const chartData = sim.map((pt) => ({
     day: `D${pt.step} ($${(Number(pt.price14) / 1e14).toFixed(3)})`,
@@ -71,6 +184,30 @@ export function CrashSimulator({ title }: Props) {
       </CardHeader>
 
       <CardContent className="space-y-5 px-5">
+        <div className="space-y-2">
+          <div className="flex flex-wrap gap-2">
+            {(["B", "C", "D", "E", "G"] as DemoScenarioId[]).map((id) => (
+              <Button
+                key={id}
+                type="button"
+                size="xs"
+                variant={scenarioId === id ? "secondary" : "outline"}
+                className={
+                  scenarioId === id
+                    ? "border-zinc-600 bg-[#25252a] text-zinc-100"
+                    : "border-zinc-800 bg-[#141416] text-zinc-400 hover:text-zinc-100"
+                }
+                onClick={() => selectScenario(id)}
+              >
+                Scenario {id}
+              </Button>
+            ))}
+          </div>
+          <p className="text-xs text-zinc-400">
+            <strong className="text-zinc-200">{preset.label}:</strong> {preset.note}
+          </p>
+        </div>
+
         <div className="grid gap-4 md:grid-cols-3">
           <div className="space-y-2 rounded-lg border border-zinc-800 bg-[#141416] p-3">
             <div className="flex items-center justify-between text-xs">

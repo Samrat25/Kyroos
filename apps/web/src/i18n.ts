@@ -35,7 +35,7 @@ export const TRANSLATIONS: Record<Locale, TranslationDict> = {
     testnetBadge: "STELLAR TESTNET",
     custodyBadge: "Your Wallet, Your Cash",
     disclaimer:
-      "Non-custodial OpenZeppelin Smart Account v0.8.0 policy execution. Reduces liquidation risk automatically; extreme oracle freezes or thin-pool gaps may refuse swaps. Testnet MVP. Under India's Income-tax Act, 2025 Sections 194 & 393, routine crypto-to-crypto swaps incur 30% tax on gains and 1% TDS — Reserve-First cuts collateral sold by 64.4% in crash replays.",
+      "Non-custodial OpenZeppelin Smart Account v0.8.0 policy execution. Reduces liquidation risk automatically; extreme oracle freezes or thin-pool gaps may refuse swaps. Testnet MVP. Reserve-First prioritizes idle USDC debt repayment before collateral swaps — educational Schedule VDA CSV export is not tax or financial advice.",
     tabShield: "Shield",
     tabArmRule: "Arm Rule",
     tabCrashLab: "Crash Lab",
