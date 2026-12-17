@@ -3,7 +3,7 @@ import { randomBytes } from "node:crypto";
 import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createRequire } from "node:module";
-import { syncTestnetBlendMockOracle } from "../packages/sdk/dist/index.js";
+import { fetchLiveTestnetSnapshot, syncTestnetBlendMockOracle } from "../packages/sdk/dist/index.js";
 
 /**
  * Kyroos Finance — Blend Testnet Demo Pool Setup (DEMO ENVIRONMENT ONLY)
@@ -155,20 +155,25 @@ async function main() {
 
     const pool = new Contract(targetPoolId);
     console.log("[demo-pool] Configuring XLM + USDC reserves...");
-    await sendTx(
+    const qXlm = await sendTx(
       server,
       adminKp,
       pool.call("queue_set_reserve", new Address(t.tokens.xlmSac).toScVal(), buildReserveMetadata(0, 7_500_000, 9_500_000)),
     );
-    await sendTx(server, adminKp, pool.call("set_reserve", new Address(t.tokens.xlmSac).toScVal()));
+    console.log(`[demo-pool] queue_set_reserve(XLM) tx=${qXlm.hash}`);
+    const sXlm = await sendTx(server, adminKp, pool.call("set_reserve", new Address(t.tokens.xlmSac).toScVal()));
+    console.log(`[demo-pool] set_reserve(XLM) tx=${sXlm.hash}`);
 
-    await sendTx(
+    const qUsdc = await sendTx(
       server,
       adminKp,
       pool.call("queue_set_reserve", new Address(t.tokens.blendUsdc).toScVal(), buildReserveMetadata(1, 9_000_000, 9_500_000)),
     );
-    await sendTx(server, adminKp, pool.call("set_reserve", new Address(t.tokens.blendUsdc).toScVal()));
-    await sendTx(server, adminKp, pool.call("set_status", xdr.ScVal.scvU32(0)));
+    console.log(`[demo-pool] queue_set_reserve(USDC) tx=${qUsdc.hash}`);
+    const sUsdc = await sendTx(server, adminKp, pool.call("set_reserve", new Address(t.tokens.blendUsdc).toScVal()));
+    console.log(`[demo-pool] set_reserve(USDC) tx=${sUsdc.hash}`);
+    const st = await sendTx(server, adminKp, pool.call("set_status", xdr.ScVal.scvU32(0)));
+    console.log(`[demo-pool] set_status(0) tx=${st.hash}`);
 
     t.blendV2.pool = targetPoolId;
     writeFileSync(NETWORKS_PATH, `${JSON.stringify(networks, null, 2)}\n`, "utf8");
@@ -177,7 +182,16 @@ async function main() {
 
   if (syncOnly || deployMode) {
     console.log("[demo-pool] Syncing Testnet demo oracle to live DualOracleGuard prices...");
-    const synced = await syncTestnetBlendMockOracle(rpcUrl, env.DEPLOYER_SECRET);
+    const live = await fetchLiveTestnetSnapshot(null, rpcUrl);
+    if (!live.xlmPrice.pMin14 || !live.usdcPrice.pMax14) {
+      throw new Error("Cannot sync mockOracle: live Reflector/RedStone prices are unavailable");
+    }
+    const synced = await syncTestnetBlendMockOracle({
+      signerKeypair: adminKp,
+      xlmPrice14: live.xlmPrice.pMin14,
+      usdcPrice14: live.usdcPrice.pMax14,
+      rpcUrlOverride: rpcUrl,
+    });
     console.log("[demo-pool] Oracle sync result:", synced);
   }
 
