@@ -17,7 +17,16 @@ import {
 } from "@stellar/stellar-sdk";
 import networks from "../../math-vectors/networks.json" with { type: "json" };
 import { computeAuthDigestV08, fromBase64Url, packWebAuthnSigData } from "./auth.js";
-import { SCALAR_12, SCALAR_7, computeHealthFactor7, mulDivFloor, mulDivCeil } from "./math.js";
+import {
+  SCALAR_12,
+  SCALAR_7,
+  checkOracleBand,
+  computeHealthFactor7,
+  mulDivCeil,
+  mulDivFloor,
+  normalizePrice,
+  normalizeTimestamp,
+} from "./math.js";
 import { BrowserWebAuthnAdapter, buildWebAuthnKeyData } from "./passkey.js";
 
 export const TESTNET_WETH = "CAZAQB3D7KSLSNOSQKYD2V4JP5V2Y3B4RDJZRLBFCCIXDCTE3WHSY3UE";
@@ -214,12 +223,18 @@ export function encodeAuthPayloadV08(
 }
 
 export interface LiveOraclePair {
-  pRef14: bigint;
-  pSec14: bigint;
-  pMin14: bigint;
-  pMax14: bigint;
-  tsRef: bigint;
-  tsSec: bigint;
+  pRef14: bigint | null;
+  pSec14: bigint | null;
+  pMin14: bigint | null;
+  pMax14: bigint | null;
+  tsRef: bigint | null;
+  tsSec: bigint | null;
+  pRefSpot14: bigint | null;
+  pSecSpot14: bigint | null;
+  tsRefSpot: bigint | null;
+  tsSecSpot: bigint | null;
+  refAgeSecs: number | null;
+  secAgeSecs: number | null;
 }
 
 export interface LiveBlendReserve {
@@ -252,13 +267,17 @@ export interface LivePolicyView {
   dailyRepaid: bigint;
 }
 
-export type OracleStatusKind = "OK" | "HALT_DIVERGENCE" | "HALT_STALE";
+export type OracleStatusKind = "OK" | "HALT_DIVERGENCE" | "HALT_STALE" | "UNAVAILABLE";
 
 export interface LiveTestnetSnapshot {
   ledgerSequence: number;
   poolStatus: number;
   oracleStatus: OracleStatusKind;
-  oracleSpreadBps: number;
+  oracleSpreadBps: number | null;
+  oracleMaxDevBps: bigint;
+  blendPoolOracleXlm14: bigint | null;
+  blendPoolOracleUsdc14: bigint | null;
+  blendPoolOracleSynced: boolean;
   xlmPrice: LiveOraclePair;
   usdcPrice: LiveOraclePair;
   xlmReserve: LiveBlendReserve;
@@ -376,15 +395,86 @@ export async function simulateRead(
   return sim.result?.retval ? scValToNative(sim.result.retval) : null;
 }
 
-function parseOraclePair(raw: Record<string, unknown>): LiveOraclePair {
+function parseOraclePair(raw: Record<string, unknown>, nowSecs: number): LiveOraclePair {
+  const pRef14 = BigInt(raw.p_ref_14 as bigint | string | number);
+  const pSec14 = BigInt(raw.p_sec_14 as bigint | string | number);
+  const pMin14 = BigInt(raw.p_min_14 as bigint | string | number);
+  const pMax14 = BigInt(raw.p_max_14 as bigint | string | number);
+  const tsRefNum = normalizeTimestamp(raw.ts_ref as bigint | string | number);
+  const tsSecNum = normalizeTimestamp(raw.ts_sec as bigint | string | number);
   return {
-    pRef14: BigInt(raw.p_ref_14 as bigint | string | number),
-    pSec14: BigInt(raw.p_sec_14 as bigint | string | number),
-    pMin14: BigInt(raw.p_min_14 as bigint | string | number),
-    pMax14: BigInt(raw.p_max_14 as bigint | string | number),
-    tsRef: BigInt(raw.ts_ref as bigint | string | number),
-    tsSec: BigInt(raw.ts_sec as bigint | string | number),
+    pRef14,
+    pSec14,
+    pMin14,
+    pMax14,
+    tsRef: BigInt(tsRefNum),
+    tsSec: BigInt(tsSecNum),
+    pRefSpot14: null,
+    pSecSpot14: null,
+    tsRefSpot: null,
+    tsSecSpot: null,
+    refAgeSecs: tsRefNum > 0 ? Math.max(0, nowSecs - tsRefNum) : null,
+    secAgeSecs: tsSecNum > 0 ? Math.max(0, nowSecs - tsSecNum) : null,
   };
+}
+
+function computeTrimmedTwapBigInt(
+  ticks: Array<{ price: bigint | number | string; timestamp: bigint | number | string }>,
+  decimals: number,
+  minTicks = 6,
+): { price14: bigint; tsSecs: number } | null {
+  if (!Array.isArray(ticks) || ticks.length < minTicks || ticks.length === 0) return null;
+  const slice = ticks.slice(0, 16);
+  const vals: bigint[] = [];
+  let latestTs = 0;
+  for (const item of slice) {
+    try {
+      const scaled = normalizePrice(item.price, decimals);
+      const ts = normalizeTimestamp(item.timestamp);
+      vals.push(scaled);
+      if (ts > latestTs) latestTs = ts;
+    } catch {
+      return null;
+    }
+  }
+  vals.sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+  const trim = vals.length >= 6 ? 2 : vals.length >= 4 ? 1 : 0;
+  const kept = vals.slice(trim, vals.length - trim);
+  if (kept.length === 0) return null;
+  const sum = kept.reduce((acc, v) => acc + v, 0n);
+  return { price14: sum / BigInt(kept.length), tsSecs: latestTs };
+}
+
+function normalizeSep40Tick(
+  raw: unknown,
+  decimals: number | null,
+): { price14: bigint; tsSecs: number } | null {
+  if (!raw || typeof raw !== "object" || decimals === null) return null;
+  const obj = raw as { price?: bigint | number | string; timestamp?: bigint | number | string };
+  if (obj.price === undefined || obj.price === null || obj.timestamp === undefined || obj.timestamp === null) {
+    return null;
+  }
+  try {
+    return {
+      price14: normalizePrice(obj.price, decimals),
+      tsSecs: normalizeTimestamp(obj.timestamp),
+    };
+  } catch {
+    return null;
+  }
+}
+
+export function resolveOracleStatusFromPair(
+  pair: Pick<LiveOraclePair, "pRef14" | "pSec14">,
+  guardErrMessage?: string,
+): OracleStatusKind {
+  if (pair.pRef14 === null || pair.pSec14 === null || pair.pRef14 <= 0n || pair.pSec14 <= 0n) {
+    return "UNAVAILABLE";
+  }
+  if (!guardErrMessage) return "OK";
+  if (guardErrMessage.includes("#1105")) return "HALT_DIVERGENCE";
+  if (guardErrMessage.includes("#1103")) return "UNAVAILABLE";
+  return "HALT_STALE";
 }
 
 function parseReserve(assetId: string, raw: Record<string, unknown>): LiveBlendReserve {
@@ -413,28 +503,62 @@ async function fetchLatestLedgerSeq(rpcUrl: string): Promise<number> {
   return data.result?.sequence ?? 0;
 }
 
-async function fetchFallbackOraclePair(
+async function fetchDiagnosticOraclePair(
   server: rpc.Server,
   cfg: TestnetConfig,
   symbol: "XLM" | "USDC",
   assetId: string,
+  refDecimals: number | null,
+  secDecimals: number | null,
+  nowSecs: number,
 ): Promise<LiveOraclePair> {
   const otherArg = xdr.ScVal.scvVec([xdr.ScVal.scvSymbol("Other"), xdr.ScVal.scvSymbol(symbol)]);
-  const [refRaw, secRaw] = await Promise.all([
+  const stellarArg = encodeSep40StellarAsset(assetId);
+  const [refPricesRaw, secPricesRaw, refSpotRaw, secSpotRaw] = await Promise.all([
+    simulateRead(server, cfg.oracles.reflectorExternalCexDex, "prices", [
+      otherArg,
+      nativeToScVal(6, { type: "u32" }),
+    ]).catch(() => null),
+    simulateRead(server, cfg.kyroos.redstoneSep40Adapter, "prices", [
+      stellarArg,
+      nativeToScVal(6, { type: "u32" }),
+    ]).catch(() => null),
     simulateRead(server, cfg.oracles.reflectorExternalCexDex, "lastprice", [otherArg]).catch(() => null),
-    simulateRead(server, cfg.kyroos.redstoneSep40Adapter, "lastprice", [encodeSep40StellarAsset(assetId)]).catch(() => null),
+    simulateRead(server, cfg.kyroos.redstoneSep40Adapter, "lastprice", [stellarArg]).catch(() => null),
   ]);
-  const rObj = (refRaw ?? {}) as { price?: bigint; timestamp?: bigint };
-  const sObj = (secRaw ?? {}) as { price?: bigint; timestamp?: bigint };
-  const pRef14 = BigInt(rObj.price ?? 12_000_000_000_000n);
-  const pSec14 = BigInt(sObj.price ?? pRef14);
+
+  const refSpot = normalizeSep40Tick(refSpotRaw, refDecimals);
+  const secSpot = normalizeSep40Tick(secSpotRaw, secDecimals);
+
+  const refTwap =
+    refDecimals !== null && Array.isArray(refPricesRaw)
+      ? computeTrimmedTwapBigInt(refPricesRaw as Array<{ price: bigint; timestamp: bigint }>, refDecimals, 6)
+      : null;
+  const secTwap =
+    secDecimals !== null && Array.isArray(secPricesRaw)
+      ? computeTrimmedTwapBigInt(secPricesRaw as Array<{ price: bigint; timestamp: bigint }>, secDecimals, 6)
+      : null;
+
+  const pRef14 = refTwap?.price14 ?? refSpot?.price14 ?? null;
+  const pSec14 = secTwap?.price14 ?? secSpot?.price14 ?? null;
+  const tsRefNum = refTwap?.tsSecs ?? refSpot?.tsSecs ?? null;
+  const tsSecNum = secTwap?.tsSecs ?? secSpot?.tsSecs ?? null;
+  const pMin14 = pRef14 !== null && pSec14 !== null ? (pRef14 < pSec14 ? pRef14 : pSec14) : null;
+  const pMax14 = pRef14 !== null && pSec14 !== null ? (pRef14 > pSec14 ? pRef14 : pSec14) : null;
+
   return {
     pRef14,
     pSec14,
-    pMin14: pRef14 < pSec14 ? pRef14 : pSec14,
-    pMax14: pRef14 > pSec14 ? pRef14 : pSec14,
-    tsRef: BigInt(rObj.timestamp ?? 0n),
-    tsSec: BigInt(sObj.timestamp ?? 0n),
+    pMin14,
+    pMax14,
+    tsRef: tsRefNum !== null ? BigInt(tsRefNum) : null,
+    tsSec: tsSecNum !== null ? BigInt(tsSecNum) : null,
+    pRefSpot14: refSpot?.price14 ?? null,
+    pSecSpot14: secSpot?.price14 ?? null,
+    tsRefSpot: refSpot ? BigInt(refSpot.tsSecs) : null,
+    tsSecSpot: secSpot ? BigInt(secSpot.tsSecs) : null,
+    refAgeSecs: tsRefNum !== null && tsRefNum > 0 ? Math.max(0, nowSecs - tsRefNum) : null,
+    secAgeSecs: tsSecNum !== null && tsSecNum > 0 ? Math.max(0, nowSecs - tsSecNum) : null,
   };
 }
 
@@ -446,15 +570,37 @@ export async function fetchLiveTestnetSnapshot(
   const rpcUrl = rpcUrlOverride ?? cfg.sorobanRpc;
   const server = new rpc.Server(rpcUrl);
   const ledgerSequence = await fetchLatestLedgerSeq(rpcUrl);
+  const nowSecs = Math.floor(Date.now() / 1000);
 
-  let oracleStatus: OracleStatusKind = "OK";
-  const [xlmPriceRes, usdcPriceRes, xlmResRaw, usdcResRaw, poolCfgRaw] = await Promise.all([
+  const [
+    guardCfgRaw,
+    xlmPriceRes,
+    usdcPriceRes,
+    refDecRaw,
+    secDecRaw,
+    mockDecRaw,
+    blendXlmMockRaw,
+    blendUsdcMockRaw,
+    xlmResRaw,
+    usdcResRaw,
+    poolCfgRaw,
+  ] = await Promise.all([
+    simulateRead(server, cfg.kyroos.dualOracleGuard, "get_config", []).catch(() => null),
     simulateRead(server, cfg.kyroos.dualOracleGuard, "validate_price", [
       encodeSep40StellarAsset(cfg.tokens.xlmSac),
     ]).catch((e: Error) => e),
     simulateRead(server, cfg.kyroos.dualOracleGuard, "validate_price", [
       encodeSep40StellarAsset(cfg.tokens.blendUsdc),
     ]).catch((e: Error) => e),
+    simulateRead(server, cfg.oracles.reflectorExternalCexDex, "decimals", []).catch(() => null),
+    simulateRead(server, cfg.kyroos.redstoneSep40Adapter, "decimals", []).catch(() => null),
+    simulateRead(server, cfg.blendV2.mockOracle, "decimals", []).catch(() => null),
+    simulateRead(server, cfg.blendV2.mockOracle, "lastprice", [
+      encodeSep40StellarAsset(cfg.tokens.xlmSac),
+    ]).catch(() => null),
+    simulateRead(server, cfg.blendV2.mockOracle, "lastprice", [
+      encodeSep40StellarAsset(cfg.tokens.blendUsdc),
+    ]).catch(() => null),
     simulateRead(server, cfg.blendV2.pool, "get_reserve", [
       Address.fromString(cfg.tokens.xlmSac).toScVal(),
     ]),
@@ -464,26 +610,65 @@ export async function fetchLiveTestnetSnapshot(
     simulateRead(server, cfg.blendV2.pool, "get_config", []).catch(() => ({ status: 0 })),
   ]);
 
+  const refDecimals = refDecRaw !== null ? Number(refDecRaw) : null;
+  const secDecimals = secDecRaw !== null ? Number(secDecRaw) : null;
+  const mockDecimals = mockDecRaw !== null ? Number(mockDecRaw) : null;
+  const oracleMaxDevBps = BigInt(
+    (guardCfgRaw as { max_dev_bps?: bigint | number | string } | null)?.max_dev_bps ?? 300n,
+  );
+
+  const [xlmDiag, usdcDiag] = await Promise.all([
+    fetchDiagnosticOraclePair(server, cfg, "XLM", cfg.tokens.xlmSac, refDecimals, secDecimals, nowSecs),
+    fetchDiagnosticOraclePair(server, cfg, "USDC", cfg.tokens.blendUsdc, refDecimals, secDecimals, nowSecs),
+  ]);
+
+  let oracleStatus: OracleStatusKind = "OK";
   let xlmPrice: LiveOraclePair;
   if (xlmPriceRes instanceof Error) {
-    oracleStatus = xlmPriceRes.message.includes("#1105") ? "HALT_DIVERGENCE" : "HALT_STALE";
-    xlmPrice = await fetchFallbackOraclePair(server, cfg, "XLM", cfg.tokens.xlmSac);
+    xlmPrice = xlmDiag;
+    oracleStatus = resolveOracleStatusFromPair(xlmPrice, xlmPriceRes.message);
   } else {
-    xlmPrice = parseOraclePair(xlmPriceRes as Record<string, unknown>);
+    const validated = parseOraclePair(xlmPriceRes as Record<string, unknown>, nowSecs);
+    xlmPrice = {
+      ...validated,
+      pRefSpot14: xlmDiag.pRefSpot14,
+      pSecSpot14: xlmDiag.pSecSpot14,
+      tsRefSpot: xlmDiag.tsRefSpot,
+      tsSecSpot: xlmDiag.tsSecSpot,
+    };
   }
 
   let usdcPrice: LiveOraclePair;
   if (usdcPriceRes instanceof Error) {
+    usdcPrice = usdcDiag;
+    const usdcStatus = resolveOracleStatusFromPair(usdcPrice, usdcPriceRes.message);
     if (oracleStatus === "OK") {
-      oracleStatus = usdcPriceRes.message.includes("#1105") ? "HALT_DIVERGENCE" : "HALT_STALE";
+      oracleStatus = usdcStatus;
+    } else if (usdcStatus === "UNAVAILABLE") {
+      oracleStatus = "UNAVAILABLE";
     }
-    usdcPrice = await fetchFallbackOraclePair(server, cfg, "USDC", cfg.tokens.blendUsdc);
   } else {
-    usdcPrice = parseOraclePair(usdcPriceRes as Record<string, unknown>);
+    const validated = parseOraclePair(usdcPriceRes as Record<string, unknown>, nowSecs);
+    usdcPrice = {
+      ...validated,
+      pRefSpot14: usdcDiag.pRefSpot14,
+      pSecSpot14: usdcDiag.pSecSpot14,
+      tsRefSpot: usdcDiag.tsRefSpot,
+      tsSecSpot: usdcDiag.tsSecSpot,
+    };
   }
 
-  const diff = xlmPrice.pMax14 - xlmPrice.pMin14;
-  const oracleSpreadBps = xlmPrice.pMin14 > 0n ? Number((diff * 10_000n) / xlmPrice.pMin14) : 0;
+  const blendPoolOracleXlm14 = normalizeSep40Tick(blendXlmMockRaw, mockDecimals)?.price14 ?? null;
+  const blendPoolOracleUsdc14 = normalizeSep40Tick(blendUsdcMockRaw, mockDecimals)?.price14 ?? null;
+  const blendPoolOracleSynced =
+    blendPoolOracleXlm14 !== null &&
+    xlmPrice.pMin14 !== null &&
+    checkOracleBand(blendPoolOracleXlm14, xlmPrice.pMin14, 50n);
+
+  const oracleSpreadBps =
+    xlmPrice.pMin14 !== null && xlmPrice.pMax14 !== null && xlmPrice.pMin14 > 0n
+      ? Number(((xlmPrice.pMax14 - xlmPrice.pMin14) * 10_000n) / xlmPrice.pMin14)
+      : null;
   const poolStatus = Number((poolCfgRaw as { status?: number })?.status ?? 0);
   const xlmReserve = parseReserve(cfg.tokens.xlmSac, xlmResRaw as Record<string, unknown>);
   const usdcReserve = parseReserve(cfg.tokens.blendUsdc, usdcResRaw as Record<string, unknown>);
@@ -522,14 +707,18 @@ export async function fetchLiveTestnetSnapshot(
       debtUsdc7 = dTokens > 0n ? mulDivCeil(dTokens, usdcReserve.dRate12, SCALAR_12) : 0n;
 
       if (debtUsdc7 > 0n) {
-        hf7 = computeHealthFactor7(
-          collateralXlm7,
-          xlmPrice.pMin14,
-          xlmReserve.cFactor7,
-          debtUsdc7,
-          usdcPrice.pMax14,
-          usdcReserve.lFactor7,
-        );
+        if (xlmPrice.pMin14 !== null && usdcPrice.pMax14 !== null) {
+          hf7 = computeHealthFactor7(
+            collateralXlm7,
+            xlmPrice.pMin14,
+            xlmReserve.cFactor7,
+            debtUsdc7,
+            usdcPrice.pMax14,
+            usdcReserve.lFactor7,
+          );
+        } else {
+          hf7 = null;
+        }
       } else if (collateralXlm7 > 0n) {
         hf7 = 999_000_000n;
       }
@@ -572,6 +761,10 @@ export async function fetchLiveTestnetSnapshot(
     poolStatus,
     oracleStatus,
     oracleSpreadBps,
+    oracleMaxDevBps,
+    blendPoolOracleXlm14,
+    blendPoolOracleUsdc14,
+    blendPoolOracleSynced,
     xlmPrice,
     usdcPrice,
     xlmReserve,
@@ -587,6 +780,86 @@ export async function fetchLiveTestnetSnapshot(
     policyState,
     fetchedAt: Date.now(),
   };
+}
+
+export async function syncTestnetBlendMockOracle(input: {
+  signerKeypair: Keypair;
+  xlmPrice14: bigint;
+  usdcPrice14: bigint;
+  rpcUrlOverride?: string;
+}): Promise<{ txHash: string; updatedCount: number }> {
+  const cfg = getTestnetConfig();
+  const rpcUrl = input.rpcUrlOverride ?? cfg.sorobanRpc;
+  const server = new rpc.Server(rpcUrl);
+
+  const [decRaw, assetsRaw] = await Promise.all([
+    simulateRead(server, cfg.blendV2.mockOracle, "decimals", []),
+    simulateRead(server, cfg.blendV2.mockOracle, "assets", []),
+  ]);
+  const mockDecimals = Number(decRaw ?? 7);
+  const assets = Array.isArray(assetsRaw) ? assetsRaw : [];
+  if (assets.length === 0) {
+    throw new Error("Blend mockOracle returned empty assets list");
+  }
+
+  const downscale = (p14: bigint): bigint => {
+    if (mockDecimals === 14) return p14;
+    if (mockDecimals < 14) return p14 / 10n ** BigInt(14 - mockDecimals);
+    return p14 * 10n ** BigInt(mockDecimals - 14);
+  };
+
+  const prices: bigint[] = [];
+  for (const a of assets) {
+    const assetVec = Array.isArray(a) ? a : [];
+    const tag = String(assetVec[0] ?? "");
+    const addr = String(assetVec[1] ?? "");
+    if (tag === "Stellar" && addr === cfg.tokens.xlmSac) {
+      prices.push(downscale(input.xlmPrice14));
+    } else if (tag === "Stellar" && addr === cfg.tokens.blendUsdc) {
+      prices.push(downscale(input.usdcPrice14));
+    } else if (tag === "Stellar" && addr) {
+      const existing = await simulateRead(server, cfg.blendV2.mockOracle, "lastprice", [
+        encodeSep40StellarAsset(addr),
+      ]).catch(() => null);
+      const rawP = BigInt((existing as { price?: bigint | string | number } | null)?.price ?? 0n);
+      prices.push(rawP);
+    } else {
+      prices.push(0n);
+    }
+  }
+
+  const contract = new Contract(cfg.blendV2.mockOracle);
+  const account = await server.getAccount(input.signerKeypair.publicKey());
+  const built = new TransactionBuilder(account, {
+    fee: String(Number(BASE_FEE) * 100),
+    networkPassphrase: cfg.networkPassphrase,
+  })
+    .addOperation(
+      contract.call(
+        "set_price_stable",
+        xdr.ScVal.scvVec(prices.map((p) => nativeToScVal(p, { type: "i128" }))),
+      ),
+    )
+    .setTimeout(30)
+    .build();
+  const prepared = await server.prepareTransaction(built);
+  prepared.sign(input.signerKeypair);
+  const sendRes = await server.sendTransaction(prepared);
+  if (sendRes.status === "ERROR") {
+    throw new Error(`mockOracle.set_price_stable rejected: ${sendRes.status}`);
+  }
+  const txHash = sendRes.hash;
+  for (let i = 0; i < 15; i += 1) {
+    const polled = await server.getTransaction(txHash);
+    if (polled.status === "SUCCESS") {
+      return { txHash, updatedCount: prices.length };
+    }
+    if (polled.status === "FAILED") {
+      throw new Error(`mockOracle.set_price_stable failed: ${txHash}`);
+    }
+    await new Promise((r) => setTimeout(r, 1000));
+  }
+  return { txHash, updatedCount: prices.length };
 }
 
 export async function fundViaFriendbot(address: string): Promise<string> {

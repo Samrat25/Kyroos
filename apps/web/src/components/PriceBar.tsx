@@ -1,12 +1,22 @@
-import { checkOracleBand } from "@kyroos/sdk";
+import { type OracleStatusKind } from "@kyroos/sdk";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
 import { Progress } from "@/components/ui/progress";
+import { derivePriceBarState, type PriceBarDerivedState } from "./oracleStatus";
+
+export { derivePriceBarState, type PriceBarDerivedState };
 
 interface Props {
   title: string;
-  pRef14: bigint;
-  pSec14: bigint;
+  pRef14: bigint | null;
+  pSec14: bigint | null;
+  pRefSpot14?: bigint | null;
+  pSecSpot14?: bigint | null;
+  refAgeSecs?: number | null;
+  secAgeSecs?: number | null;
+  blendPoolOracle14?: bigint | null;
+  blendPoolOracleSynced?: boolean;
+  oracleStatus?: OracleStatusKind;
   maxDevBps: bigint;
   bandOkLabel: string;
   bandHaltLabel: string;
@@ -16,15 +26,26 @@ export function PriceBar({
   title,
   pRef14,
   pSec14,
+  pRefSpot14,
+  pSecSpot14,
+  refAgeSecs,
+  secAgeSecs,
+  blendPoolOracle14,
+  blendPoolOracleSynced,
+  oracleStatus,
   maxDevBps,
   bandOkLabel,
   bandHaltLabel,
 }: Props) {
-  const ok = checkOracleBand(pRef14, pSec14, maxDevBps);
-  const diff = pRef14 >= pSec14 ? pRef14 - pSec14 : pSec14 - pRef14;
-  const minP = pRef14 < pSec14 ? pRef14 : pSec14;
-  const devBps = minP > 0n ? Number((diff * 10_000n) / minP) : 9999;
-  const spreadPct = Math.min(100, Math.max(2, (devBps / Math.max(1, Number(maxDevBps))) * 100));
+  const s = derivePriceBarState({
+    pRef14,
+    pSec14,
+    pRefSpot14,
+    pSecSpot14,
+    blendPoolOracle14,
+    oracleStatus,
+    maxDevBps,
+  });
 
   return (
     <Card className="border-border bg-card py-4">
@@ -34,41 +55,70 @@ export function PriceBar({
           <Badge
             variant="outline"
             className={
-              ok
+              s.isOk
                 ? "border-emerald-500/30 bg-emerald-500/10 text-[10px] text-emerald-400"
                 : "border-red-500/30 bg-red-500/10 text-[10px] text-red-400"
             }
           >
-            {ok ? bandOkLabel : bandHaltLabel}
+            {s.isOk ? bandOkLabel : `${s.statusLabel} · ${bandHaltLabel}`}
           </Badge>
         </div>
       </CardHeader>
 
-      <CardContent className="px-4 space-y-3">
+      <CardContent className="space-y-3 px-4">
         <div className="grid grid-cols-2 gap-3">
           <div className="rounded-lg border border-zinc-800 bg-[#141416] p-3">
-            <div className="text-[11px] text-zinc-500">Reflector SEP-40 TWAP</div>
-            <div className="mt-1 text-lg font-semibold text-zinc-100 tabular-nums">
-              ${(Number(pRef14) / 1e14).toFixed(4)}
+            <div className="flex items-center justify-between text-[11px] text-zinc-500">
+              <span>Reflector TWAP</span>
+              <span>{refAgeSecs !== null && refAgeSecs !== undefined ? `${refAgeSecs}s` : "—"}</span>
             </div>
+            <div
+              className={`mt-1 text-lg font-semibold tabular-nums ${
+                s.refDisplay === "Unavailable" ? "text-red-400" : "text-zinc-100"
+              }`}
+            >
+              {s.refDisplay}
+            </div>
+            {s.refSpotDisplay && (
+              <div className="mt-0.5 text-[10px] text-zinc-500 tabular-nums">Spot: {s.refSpotDisplay}</div>
+            )}
           </div>
           <div className="rounded-lg border border-zinc-800 bg-[#141416] p-3">
-            <div className="text-[11px] text-zinc-500">RedStone Adapter</div>
-            <div className="mt-1 text-lg font-semibold text-zinc-100 tabular-nums">
-              ${(Number(pSec14) / 1e14).toFixed(4)}
+            <div className="flex items-center justify-between text-[11px] text-zinc-500">
+              <span>RedStone TWAP</span>
+              <span>{secAgeSecs !== null && secAgeSecs !== undefined ? `${secAgeSecs}s` : "—"}</span>
             </div>
+            <div
+              className={`mt-1 text-lg font-semibold tabular-nums ${
+                s.secDisplay === "Unavailable" ? "text-red-400" : "text-zinc-100"
+              }`}
+            >
+              {s.secDisplay}
+            </div>
+            {s.secSpotDisplay && (
+              <div className="mt-0.5 text-[10px] text-zinc-500 tabular-nums">Spot: {s.secSpotDisplay}</div>
+            )}
           </div>
         </div>
 
+        <div className="flex items-center justify-between rounded-lg border border-zinc-800 bg-[#141416] px-3 py-2 text-xs">
+          <span className="text-zinc-400">
+            {blendPoolOracleSynced ? "Testnet pool oracle (synced)" : "Blend pool oracle (Testnet mock)"}
+          </span>
+          <strong className={`tabular-nums ${blendPoolOracleSynced ? "text-emerald-400" : "text-amber-400"}`}>
+            {s.blendDisplay}
+          </strong>
+        </div>
+
         <Progress
-          value={spreadPct}
-          className={`h-1.5 bg-zinc-800 ${ok ? "[&_[data-slot=progress-indicator]]:bg-emerald-500" : "[&_[data-slot=progress-indicator]]:bg-red-500"}`}
+          value={s.spreadPct}
+          className={`h-1.5 bg-zinc-800 ${s.isOk ? "[&_[data-slot=progress-indicator]]:bg-emerald-500" : "[&_[data-slot=progress-indicator]]:bg-red-500"}`}
         />
       </CardContent>
 
       <CardFooter className="flex items-center justify-between px-4 text-xs text-zinc-400">
         <span>
-          Spread: <strong className="text-zinc-200">{devBps} bps</strong>
+          Spread: <strong className="text-zinc-200">{s.devBps !== null ? `${s.devBps} bps` : "Unavailable"}</strong>
         </span>
         <span>
           Max Guard Band: <strong className="text-zinc-200">{maxDevBps.toString()} bps</strong>

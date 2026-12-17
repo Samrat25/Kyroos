@@ -159,7 +159,7 @@ export function App() {
     setTimeout(() => setCopiedId(null), 1500);
   };
 
-  const xlmUsdNum = snapshot ? Number(snapshot.xlmPrice.pMin14) / 1e14 : 0.12;
+  const xlmUsdNum = snapshot?.xlmPrice.pMin14 ? Number(snapshot.xlmPrice.pMin14) / 1e14 : 0;
 
   const mobileTabs: Array<{ id: NavView; label: string; icon: typeof Shield }> = [
     { id: "shield", label: t.tabShield, icon: Shield },

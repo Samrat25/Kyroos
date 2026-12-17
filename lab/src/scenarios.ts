@@ -240,5 +240,59 @@ export function runAllLabScenarios(): ScenarioResult[] {
     });
   }
 
+  // Scenario H: Fast Crash (TWAP Lags Spot) -> guard halts, alert fires, zero funds move
+  {
+    const db = new KeeperDb(":memory:");
+    const fastCrash = evaluateVaultDecisions(
+      [
+        {
+          smartAccount: "CFASTCRASH",
+          hf7: 10_900_000n,
+          triggerHf7: 11_500_000n,
+          warnMargin7: 500_000n,
+          lastActionLedger: 0,
+          cooldownLedgers: 12,
+          paused: false,
+          estSwapCostBps: 50n,
+          maxCostBps: 200n,
+        },
+      ],
+      {
+        pRef14: 12_000_000_000_000n, // TWAP still near $0.1200
+        tsRef: 1000,
+        pSec14: 12_050_000_000_000n, // TWAP inside 300 bps
+        tsSec: 1000,
+        nowSecs: 1010,
+        maxAgeSecs: 600,
+        maxDevBps: 300n,
+        pRefSpot14: 12_000_000_000_000n, // lagging spot
+        pSecSpot14: 10_200_000_000_000n, // fast spot crash (-15%, 1764 bps > 600 bps spot band)
+        maxSpotDevBps: 600n,
+      },
+      400,
+    );
+    assert.equal(fastCrash[0]!.nextState, "PAUSED_ORACLE_HALT");
+    assert.equal(fastCrash[0]!.reason, "OracleDivergence");
+    assert.equal(fastCrash[0]!.shouldAct, false);
+    db.appendEvent({
+      actionId: fastCrash[0]!.actionId,
+      smartAccount: "CFASTCRASH",
+      ledger: 400,
+      kind: "PAUSED_ORACLE_HALT",
+      detail: `Oracle halt alert (${fastCrash[0]!.reason}): TWAP lagged fast spot crash; zero funds moved`,
+      createdAt: Date.now(),
+    });
+    const evts = db.getRecentEvents(5);
+    assert.equal(evts.length, 1);
+    assert.equal(evts[0]!.kind, "PAUSED_ORACLE_HALT");
+    db.close();
+    results.push({
+      id: "H",
+      name: "Fast Crash (TWAP Lags Spot)",
+      passed: true,
+      summary: "Spot-vs-spot guard halted (PAUSED_ORACLE_HALT), alert logged, zero funds moved",
+    });
+  }
+
   return results;
 }

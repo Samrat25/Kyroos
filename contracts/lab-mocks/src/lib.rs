@@ -105,6 +105,7 @@ pub struct RedStonePriceData {
 #[contracttype]
 enum RedStoneKey {
     Feed(soroban_sdk::String),
+    History(soroban_sdk::String),
 }
 
 #[contract]
@@ -120,7 +121,32 @@ impl MockRedStoneMultiFeed {
         };
         e.storage()
             .persistent()
-            .set(&RedStoneKey::Feed(feed_id), &data);
+            .set(&RedStoneKey::Feed(feed_id.clone()), &data);
+
+        let mut hist = Vec::new(&e);
+        for i in 0..6u64 {
+            let offset_ms = (5 - i) * 300_000;
+            let t = ts_ms.saturating_sub(offset_ms);
+            hist.push_back(RedStonePriceData {
+                package_timestamp: t,
+                price: U256::from_u128(&e, price_8),
+                write_timestamp: t,
+            });
+        }
+        e.storage()
+            .persistent()
+            .set(&RedStoneKey::History(feed_id), &hist);
+    }
+
+    pub fn set_feed_history(e: Env, feed_id: soroban_sdk::String, ticks: Vec<RedStonePriceData>) {
+        if let Some(last) = ticks.last() {
+            e.storage()
+                .persistent()
+                .set(&RedStoneKey::Feed(feed_id.clone()), &last);
+        }
+        e.storage()
+            .persistent()
+            .set(&RedStoneKey::History(feed_id), &ticks);
     }
 
     pub fn read_price_data_for_feed(e: Env, feed_id: soroban_sdk::String) -> RedStonePriceData {
@@ -133,8 +159,24 @@ impl MockRedStoneMultiFeed {
     pub fn read_price_history(
         e: Env,
         feed_id: soroban_sdk::String,
-        _limit: u32,
+        limit: u32,
     ) -> Vec<RedStonePriceData> {
+        if limit == 0 {
+            return Vec::new(&e);
+        }
+        if let Some(hist) = e
+            .storage()
+            .persistent()
+            .get::<RedStoneKey, Vec<RedStonePriceData>>(&RedStoneKey::History(feed_id.clone()))
+        {
+            let n = hist.len();
+            let take = limit.min(n);
+            let mut out = Vec::new(&e);
+            for i in (n - take)..n {
+                out.push_back(hist.get_unchecked(i));
+            }
+            return out;
+        }
         let mut out = Vec::new(&e);
         if let Some(d) = e.storage().persistent().get(&RedStoneKey::Feed(feed_id)) {
             out.push_back(d);

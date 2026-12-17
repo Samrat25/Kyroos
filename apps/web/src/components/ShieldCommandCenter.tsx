@@ -70,8 +70,9 @@ export function ShieldCommandCenter({
   const targetHf7 = policy?.targetHf7 ?? 13_000_000n;
 
   const metrics = useMemo(() => {
-    const xlmP = snapshot?.xlmPrice.pMin14 ?? 12_000_000_000_000n;
-    const usdcP = snapshot?.usdcPrice.pMax14 ?? 100_000_000_000_000n;
+    const xlmP = snapshot?.xlmPrice.pMin14 ?? null;
+    const usdcP = snapshot?.usdcPrice.pMax14 ?? null;
+    if (xlmP === null || usdcP === null || xlmP <= 0n || usdcP <= 0n) return null;
     return computePositionThresholds({
       collateralXlm7: snapshot?.collateralXlm7 ?? 0n,
       debtUsdc7: snapshot?.debtUsdc7 ?? 0n,
@@ -85,12 +86,15 @@ export function ShieldCommandCenter({
 
   const stage1Needed7 = useMemo(() => {
     if (!snapshot || snapshot.debtUsdc7 <= 0n) return 0n;
+    const xlmP = snapshot.xlmPrice.pMin14;
+    const usdcP = snapshot.usdcPrice.pMax14;
+    if (xlmP === null || usdcP === null) return null;
     return computeStage1Repay(
       snapshot.collateralXlm7,
-      snapshot.xlmPrice.pMin14,
+      xlmP,
       snapshot.xlmReserve.cFactor7,
       snapshot.debtUsdc7,
-      snapshot.usdcPrice.pMax14,
+      usdcP,
       snapshot.usdcReserve.lFactor7,
       targetHf7,
       snapshot.walletUsdcBalance7 > 0n ? snapshot.walletUsdcBalance7 : snapshot.debtUsdc7,
@@ -167,7 +171,7 @@ export function ShieldCommandCenter({
   const bufferUsedUsd = recentEvents
     .filter((e) => e.kind === "PROTECTED" && (!activeAddr || e.smartAccount === activeAddr))
     .reduce((acc, e) => acc + Number(e.stage1Repaid7 ?? 0n) / 1e7, 0);
-  const avoidedPenaltyUsd = (hasDebt ? metrics.debtUsd * 0.05 : 0) + bufferUsedUsd * 0.05;
+  const avoidedPenaltyUsd = (hasDebt && metrics ? metrics.debtUsd * 0.05 : 0) + bufferUsedUsd * 0.05;
 
   return (
     <div className="space-y-4">
@@ -175,11 +179,13 @@ export function ShieldCommandCenter({
       {snapshot && snapshot.oracleStatus !== "OK" && (
         <Alert className="border-red-500/40 bg-red-500/10 text-zinc-100">
           <ShieldAlert className="size-4 text-red-400" />
-          <AlertTitle className="text-red-300">Oracle Disagreement / Stale Halt</AlertTitle>
+          <AlertTitle className="text-red-300">
+            {snapshot.oracleStatus === "UNAVAILABLE" ? "Oracle Feed Unavailable — Halted" : "Oracle Disagreement / Stale Halt"}
+          </AlertTitle>
           <AlertDescription className="text-xs text-zinc-300">
-            Reflector (${(Number(snapshot.xlmPrice.pRef14) / 1e14).toFixed(4)}) vs RedStone ($
-            {(Number(snapshot.xlmPrice.pSec14) / 1e14).toFixed(4)}, spread {snapshot.oracleSpreadBps} bps). Auto-shield
-            paused to block fake-price triggers; manual Repay &amp; Exit remain unlocked.
+            Reflector ({snapshot.xlmPrice.pRef14 ? `$${(Number(snapshot.xlmPrice.pRef14) / 1e14).toFixed(4)}` : "Unavailable"}) vs RedStone (
+            {snapshot.xlmPrice.pSec14 ? `$${(Number(snapshot.xlmPrice.pSec14) / 1e14).toFixed(4)}` : "Unavailable"}, spread{" "}
+            {snapshot.oracleSpreadBps !== null ? `${snapshot.oracleSpreadBps} bps` : "—"}). Auto-shield paused; manual Repay &amp; Exit remain unlocked.
           </AlertDescription>
         </Alert>
       )}
@@ -344,7 +350,7 @@ export function ShieldCommandCenter({
               <div>
                 <div className="text-[11px] text-zinc-500">{t.dropToRescue}</div>
                 <div className="mt-0.5 text-lg font-semibold text-amber-400 tabular-nums">
-                  {!hasDebt
+                  {!hasDebt || !metrics
                     ? "—"
                     : hf7 <= triggerHf7
                       ? "0.0% (Triggered)"
@@ -354,7 +360,7 @@ export function ShieldCommandCenter({
               <div>
                 <div className="text-[11px] text-zinc-500">{t.dropToLiquidation}</div>
                 <div className="mt-0.5 text-lg font-semibold text-red-400 tabular-nums">
-                  {!hasDebt
+                  {!hasDebt || !metrics
                     ? "—"
                     : hf7 <= 10_000_000n
                       ? "0.0% (In Rescue Zone)"
@@ -385,7 +391,7 @@ export function ShieldCommandCenter({
               <div className="p-2.5">
                 <div className="text-[11px] text-zinc-500">Net Equity</div>
                 <div className="mt-0.5 text-sm font-semibold text-zinc-100 tabular-nums">
-                  ${metrics.netEquityUsd.toFixed(2)}
+                  {metrics ? `$${metrics.netEquityUsd.toFixed(2)}` : hasDebt ? "Unavailable" : "$0.00"}
                 </div>
               </div>
               <div className="p-2.5">
@@ -414,9 +420,16 @@ export function ShieldCommandCenter({
         <div className="flex flex-col gap-4">
           <PriceBar
             title={t.oracleBarTitle}
-            pRef14={snapshot?.xlmPrice.pRef14 ?? 12_000_000_000_000n}
-            pSec14={snapshot?.xlmPrice.pSec14 ?? 12_000_000_000_000n}
-            maxDevBps={300n}
+            pRef14={snapshot?.xlmPrice.pRef14 ?? null}
+            pSec14={snapshot?.xlmPrice.pSec14 ?? null}
+            pRefSpot14={snapshot?.xlmPrice.pRefSpot14 ?? null}
+            pSecSpot14={snapshot?.xlmPrice.pSecSpot14 ?? null}
+            refAgeSecs={snapshot?.xlmPrice.refAgeSecs ?? null}
+            secAgeSecs={snapshot?.xlmPrice.secAgeSecs ?? null}
+            blendPoolOracle14={snapshot?.blendPoolOracleXlm14 ?? null}
+            blendPoolOracleSynced={snapshot?.blendPoolOracleSynced ?? false}
+            oracleStatus={snapshot?.oracleStatus ?? "UNAVAILABLE"}
+            maxDevBps={snapshot?.oracleMaxDevBps ?? 300n}
             bandOkLabel={t.bandOk}
             bandHaltLabel={t.bandHalted}
           />
@@ -457,7 +470,10 @@ export function ShieldCommandCenter({
 
             <CardFooter className="flex flex-wrap items-center justify-between gap-2 px-4 pt-1 text-xs text-zinc-400">
               <span>
-                Next Stage 1 estimate: <strong className="text-zinc-200">${formatFixed7(stage1Needed7, 2)} USDC</strong>
+                Next Stage 1 estimate:{" "}
+                <strong className="text-zinc-200">
+                  {stage1Needed7 !== null ? `$${formatFixed7(stage1Needed7, 2)} USDC` : "Unavailable"}
+                </strong>
               </span>
               <span className="text-zinc-500">
                 Liq Risk: ${avoidedPenaltyUsd.toFixed(2)} · Used: ${bufferUsedUsd.toFixed(2)}

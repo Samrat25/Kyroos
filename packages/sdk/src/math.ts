@@ -135,6 +135,34 @@ export function computeStage2Swap(
   return { sellColU, minOutU, expectedOutU };
 }
 
+export function normalizePrice(raw: bigint | number | string, decimals: number): bigint {
+  if (!Number.isInteger(decimals) || decimals < 0 || decimals > 30) {
+    throw new RangeError(`normalizePrice invalid decimals: ${decimals}`);
+  }
+  const value = BigInt(raw);
+  if (value <= 0n) {
+    throw new RangeError("normalizePrice requires positive raw price");
+  }
+  if (decimals === 14) return value;
+  if (decimals < 14) {
+    return value * 10n ** BigInt(14 - decimals);
+  }
+  const scaled = value / 10n ** BigInt(decimals - 14);
+  if (scaled <= 0n) {
+    throw new RangeError("normalizePrice scaled to zero");
+  }
+  return scaled;
+}
+
+export function normalizeTimestamp(ts: bigint | number | string): number {
+  const value = BigInt(ts);
+  if (value < 0n) {
+    throw new RangeError("normalizeTimestamp requires non-negative timestamp");
+  }
+  if (value === 0n) return 0;
+  return value > 10_000_000_000n ? Number(value / 1000n) : Number(value);
+}
+
 export function checkOracleBand(pA: bigint, pB: bigint, maxDevBps: bigint): boolean {
   if (pA <= 0n || pB <= 0n || maxDevBps < 0n) return false;
   const diff = pA >= pB ? pA - pB : pB - pA;

@@ -71,6 +71,28 @@ test("State machine enforces oracle halt, thin pool refusal, 400M CPU cap, and c
   assert.equal(halted[0]!.nextState, "PAUSED_ORACLE_HALT");
   assert.equal(halted[0]!.shouldAct, false);
 
+  // Missing oracle source -> PAUSED_ORACLE_HALT with OracleUnavailable (never OK)
+  const unavail = evaluateVaultDecisions(
+    [
+      {
+        smartAccount: "CACCOUNT_MISSING",
+        hf7: 10_500_000n,
+        triggerHf7: 11_500_000n,
+        warnMargin7: 500_000n,
+        lastActionLedger: 0,
+        cooldownLedgers: 12,
+        paused: false,
+        estSwapCostBps: 50n,
+        maxCostBps: 200n,
+      },
+    ],
+    { ...baseOracle, pSec14: null, tsSec: null },
+    500,
+  );
+  assert.equal(unavail[0]!.nextState, "PAUSED_ORACLE_HALT");
+  assert.equal(unavail[0]!.reason, "OracleUnavailable");
+  assert.equal(unavail[0]!.shouldAct, false);
+
   // Thin pool refusal + 400M CPU cap + max 2 per ledger
   const d = evaluateVaultDecisions(
     [

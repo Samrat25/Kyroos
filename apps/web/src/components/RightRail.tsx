@@ -53,22 +53,32 @@ export function RightRail({ snapshot, recentEvents, keeperOnline, keeperRoundMs 
   const oracleRows = [
     {
       label: "Oracle Gate",
-      value: snapshot?.oracleStatus ?? "SYNCING",
-      tone: snapshot?.oracleStatus === "OK" ? "text-emerald-400" : "text-amber-400",
+      value: snapshot?.oracleStatus ?? "UNAVAILABLE",
+      tone: snapshot?.oracleStatus === "OK" ? "text-emerald-400" : "text-red-400",
     },
     {
       label: "Reflector TWAP",
-      value: `$${snapshot ? (Number(snapshot.xlmPrice.pRef14) / 1e14).toFixed(4) : "0.1200"}`,
-      tone: "text-zinc-100",
+      value: snapshot?.xlmPrice.pRef14 ? `$${(Number(snapshot.xlmPrice.pRef14) / 1e14).toFixed(4)}` : "Unavailable",
+      tone: snapshot?.xlmPrice.pRef14 ? "text-zinc-100" : "text-red-400",
     },
     {
-      label: "RedStone SEP-40",
-      value: `$${snapshot ? (Number(snapshot.xlmPrice.pSec14) / 1e14).toFixed(4) : "0.1200"}`,
-      tone: "text-zinc-100",
+      label: "RedStone TWAP",
+      value: snapshot?.xlmPrice.pSec14 ? `$${(Number(snapshot.xlmPrice.pSec14) / 1e14).toFixed(4)}` : "Unavailable",
+      tone: snapshot?.xlmPrice.pSec14 ? "text-zinc-100" : "text-red-400",
+    },
+    {
+      label: snapshot?.blendPoolOracleSynced ? "Testnet pool oracle (synced)" : "Blend Pool Oracle",
+      value: snapshot?.blendPoolOracleXlm14
+        ? `$${(Number(snapshot.blendPoolOracleXlm14) / 1e14).toFixed(4)}`
+        : "Unavailable",
+      tone: snapshot?.blendPoolOracleSynced ? "text-emerald-400" : "text-amber-400",
     },
     {
       label: "Spread",
-      value: `${snapshot?.oracleSpreadBps ?? 0} bps`,
+      value:
+        snapshot?.oracleSpreadBps !== null && snapshot?.oracleSpreadBps !== undefined
+          ? `${snapshot.oracleSpreadBps} bps`
+          : "—",
       tone: "text-zinc-100",
     },
     {

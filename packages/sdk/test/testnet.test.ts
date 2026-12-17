@@ -13,7 +13,10 @@ import {
   estimateContractCallFeeXlm7,
   extractUncompressedP256FromSpki,
   getTestnetConfig,
+  normalizePrice,
+  normalizeTimestamp,
   predictCustomContractId,
+  resolveOracleStatusFromPair,
   simulateProtectPermissionlessClient,
   buildDepositAssetToSmartAccountXdr,
   buildRestoreFootprintXdr,
@@ -162,5 +165,37 @@ test("SDK exposes static client protect sim, fee estimator, asset deposit, and a
       amount7: 0n,
     }),
     /positive/i,
+  );
+});
+
+test("normalizePrice rescales decimals using exact BigInt math and rejects invalid inputs", () => {
+  assert.equal(normalizePrice(11_804_634n, 8), 11_804_634_000_000n);
+  assert.equal(normalizePrice(11_814_481_928_284n, 14), 11_814_481_928_284n);
+  assert.equal(normalizePrice(4_200_000n, 7), 42_000_000_000_000n);
+  assert.equal(normalizePrice("1000000000000000000", 18), 100_000_000_000_000n);
+  assert.throws(() => normalizePrice(0n, 8));
+  assert.throws(() => normalizePrice(-1n, 8));
+  assert.throws(() => normalizePrice(100n, -1));
+});
+
+test("normalizeTimestamp handles seconds and milliseconds consistently", () => {
+  assert.equal(normalizeTimestamp(1_797_491_200n), 1_797_491_200);
+  assert.equal(normalizeTimestamp(1_797_491_200_000n), 1_797_491_200);
+  assert.equal(normalizeTimestamp("1797488940000"), 1_797_488_940);
+  assert.equal(normalizeTimestamp(0n), 0);
+  assert.throws(() => normalizeTimestamp(-5));
+});
+
+test("missing oracle source returns UNAVAILABLE status and never OK", () => {
+  assert.equal(resolveOracleStatusFromPair({ pRef14: null, pSec14: 11_800_000_000_000n }), "UNAVAILABLE");
+  assert.equal(resolveOracleStatusFromPair({ pRef14: 11_800_000_000_000n, pSec14: null }), "UNAVAILABLE");
+  assert.equal(resolveOracleStatusFromPair({ pRef14: null, pSec14: null }), "UNAVAILABLE");
+  assert.equal(
+    resolveOracleStatusFromPair({ pRef14: 11_800_000_000_000n, pSec14: 11_800_000_000_000n }, "Error(Contract, #1105)"),
+    "HALT_DIVERGENCE",
+  );
+  assert.equal(
+    resolveOracleStatusFromPair({ pRef14: 11_800_000_000_000n, pSec14: 11_800_000_000_000n }),
+    "OK",
   );
 });

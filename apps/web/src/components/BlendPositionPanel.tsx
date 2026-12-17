@@ -43,10 +43,12 @@ function formatBorrowInput7(amount7: bigint): string {
 }
 
 function computeMaxAdditionalBorrow7(snapshot: LiveTestnetSnapshot, addCol7: bigint, targetHf7: bigint): bigint {
-  if (snapshot.xlmPrice.pMin14 <= 0n || snapshot.usdcPrice.pMax14 <= 0n) return 0n;
+  const xlmP = snapshot.xlmPrice.pMin14;
+  const usdcP = snapshot.usdcPrice.pMax14;
+  if (xlmP === null || usdcP === null || xlmP <= 0n || usdcP <= 0n) return 0n;
   const totalCol7 = snapshot.collateralXlm7 + addCol7;
-  const num = totalCol7 * snapshot.xlmPrice.pMin14 * snapshot.xlmReserve.cFactor7 * snapshot.usdcReserve.lFactor7;
-  const den = snapshot.usdcPrice.pMax14 * 10_000_000n * targetHf7;
+  const num = totalCol7 * xlmP * snapshot.xlmReserve.cFactor7 * snapshot.usdcReserve.lFactor7;
+  const den = usdcP * 10_000_000n * targetHf7;
   if (den <= 0n) return 0n;
   const maxTotalDebt7 = num / den;
   const additional7 = maxTotalDebt7 > snapshot.debtUsdc7 ? maxTotalDebt7 - snapshot.debtUsdc7 : 0n;
@@ -93,12 +95,15 @@ export function BlendPositionPanel({
     const totalCol7 = snapshot.collateralXlm7 + addCol7;
     const totalDebt7 = snapshot.debtUsdc7 + addDebt7;
     if (totalDebt7 <= 0n) return null;
+    const xlmP = snapshot.xlmPrice.pMin14;
+    const usdcP = snapshot.usdcPrice.pMax14;
+    if (xlmP === null || usdcP === null) return null;
     return computeHealthFactor7(
       totalCol7,
-      snapshot.xlmPrice.pMin14,
+      xlmP,
       snapshot.xlmReserve.cFactor7,
       totalDebt7,
-      snapshot.usdcPrice.pMax14,
+      usdcP,
       snapshot.usdcReserve.lFactor7,
     );
   }, [snapshot, supplyXlm, borrowUsdc]);
@@ -107,6 +112,9 @@ export function BlendPositionPanel({
   const RECOMMENDED_HF7 = 15_000_000n;
   const addCol7 = parseFixed7(supplyXlm);
   const parsedBorrow7 = parseFixed7(borrowUsdc);
+  const oracleUnavailableForBorrow =
+    parsedBorrow7 > 0n &&
+    (!snapshot || snapshot.xlmPrice.pMin14 === null || snapshot.usdcPrice.pMax14 === null);
   const borrowBelowMinHf = parsedBorrow7 > 0n && previewHf7 !== null && previewHf7 < MIN_INITIAL_HF7;
 
   const recommendedBorrow7 = useMemo(
@@ -119,7 +127,7 @@ export function BlendPositionPanel({
   );
 
   const applyPreset = (mode: "safe" | "trigger") => {
-    if (!snapshot) return;
+    if (!snapshot || snapshot.xlmPrice.pMin14 === null || snapshot.usdcPrice.pMax14 === null) return;
     const priceNum = Number(snapshot.xlmPrice.pMin14) / 1e14;
     const usdcPriceNum = Number(snapshot.usdcPrice.pMax14) / 1e14 || 1;
     const cFactor = Number(snapshot.xlmReserve.cFactor7) / 1e7 || 0.9;
@@ -136,6 +144,10 @@ export function BlendPositionPanel({
     const col7 = parseFixed7(supplyXlm);
     const debt7 = parseFixed7(borrowUsdc);
     if (col7 <= 0n && debt7 <= 0n) return;
+    if (oracleUnavailableForBorrow) {
+      setErrorMsg("Borrow blocked: Dual-oracle price feeds are currently unavailable. Wait for live Reflector/RedStone telemetry.");
+      return;
+    }
     if (debt7 > 0n && previewHf7 !== null && previewHf7 < MIN_INITIAL_HF7) {
       setErrorMsg(
         `Borrow blocked: Projected Safety Score (${formatFixed7(previewHf7, 2)}) under live Reflector/RedStone prices must be at least 1.05 to avoid Blend Testnet mock-oracle mismatches.`,
@@ -593,9 +605,22 @@ export function BlendPositionPanel({
                     : "border-emerald-500/30 bg-emerald-500/10 text-emerald-400"
               }
             >
-              {previewHf7 !== null ? formatFixed7(previewHf7, 2) : "No Debt (∞)"}
+              {previewHf7 !== null
+                ? formatFixed7(previewHf7, 2)
+                : oracleUnavailableForBorrow
+                  ? "Unavailable"
+                  : "No Debt (∞)"}
             </Badge>
           </div>
+
+          {oracleUnavailableForBorrow && (
+            <Alert className="border-red-500/40 bg-red-500/10 py-2.5 text-zinc-100">
+              <ShieldAlert className="size-4 text-red-400" />
+              <AlertDescription className="text-xs text-red-300">
+                Borrow blocked: Oracle price feeds are unavailable. Borrowing is disabled until Reflector and RedStone return live prices.
+              </AlertDescription>
+            </Alert>
+          )}
 
           {borrowBelowMinHf && previewHf7 !== null && (
             <Alert className="border-red-500/40 bg-red-500/10 py-2.5 text-zinc-100">
@@ -613,7 +638,7 @@ export function BlendPositionPanel({
           <Button
             className="w-full bg-zinc-100 text-zinc-950 hover:bg-zinc-200"
             onClick={handleOpenPosition}
-            disabled={!session || borrowBelowMinHf}
+            disabled={!session || borrowBelowMinHf || oracleUnavailableForBorrow}
           >
             Preview &amp; Open Protected Position
           </Button>

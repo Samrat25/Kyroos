@@ -108,13 +108,16 @@ export function ArmShieldCard({
   const errors = useMemo(() => validatePolicyDraft(draft), [draft]);
 
   const safetyGate = useMemo(() => {
+    const xlmP = snapshot?.xlmPrice.pMin14 ?? null;
+    const usdcP = snapshot?.usdcPrice.pMax14 ?? null;
+    if (xlmP === null || usdcP === null || xlmP <= 0n || usdcP <= 0n) return null;
     const cFactor7 = snapshot?.xlmReserve.cFactor7 ?? 9_000_000n;
     const lFactor7 = snapshot?.usdcReserve.lFactor7 ?? 9_500_000n;
     return computePositionThresholds({
       collateralXlm7: snapshot?.collateralXlm7 ?? 0n,
       debtUsdc7: snapshot?.debtUsdc7 ?? 0n,
-      xlmPrice14: snapshot?.xlmPrice.pMin14 ?? 12_000_000_000_000n,
-      usdcPrice14: snapshot?.usdcPrice.pMax14 ?? 100_000_000_000_000n,
+      xlmPrice14: xlmP,
+      usdcPrice14: usdcP,
       cFactor7,
       lFactor7,
       triggerHf7: draft.triggerHf7,
@@ -294,10 +297,12 @@ export function ArmShieldCard({
               <strong className="text-zinc-200">Blend Live Safety Gate:</strong> c_factor{" "}
               {snapshot ? (Number(snapshot.xlmReserve.cFactor7) / 1e7).toFixed(2) : "0.90"} &times; l_factor{" "}
               {snapshot ? (Number(snapshot.usdcReserve.lFactor7) / 1e7).toFixed(2) : "0.95"} &rarr;{" "}
-              <strong className="text-zinc-100">{safetyGate.maxSafeLtvPct.toFixed(1)}% Max LTV</strong>
+              <strong className="text-zinc-100">
+                {safetyGate ? `${safetyGate.maxSafeLtvPct.toFixed(1)}% Max LTV` : "Unavailable"}
+              </strong>
             </span>
             <Badge variant="outline" className="border-zinc-700 bg-zinc-900 text-[11px] text-zinc-200">
-              Safe Leverage at {triggerHf} HF: {safetyGate.maxSafeLeverageX.toFixed(2)}x
+              Safe Leverage at {triggerHf} HF: {safetyGate ? `${safetyGate.maxSafeLeverageX.toFixed(2)}x` : "—"}
             </Badge>
           </div>
 

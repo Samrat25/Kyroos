@@ -2,6 +2,7 @@ import { pathToFileURL } from "node:url";
 import {
   fetchLiveTestnetSnapshot,
   getTestnetConfig,
+  syncTestnetBlendMockOracle,
   type LiveTestnetSnapshot,
 } from "@kyroos/sdk";
 import { KeeperDb } from "./db.js";
@@ -58,16 +59,18 @@ async function main() {
     executionEnabled: Boolean(keeperKeypair && !dryRun),
     watchedCount: db.getWatchedAccounts().length,
     contracts: { ...cfg.kyroos },
-    xlmPrice: { reflectorUsd: "0.0000", redstoneUsd: "0.0000", divergenceBps: 0 },
+    xlmPrice: { reflectorUsd: null, redstoneUsd: null, divergenceBps: null, status: "UNAVAILABLE" },
   };
 
   let lastOracle: LiveOracleRead = {
-    xlmRedstone14: 12_000_000_000_000n,
-    xlmReflector14: 12_000_000_000_000n,
-    usdcRedstone14: 100_000_000_000_000n,
-    redstoneTsSecs: Math.floor(Date.now() / 1000),
-    reflectorTsSecs: Math.floor(Date.now() / 1000),
-    source: "fallback",
+    xlmRedstone14: null,
+    xlmReflector14: null,
+    usdcRedstone14: null,
+    usdcReflector14: null,
+    redstoneTsSecs: null,
+    reflectorTsSecs: null,
+    status: "UNAVAILABLE",
+    source: "unavailable",
   };
 
   let feedServer: KeeperFeedServer;
@@ -170,26 +173,68 @@ async function main() {
       let baseSnap: LiveTestnetSnapshot | null = null;
       try {
         baseSnap = await fetchLiveTestnetSnapshot(null, provider.url);
+        const ok = baseSnap.xlmPrice.pRef14 !== null && baseSnap.xlmPrice.pSec14 !== null;
         lastOracle = {
           xlmReflector14: baseSnap.xlmPrice.pRef14,
           xlmRedstone14: baseSnap.xlmPrice.pSec14,
+          usdcReflector14: baseSnap.usdcPrice.pRef14,
           usdcRedstone14: baseSnap.usdcPrice.pSec14,
-          reflectorTsSecs: Number(baseSnap.xlmPrice.tsRef),
-          redstoneTsSecs: Number(baseSnap.xlmPrice.tsSec),
-          source: "live-testnet-rpc",
+          reflectorTsSecs: baseSnap.xlmPrice.tsRef !== null ? Number(baseSnap.xlmPrice.tsRef) : null,
+          redstoneTsSecs: baseSnap.xlmPrice.tsSec !== null ? Number(baseSnap.xlmPrice.tsSec) : null,
+          status: ok ? "OK" : "UNAVAILABLE",
+          source: ok ? "live-testnet-rpc" : "unavailable",
         };
       } catch {
         try {
           lastOracle = await fetchLiveTestnetOraclePrices(provider.url);
         } catch {
-          // Retain last known verified price
+          lastOracle = {
+            xlmRedstone14: null,
+            xlmReflector14: null,
+            usdcRedstone14: null,
+            usdcReflector14: null,
+            redstoneTsSecs: null,
+            reflectorTsSecs: null,
+            status: "UNAVAILABLE",
+            source: "unavailable",
+          };
+        }
+      }
+
+      if (
+        process.env.KEEPER_SYNC_MOCK_ORACLE === "true" &&
+        keeperKeypair &&
+        baseSnap?.oracleStatus === "OK" &&
+        !baseSnap.blendPoolOracleSynced &&
+        baseSnap.xlmPrice.pMin14 !== null &&
+        baseSnap.usdcPrice.pMin14 !== null
+      ) {
+        try {
+          const syncRes = await syncTestnetBlendMockOracle({
+            signerKeypair: keeperKeypair,
+            xlmPrice14: baseSnap.xlmPrice.pMin14,
+            usdcPrice14: baseSnap.usdcPrice.pMin14,
+            rpcUrlOverride: provider.url,
+          });
+          console.log(`[kyroos-keeper] Testnet Blend mockOracle synced to p_min tx=${syncRes.txHash}`);
+        } catch (syncErr) {
+          console.warn(
+            "[kyroos-keeper] mockOracle sync skipped:",
+            syncErr instanceof Error ? syncErr.message : String(syncErr),
+          );
         }
       }
 
       status.xlmPrice = {
-        reflectorUsd: (Number(lastOracle.xlmReflector14) / 1e14).toFixed(4),
-        redstoneUsd: (Number(lastOracle.xlmRedstone14) / 1e14).toFixed(4),
-        divergenceBps: oracleDivergenceBps(lastOracle.xlmReflector14, lastOracle.xlmRedstone14),
+        reflectorUsd:
+          lastOracle.xlmReflector14 !== null ? (Number(lastOracle.xlmReflector14) / 1e14).toFixed(4) : null,
+        redstoneUsd:
+          lastOracle.xlmRedstone14 !== null ? (Number(lastOracle.xlmRedstone14) / 1e14).toFixed(4) : null,
+        divergenceBps:
+          lastOracle.xlmReflector14 !== null && lastOracle.xlmRedstone14 !== null
+            ? oracleDivergenceBps(lastOracle.xlmReflector14, lastOracle.xlmRedstone14)
+            : null,
+        status: lastOracle.status,
       };
 
       const watched = db.getWatchedAccounts();
@@ -211,8 +256,8 @@ async function main() {
               ledger: latestLedger,
               hf7: "999000000",
               state: "WATCH",
-              pRef14: lastOracle.xlmReflector14.toString(),
-              pSec14: lastOracle.xlmRedstone14.toString(),
+              pRef14: (lastOracle.xlmReflector14 ?? 0n).toString(),
+              pSec14: (lastOracle.xlmRedstone14 ?? 0n).toString(),
               timestamp: Date.now(),
             });
             continue;
@@ -255,8 +300,8 @@ async function main() {
           ledger: latestLedger,
           hf7: (inp?.hf7 ?? 0n).toString(),
           state: dec.nextState,
-          pRef14: lastOracle.xlmReflector14.toString(),
-          pSec14: lastOracle.xlmRedstone14.toString(),
+          pRef14: (lastOracle.xlmReflector14 ?? 0n).toString(),
+          pSec14: (lastOracle.xlmRedstone14 ?? 0n).toString(),
           timestamp: Date.now(),
         });
 
@@ -300,7 +345,7 @@ async function main() {
           smartAccount: watched[0]?.smartAccount ?? cfg.kyroos.kyroosProtector,
           ledger: latestLedger,
           kind: watched.length > 0 ? "ROUND_OK" : "ORACLE_HEARTBEAT",
-          detail: `Ledger #${latestLedger} · Reflector $${status.xlmPrice.reflectorUsd} / RedStone $${status.xlmPrice.redstoneUsd} (Δ ${status.xlmPrice.divergenceBps} bps · ${watched.length} watched)`,
+          detail: `Ledger #${latestLedger} · Reflector ${status.xlmPrice.reflectorUsd ? `$${status.xlmPrice.reflectorUsd}` : "UNAVAILABLE"} / RedStone ${status.xlmPrice.redstoneUsd ? `$${status.xlmPrice.redstoneUsd}` : "UNAVAILABLE"} (${status.xlmPrice.divergenceBps !== null ? `Δ ${status.xlmPrice.divergenceBps} bps` : "halted"} · ${watched.length} watched)`,
           createdAt: Date.now(),
         };
         db.appendEvent(evt);

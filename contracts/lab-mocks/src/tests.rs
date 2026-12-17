@@ -87,7 +87,7 @@ fn setup_fixture<'a>() -> TestFixture<'a> {
             redstone_sep40.clone(),
             600u64,
             200i128,
-            3u32,
+            6u32,
             aliases,
         ),
     );
@@ -485,36 +485,48 @@ fn regression_yieldblox_2tick_100x_spike_and_staleness_fail_closed() {
     let guard = DualOracleGuardClient::new(e, &f.oracle_guard);
     let now = e.ledger().timestamp();
 
-    // Case A: 2 poisoned 100x ticks out of 6 on Reflector are trimmed by median/TWAP -> still passes!
+    // Case A: 2 historical middle outliers out of 6 on Reflector are trimmed by median/TWAP while live spot matches -> passes!
     let ref_client = MockSep40OracleClient::new(e, &f.reflector);
     let mut ticks = Vec::new(e);
-    for i in 0..4u64 {
+    ticks.push_back(PriceData {
+        price: 13_800_000_000_000,
+        timestamp: now - 1500,
+    });
+    ticks.push_back(PriceData {
+        price: 1_380_000_000_000_000, // historical 100x spike tick 2
+        timestamp: now - 1200,
+    });
+    ticks.push_back(PriceData {
+        price: 1_380_000_000_000_000, // historical 100x spike tick 3
+        timestamp: now - 900,
+    });
+    for i in 0..3u64 {
         ticks.push_back(PriceData {
             price: 13_800_000_000_000,
-            timestamp: now - (5 - i) * 300,
+            timestamp: now - (2 - i) * 300,
         });
     }
-    ticks.push_back(PriceData {
-        price: 1_380_000_000_000_000, // 100x spike tick 5
-        timestamp: now - 300,
-    });
-    ticks.push_back(PriceData {
-        price: 1_380_000_000_000_000, // 100x spike tick 6
-        timestamp: now,
-    });
     ref_client.set_prices(&Asset::Stellar(f.xlm.clone()), &ticks);
 
     let vp = guard.validate_price(&Asset::Stellar(f.xlm.clone()));
     assert_eq!(vp.p_ref_14, 13_800_000_000_000);
 
-    // Case B: Full 6 ticks poisoned 100x ($106.74 vs $1.06 RedStone) -> OracleDivergence (#1105)
+    // Case B: Active 2 latest poisoned ticks ($106.74 vs $1.06 RedStone) -> fails closed with OracleDivergence (#1105)
     let mut poisoned = Vec::new(e);
-    for i in 0..6u64 {
+    for i in 0..4u64 {
         poisoned.push_back(PriceData {
-            price: 10_674_000_000_000_000,
+            price: 106_000_000_000_000,
             timestamp: now - (5 - i) * 300,
         });
     }
+    poisoned.push_back(PriceData {
+        price: 10_674_000_000_000_000,
+        timestamp: now - 300,
+    });
+    poisoned.push_back(PriceData {
+        price: 10_674_000_000_000_000,
+        timestamp: now,
+    });
     ref_client.set_prices(&Asset::Stellar(f.xlm.clone()), &poisoned);
     let rs_client = MockRedStoneMultiFeedClient::new(e, &f.redstone_raw);
     rs_client.set_feed(&String::from_str(e, "XLM"), &106_000_000, &(now * 1000));

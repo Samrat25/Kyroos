@@ -1,7 +1,7 @@
 import { runAllLabScenarios } from "./scenarios.ts";
 
 const results = runAllLabScenarios();
-console.log("\n=== Kyroos Deterministic Lab Scenarios (A-G) ===");
+console.log("\n=== Kyroos Deterministic Lab Scenarios (A-H) ===");
 for (const r of results) {
   console.log(`[${r.passed ? "PASS" : "FAIL"}] Scenario ${r.id} (${r.name}): ${r.summary}`);
 }

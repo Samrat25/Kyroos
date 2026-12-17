@@ -239,7 +239,7 @@ async function main() {
       new Address(t.kyroos.redstoneSep40Adapter).toScVal(),
       xdr.ScVal.scvU64(xdr.Uint64.fromString("604800")),
       nativeToScVal(300n, { type: "i128" }),
-      xdr.ScVal.scvU32(3),
+      xdr.ScVal.scvU32(6),
       aliases,
     ]);
     const protectorWasmHash = await uploadWasm(server, deployer, "kyroos_protector.wasm");
@@ -300,7 +300,7 @@ async function main() {
     new Address(rsDeploy.contractId).toScVal(),
     xdr.ScVal.scvU64(xdr.Uint64.fromString("604800")),
     nativeToScVal(300n, { type: "i128" }),
-    xdr.ScVal.scvU32(3),
+    xdr.ScVal.scvU32(6),
     aliases,
   ]);
 

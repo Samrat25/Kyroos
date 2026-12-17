@@ -55,7 +55,7 @@ export function TopBar({
   onCreatePasskeyVault,
 }: Props) {
   const activeSa = getActiveSmartAccountAddress(session);
-  const xlmUsdNum = snapshot ? Number(snapshot.xlmPrice.pMin14) / 1e14 : 0.12;
+  const xlmUsdNum = snapshot?.xlmPrice.pMin14 ? Number(snapshot.xlmPrice.pMin14) / 1e14 : null;
 
   return (
     <header className="sticky top-0 z-30 w-full min-w-0 overflow-hidden border-b border-border bg-[#121214]">
@@ -71,7 +71,10 @@ export function TopBar({
 
           <div className="hidden items-center gap-3 text-xs text-zinc-400 sm:flex">
             <span>
-              XLM: <strong className="font-medium text-zinc-100">${xlmUsdNum.toFixed(4)}</strong>
+              XLM:{" "}
+              <strong className="font-medium text-zinc-100">
+                {xlmUsdNum !== null ? `$${xlmUsdNum.toFixed(4)}` : "Unavailable"}
+              </strong>
             </span>
             <span className="text-zinc-700">|</span>
             <span className="inline-flex items-center gap-1.5">
@@ -188,14 +191,16 @@ export function TopBar({
               <Scale className="size-3 text-zinc-400" />
               <span>Reflector</span>
               <strong className="font-medium text-zinc-200">
-                ${snapshot ? (Number(snapshot.xlmPrice.pRef14) / 1e14).toFixed(4) : "0.1200"}
+                {snapshot?.xlmPrice.pRef14 ? `$${(Number(snapshot.xlmPrice.pRef14) / 1e14).toFixed(4)}` : "Unavailable"}
               </strong>
               <span className="text-zinc-600">vs</span>
               <span>RedStone</span>
               <strong className="font-medium text-zinc-200">
-                ${snapshot ? (Number(snapshot.xlmPrice.pSec14) / 1e14).toFixed(4) : "0.1200"}
+                {snapshot?.xlmPrice.pSec14 ? `$${(Number(snapshot.xlmPrice.pSec14) / 1e14).toFixed(4)}` : "Unavailable"}
               </strong>
-              <span className="text-zinc-500">({snapshot?.oracleSpreadBps ?? 0} bps)</span>
+              <span className="text-zinc-500">
+                ({snapshot?.oracleSpreadBps !== null && snapshot?.oracleSpreadBps !== undefined ? `${snapshot.oracleSpreadBps} bps` : "—"})
+              </span>
             </div>
 
             {session && snapshot && (

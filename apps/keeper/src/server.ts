@@ -11,7 +11,12 @@ export interface KeeperStatusSnapshot {
   executionEnabled?: boolean;
   watchedCount?: number;
   contracts?: Record<string, string>;
-  xlmPrice?: { reflectorUsd: string; redstoneUsd: string; divergenceBps: number };
+  xlmPrice?: {
+    reflectorUsd: string | null;
+    redstoneUsd: string | null;
+    divergenceBps: number | null;
+    status?: "OK" | "UNAVAILABLE";
+  };
 }
 
 export interface KeeperActionHandlers {

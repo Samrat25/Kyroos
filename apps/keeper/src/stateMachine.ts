@@ -18,13 +18,16 @@ export interface MonitoredVault {
 }
 
 export interface OracleSnapshot {
-  pRef14: bigint;
-  tsRef: number;
-  pSec14: bigint;
-  tsSec: number;
+  pRef14: bigint | null;
+  tsRef: number | null;
+  pSec14: bigint | null;
+  tsSec: number | null;
   nowSecs: number;
   maxAgeSecs: number;
   maxDevBps: bigint;
+  pRefSpot14?: bigint | null;
+  pSecSpot14?: bigint | null;
+  maxSpotDevBps?: bigint;
 }
 
 export interface SimResult {
@@ -59,6 +62,16 @@ export function buildDeterministicActionId(smartAccount: string, ledger: number,
 }
 
 export function evaluateOracleHealth(o: OracleSnapshot): { ok: boolean; reason: string } {
+  if (
+    o.pRef14 === null ||
+    o.pSec14 === null ||
+    o.tsRef === null ||
+    o.tsSec === null ||
+    o.pRef14 <= 0n ||
+    o.pSec14 <= 0n
+  ) {
+    return { ok: false, reason: "OracleUnavailable" };
+  }
   if (o.nowSecs - o.tsRef > o.maxAgeSecs) {
     return { ok: false, reason: "ReflectorStale" };
   }
@@ -67,6 +80,17 @@ export function evaluateOracleHealth(o: OracleSnapshot): { ok: boolean; reason: 
   }
   if (!checkOracleBand(o.pRef14, o.pSec14, o.maxDevBps)) {
     return { ok: false, reason: "OracleDivergence" };
+  }
+  if (
+    o.pRefSpot14 !== undefined &&
+    o.pSecSpot14 !== undefined &&
+    o.pRefSpot14 !== null &&
+    o.pSecSpot14 !== null
+  ) {
+    const spotBand = o.maxSpotDevBps ?? o.maxDevBps * 2n;
+    if (!checkOracleBand(o.pRefSpot14, o.pSecSpot14, spotBand)) {
+      return { ok: false, reason: "OracleDivergence" };
+    }
   }
   return { ok: true, reason: "OK" };
 }
