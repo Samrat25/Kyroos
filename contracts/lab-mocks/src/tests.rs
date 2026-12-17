@@ -106,7 +106,15 @@ fn setup_fixture<'a>() -> TestFixture<'a> {
         ),
     );
     let swap_adapter = e.register(SwapAdapter, (SwapBackend::MockAmm, amm.clone()));
-    let policy = e.register(KyroosPolicy, (oracle_guard.clone(),));
+    let policy = e.register(
+        KyroosPolicy,
+        (
+            oracle_guard.clone(),
+            admin.clone(),
+            Vec::from_array(&e, [pool.clone()]),
+            Vec::from_array(&e, [swap_adapter.clone()]),
+        ),
+    );
     let protector = e.register(KyroosProtector, (policy.clone(), oracle_guard.clone()));
     let smart_account = e.register(TestSmartAccount, ());
 
@@ -203,8 +211,7 @@ fn setup_fixture<'a>() -> TestFixture<'a> {
         13_800_000,
     );
 
-    // Install KyroosPolicy on zero-signer CallContract context rules for SmartAccount
-    let sa_client = TestSmartAccountClient::new(&e, &smart_account);
+    // Install KyroosPolicy on zero-signer CallContract context rules atomically via KyroosProtector::activate_policy
     let k_params = KyroosAccountParams {
         protector: protector.clone(),
         blend_pool: pool.clone(),
@@ -218,56 +225,26 @@ fn setup_fixture<'a>() -> TestFixture<'a> {
         daily_cap: 100_000_000_000,           // $10,000
         cooldown_ledgers: 12,
     };
-    let val_params: Val = k_params.into_val(&e);
-    let mut policies: Map<Address, Val> = Map::new(&e);
-    policies.set(policy.clone(), val_params);
-    let empty_signers: Vec<Signer> = Vec::new(&e);
-
-    let r_prot = sa_client
-        .add_context_rule(
-            &ContextRuleType::CallContract(protector.clone()),
-            &String::from_str(&e, "protector"),
-            &None,
-            &empty_signers,
-            &policies,
-        )
-        .id;
-    let r_pool = sa_client
-        .add_context_rule(
-            &ContextRuleType::CallContract(pool.clone()),
-            &String::from_str(&e, "blend_pool"),
-            &None,
-            &empty_signers,
-            &policies,
-        )
-        .id;
-    let r_swap = sa_client
-        .add_context_rule(
-            &ContextRuleType::CallContract(swap_adapter.clone()),
-            &String::from_str(&e, "swap_adapter"),
-            &None,
-            &empty_signers,
-            &policies,
-        )
-        .id;
-    let r_xlm = sa_client
-        .add_context_rule(
-            &ContextRuleType::CallContract(xlm.clone()),
-            &String::from_str(&e, "xlm_token"),
-            &None,
-            &empty_signers,
-            &policies,
-        )
-        .id;
-    let r_usdc = sa_client
-        .add_context_rule(
-            &ContextRuleType::CallContract(usdc.clone()),
-            &String::from_str(&e, "usdc_token"),
-            &None,
-            &empty_signers,
-            &policies,
-        )
-        .id;
+    let r_prot = KyroosProtectorClient::new(&e, &protector).activate_policy(
+        &smart_account,
+        &kyroos_protector::KyroosAccountParams {
+            protector: k_params.protector.clone(),
+            blend_pool: k_params.blend_pool.clone(),
+            swap_adapter: k_params.swap_adapter.clone(),
+            collateral_asset: k_params.collateral_asset.clone(),
+            debt_asset: k_params.debt_asset.clone(),
+            trigger_hf_7: k_params.trigger_hf_7,
+            target_hf_7: k_params.target_hf_7,
+            max_cost_bps: k_params.max_cost_bps,
+            max_repay_per_action: k_params.max_repay_per_action,
+            daily_cap: k_params.daily_cap,
+            cooldown_ledgers: k_params.cooldown_ledgers,
+        },
+    );
+    let r_pool = r_prot + 1;
+    let r_swap = r_prot + 2;
+    let r_xlm = r_prot + 3;
+    let r_usdc = r_prot + 4;
 
     TestFixture {
         e,
@@ -1025,7 +1002,31 @@ fn real_auth_stage2_mode_b_swap_and_repay_zero_signer_policy_succeeds() {
         SwapAdapter,
         (SwapBackend::SoroswapRouterDirect, f.amm.clone()),
     );
+    let policy_client = kyroos_policy::KyroosPolicyClient::new(e, &f.policy);
+    policy_client.propose_adapter(&router_adapter, &true);
+    e.ledger()
+        .with_mut(|l| l.timestamp += kyroos_policy::ALLOWLIST_TIMELOCK_SECS);
+    policy_client.execute_adapter(&router_adapter);
+    set_dual_prices(
+        e,
+        &f.reflector,
+        &f.redstone_raw,
+        &f.xlm,
+        &f.usdc,
+        13_800_000_000_000,
+        13_800_000,
+    );
+
     let sa_client = TestSmartAccountClient::new(e, &f.smart_account);
+    for old_id in [
+        f.rule_protector,
+        f.rule_pool,
+        f.rule_swap,
+        f.rule_xlm,
+        f.rule_usdc,
+    ] {
+        sa_client.remove_context_rule(&old_id);
+    }
     let params = kyroos_protector::KyroosAccountParams {
         protector: f.protector.clone(),
         blend_pool: f.pool.clone(),
@@ -1039,55 +1040,12 @@ fn real_auth_stage2_mode_b_swap_and_repay_zero_signer_policy_succeeds() {
         daily_cap: 100_000_000_000,
         cooldown_ledgers: 12,
     };
-    let val_params: Val = params.into_val(e);
-    let mut policies: Map<Address, Val> = Map::new(e);
-    policies.set(f.policy.clone(), val_params);
-    let empty_signers: Vec<Signer> = Vec::new(e);
-    let r2_prot = sa_client
-        .add_context_rule(
-            &ContextRuleType::CallContract(f.protector.clone()),
-            &String::from_str(e, "prot2"),
-            &None,
-            &empty_signers,
-            &policies,
-        )
-        .id;
-    let r2_pool = sa_client
-        .add_context_rule(
-            &ContextRuleType::CallContract(f.pool.clone()),
-            &String::from_str(e, "pool2"),
-            &None,
-            &empty_signers,
-            &policies,
-        )
-        .id;
-    let r2_swap = sa_client
-        .add_context_rule(
-            &ContextRuleType::CallContract(router_adapter.clone()),
-            &String::from_str(e, "swap2"),
-            &None,
-            &empty_signers,
-            &policies,
-        )
-        .id;
-    let r2_xlm = sa_client
-        .add_context_rule(
-            &ContextRuleType::CallContract(f.xlm.clone()),
-            &String::from_str(e, "xlm2"),
-            &None,
-            &empty_signers,
-            &policies,
-        )
-        .id;
-    let r2_usdc = sa_client
-        .add_context_rule(
-            &ContextRuleType::CallContract(f.usdc.clone()),
-            &String::from_str(e, "usdc2"),
-            &None,
-            &empty_signers,
-            &policies,
-        )
-        .id;
+    let r2_prot =
+        KyroosProtectorClient::new(e, &f.protector).activate_policy(&f.smart_account, &params);
+    let r2_pool = r2_prot + 1;
+    let r2_swap = r2_prot + 2;
+    let r2_xlm = r2_prot + 3;
+    let r2_usdc = r2_prot + 4;
 
     // Now clear mock_all_auths and run REAL zero-signer auth across all 5 rules!
     e.set_auths(&[]);

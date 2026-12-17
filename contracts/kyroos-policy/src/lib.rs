@@ -2,7 +2,7 @@
 
 use kyroos_common::{
     blend::{Request, RequestType},
-    math::{mul_div_floor, BPS_DENOM, SCALAR_7},
+    math::{mul_div_floor, BPS_DENOM},
     sep40::Asset,
 };
 use soroban_sdk::{
@@ -19,6 +19,12 @@ const DAY_IN_LEDGERS: u32 = 17280;
 pub const POLICY_EXTEND_AMOUNT: u32 = 30 * DAY_IN_LEDGERS;
 pub const POLICY_TTL_THRESHOLD: u32 = POLICY_EXTEND_AMOUNT - DAY_IN_LEDGERS;
 
+// K-04 hard on-chain bounds
+pub const MIN_TRIGGER_HF_7: i128 = 11_000_000; // 1.10
+pub const MAX_TARGET_HF_7: i128 = 20_000_000; // 2.00
+pub const MAX_COST_BPS: i128 = 500; // 5.00%
+pub const ALLOWLIST_TIMELOCK_SECS: u64 = 86_400; // 24h
+
 #[contracterror]
 #[derive(Copy, Clone, Debug, Eq, PartialEq)]
 #[repr(u32)]
@@ -33,6 +39,7 @@ pub enum KyroosPolicyError {
     AlreadyInstalled = 1008,
     UnauthorizedCaller = 1009,
     ExecutionNotActive = 1010,
+    TimelockActive = 1011,
 }
 
 #[contracttype]
@@ -79,12 +86,26 @@ pub struct ExecutionBudget {
 }
 
 #[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct PendingAllowlistChange {
+    pub allowed: bool,
+    pub execute_after: u64,
+}
+
+#[contracttype]
 #[derive(Clone)]
 pub enum PolicyStorageKey {
     OracleGuard,
-    RuleParams(Address, u32),
+    Admin,
+    AccountParams(Address),
+    RuleBound(Address, u32),
+    InstalledRules(Address),
     Runtime(Address),
     ActiveExecution(Address),
+    AllowedPool(Address),
+    AllowedAdapter(Address),
+    PendingPool(Address),
+    PendingAdapter(Address),
 }
 
 #[contractevent]
@@ -116,20 +137,47 @@ pub struct PolicyActionCommitted {
 }
 
 fn validate_params(e: &Env, p: &KyroosAccountParams) {
-    if p.trigger_hf_7 <= SCALAR_7
+    if p.trigger_hf_7 < MIN_TRIGGER_HF_7
         || p.target_hf_7 <= p.trigger_hf_7
+        || p.target_hf_7 > MAX_TARGET_HF_7
         || p.max_cost_bps <= 0
-        || p.max_cost_bps >= BPS_DENOM
+        || p.max_cost_bps > MAX_COST_BPS
         || p.max_repay_per_action <= 0
         || p.daily_cap < p.max_repay_per_action
         || p.cooldown_ledgers == 0
     {
         panic_with_error!(e, KyroosPolicyError::InvalidConfig);
     }
+    let pool_ok: bool = e
+        .storage()
+        .instance()
+        .get(&PolicyStorageKey::AllowedPool(p.blend_pool.clone()))
+        .unwrap_or(false);
+    let adapter_ok: bool = e
+        .storage()
+        .instance()
+        .get(&PolicyStorageKey::AllowedAdapter(p.swap_adapter.clone()))
+        .unwrap_or(false);
+    if !pool_ok || !adapter_ok {
+        panic_with_error!(e, KyroosPolicyError::UnauthorizedDestination);
+    }
+}
+
+fn require_bound_rule(e: &Env, smart_account: &Address, context_rule_id: u32) {
+    let bound_key = PolicyStorageKey::RuleBound(smart_account.clone(), context_rule_id);
+    if !e
+        .storage()
+        .persistent()
+        .get::<PolicyStorageKey, bool>(&bound_key)
+        .unwrap_or(false)
+    {
+        panic_with_error!(e, KyroosPolicyError::NotInstalled);
+    }
 }
 
 fn load_params(e: &Env, smart_account: &Address, context_rule_id: u32) -> KyroosAccountParams {
-    let key = PolicyStorageKey::RuleParams(smart_account.clone(), context_rule_id);
+    require_bound_rule(e, smart_account, context_rule_id);
+    let key = PolicyStorageKey::AccountParams(smart_account.clone());
     e.storage()
         .persistent()
         .get(&key)
@@ -328,6 +376,7 @@ impl Policy for KyroosPolicy {
 
             if user != smart_account
                 || amount_in <= 0
+                || token_in == token_out
                 || budget.col_p_min_14 <= 0
                 || budget.debt_p_max_14 <= 0
             {
@@ -415,14 +464,51 @@ impl Policy for KyroosPolicy {
         smart_account.require_auth();
         validate_params(e, &install_params);
 
-        let key = PolicyStorageKey::RuleParams(smart_account.clone(), context_rule.id);
-        if e.storage().persistent().has(&key) {
+        // K-12: bind rule id to this smart_account
+        let bound_key = PolicyStorageKey::RuleBound(smart_account.clone(), context_rule.id);
+        if e.storage()
+            .persistent()
+            .get::<PolicyStorageKey, bool>(&bound_key)
+            .unwrap_or(false)
+        {
             panic_with_error!(e, KyroosPolicyError::AlreadyInstalled);
         }
-        e.storage().persistent().set(&key, &install_params);
+
+        // K-03: enforce ONE canonical AccountParams per account
+        let params_key = PolicyStorageKey::AccountParams(smart_account.clone());
+        if let Some(existing) = e
+            .storage()
+            .persistent()
+            .get::<PolicyStorageKey, KyroosAccountParams>(&params_key)
+        {
+            if existing != install_params {
+                panic_with_error!(e, KyroosPolicyError::AlreadyInstalled);
+            }
+        } else {
+            e.storage().persistent().set(&params_key, &install_params);
+        }
+        e.storage().persistent().extend_ttl(
+            &params_key,
+            POLICY_TTL_THRESHOLD,
+            POLICY_EXTEND_AMOUNT,
+        );
+
+        e.storage().persistent().set(&bound_key, &true);
         e.storage()
             .persistent()
-            .extend_ttl(&key, POLICY_TTL_THRESHOLD, POLICY_EXTEND_AMOUNT);
+            .extend_ttl(&bound_key, POLICY_TTL_THRESHOLD, POLICY_EXTEND_AMOUNT);
+
+        let rules_key = PolicyStorageKey::InstalledRules(smart_account.clone());
+        let mut rules: Vec<u32> = e
+            .storage()
+            .persistent()
+            .get(&rules_key)
+            .unwrap_or_else(|| Vec::new(e));
+        rules.push_back(context_rule.id);
+        e.storage().persistent().set(&rules_key, &rules);
+        e.storage()
+            .persistent()
+            .extend_ttl(&rules_key, POLICY_TTL_THRESHOLD, POLICY_EXTEND_AMOUNT);
 
         let runtime_key = PolicyStorageKey::Runtime(smart_account.clone());
         if !e.storage().persistent().has(&runtime_key) {
@@ -447,11 +533,38 @@ impl Policy for KyroosPolicy {
 
     fn uninstall(e: &Env, context_rule: ContextRule, smart_account: Address) {
         smart_account.require_auth();
-        let key = PolicyStorageKey::RuleParams(smart_account.clone(), context_rule.id);
-        if !e.storage().persistent().has(&key) {
+        let bound_key = PolicyStorageKey::RuleBound(smart_account.clone(), context_rule.id);
+        if !e
+            .storage()
+            .persistent()
+            .get::<PolicyStorageKey, bool>(&bound_key)
+            .unwrap_or(false)
+        {
             panic_with_error!(e, KyroosPolicyError::NotInstalled);
         }
-        e.storage().persistent().remove(&key);
+        e.storage().persistent().remove(&bound_key);
+
+        let rules_key = PolicyStorageKey::InstalledRules(smart_account.clone());
+        let rules: Vec<u32> = e
+            .storage()
+            .persistent()
+            .get(&rules_key)
+            .unwrap_or_else(|| Vec::new(e));
+        let mut next_rules = Vec::new(e);
+        for id in rules.iter() {
+            if id != context_rule.id {
+                next_rules.push_back(id);
+            }
+        }
+        if next_rules.is_empty() {
+            e.storage().persistent().remove(&rules_key);
+            e.storage()
+                .persistent()
+                .remove(&PolicyStorageKey::AccountParams(smart_account.clone()));
+        } else {
+            e.storage().persistent().set(&rules_key, &next_rules);
+        }
+
         PolicyUninstalled {
             smart_account,
             context_rule_id: context_rule.id,
@@ -462,10 +575,117 @@ impl Policy for KyroosPolicy {
 
 #[contractimpl]
 impl KyroosPolicy {
-    pub fn __constructor(e: Env, oracle_guard: Address) {
+    pub fn __constructor(
+        e: Env,
+        oracle_guard: Address,
+        admin: Address,
+        initial_pools: Vec<Address>,
+        initial_adapters: Vec<Address>,
+    ) {
         e.storage()
             .instance()
             .set(&PolicyStorageKey::OracleGuard, &oracle_guard);
+        e.storage().instance().set(&PolicyStorageKey::Admin, &admin);
+        for pool in initial_pools.iter() {
+            e.storage()
+                .instance()
+                .set(&PolicyStorageKey::AllowedPool(pool), &true);
+        }
+        for adapter in initial_adapters.iter() {
+            e.storage()
+                .instance()
+                .set(&PolicyStorageKey::AllowedAdapter(adapter), &true);
+        }
+    }
+
+    pub fn is_pool_allowed(e: Env, pool: Address) -> bool {
+        e.storage()
+            .instance()
+            .get(&PolicyStorageKey::AllowedPool(pool))
+            .unwrap_or(false)
+    }
+
+    pub fn is_adapter_allowed(e: Env, adapter: Address) -> bool {
+        e.storage()
+            .instance()
+            .get(&PolicyStorageKey::AllowedAdapter(adapter))
+            .unwrap_or(false)
+    }
+
+    pub fn propose_pool(e: Env, pool: Address, allowed: bool) {
+        let admin: Address = e
+            .storage()
+            .instance()
+            .get(&PolicyStorageKey::Admin)
+            .unwrap_or_else(|| panic_with_error!(&e, KyroosPolicyError::UnauthorizedCaller));
+        admin.require_auth();
+        let change = PendingAllowlistChange {
+            allowed,
+            execute_after: e.ledger().timestamp() + ALLOWLIST_TIMELOCK_SECS,
+        };
+        e.storage()
+            .instance()
+            .set(&PolicyStorageKey::PendingPool(pool), &change);
+    }
+
+    pub fn execute_pool(e: Env, pool: Address) {
+        let admin: Address = e
+            .storage()
+            .instance()
+            .get(&PolicyStorageKey::Admin)
+            .unwrap_or_else(|| panic_with_error!(&e, KyroosPolicyError::UnauthorizedCaller));
+        admin.require_auth();
+        let key = PolicyStorageKey::PendingPool(pool.clone());
+        let change: PendingAllowlistChange = e
+            .storage()
+            .instance()
+            .get(&key)
+            .unwrap_or_else(|| panic_with_error!(&e, KyroosPolicyError::NotInstalled));
+        if e.ledger().timestamp() < change.execute_after {
+            panic_with_error!(&e, KyroosPolicyError::TimelockActive);
+        }
+        e.storage()
+            .instance()
+            .set(&PolicyStorageKey::AllowedPool(pool), &change.allowed);
+        e.storage().instance().remove(&key);
+    }
+
+    pub fn propose_adapter(e: Env, adapter: Address, allowed: bool) {
+        let admin: Address = e
+            .storage()
+            .instance()
+            .get(&PolicyStorageKey::Admin)
+            .unwrap_or_else(|| panic_with_error!(&e, KyroosPolicyError::UnauthorizedCaller));
+        admin.require_auth();
+        let change = PendingAllowlistChange {
+            allowed,
+            execute_after: e.ledger().timestamp() + ALLOWLIST_TIMELOCK_SECS,
+        };
+        e.storage()
+            .instance()
+            .set(&PolicyStorageKey::PendingAdapter(adapter), &change);
+    }
+
+    pub fn execute_adapter(e: Env, adapter: Address) {
+        let admin: Address = e
+            .storage()
+            .instance()
+            .get(&PolicyStorageKey::Admin)
+            .unwrap_or_else(|| panic_with_error!(&e, KyroosPolicyError::UnauthorizedCaller));
+        admin.require_auth();
+        let key = PolicyStorageKey::PendingAdapter(adapter.clone());
+        let change: PendingAllowlistChange = e
+            .storage()
+            .instance()
+            .get(&key)
+            .unwrap_or_else(|| panic_with_error!(&e, KyroosPolicyError::NotInstalled));
+        if e.ledger().timestamp() < change.execute_after {
+            panic_with_error!(&e, KyroosPolicyError::TimelockActive);
+        }
+        e.storage()
+            .instance()
+            .set(&PolicyStorageKey::AllowedAdapter(adapter), &change.allowed);
+        e.storage().instance().remove(&key);
     }
 
     pub fn get_policy_state(e: Env, smart_account: Address, context_rule_id: u32) -> PolicyState {
@@ -473,6 +693,19 @@ impl KyroosPolicy {
             params: load_params(&e, &smart_account, context_rule_id),
             runtime: load_runtime(&e, &smart_account),
         }
+    }
+
+    pub fn get_canonical_params(e: Env, smart_account: Address) -> Option<KyroosAccountParams> {
+        e.storage()
+            .persistent()
+            .get(&PolicyStorageKey::AccountParams(smart_account))
+    }
+
+    pub fn is_rule_bound(e: Env, smart_account: Address, context_rule_id: u32) -> bool {
+        e.storage()
+            .persistent()
+            .get(&PolicyStorageKey::RuleBound(smart_account, context_rule_id))
+            .unwrap_or(false)
     }
 
     pub fn set_paused(e: Env, smart_account: Address, paused: bool) {
@@ -490,10 +723,8 @@ impl KyroosPolicy {
     ) {
         smart_account.require_auth();
         validate_params(&e, &new_params);
-        let key = PolicyStorageKey::RuleParams(smart_account.clone(), context_rule_id);
-        if !e.storage().persistent().has(&key) {
-            panic_with_error!(&e, KyroosPolicyError::NotInstalled);
-        }
+        require_bound_rule(&e, &smart_account, context_rule_id);
+        let key = PolicyStorageKey::AccountParams(smart_account);
         e.storage().persistent().set(&key, &new_params);
         e.storage()
             .persistent()
@@ -611,5 +842,493 @@ impl KyroosPolicy {
             daily_repaid: new_daily,
         }
         .publish(&e);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    extern crate std;
+
+    use super::*;
+    use soroban_sdk::{
+        symbol_short,
+        testutils::{Address as _, Ledger as _, MockAuth, MockAuthInvoke},
+        IntoVal, String,
+    };
+
+    #[contract]
+    pub struct StubOracleGuard;
+
+    #[contractimpl]
+    impl StubOracleGuard {
+        pub fn validate_price(e: Env, _asset: Asset) -> PolicyOraclePrice {
+            let now = e.ledger().timestamp();
+            PolicyOraclePrice {
+                p_ref_14: 10_000_000_000_000, // $0.10 or $1.00 stub handled per call below? No, use fixed!
+                p_sec_14: 10_000_000_000_000,
+                p_min_14: 10_000_000_000_000,
+                p_max_14: 10_000_000_000_000,
+                ts_ref: now,
+                ts_sec: now,
+            }
+        }
+    }
+
+    struct PolicyFixture {
+        e: Env,
+        admin: Address,
+        sa: Address,
+        protector: Address,
+        pool: Address,
+        adapter: Address,
+        xlm: Address,
+        usdc: Address,
+        policy_addr: Address,
+        params: KyroosAccountParams,
+    }
+
+    fn dummy_rule(e: &Env, id: u32, target: &Address) -> ContextRule {
+        ContextRule {
+            id,
+            context_type: ContextRuleType::CallContract(target.clone()),
+            name: String::from_str(e, "rule"),
+            signers: Vec::new(e),
+            policies: Vec::new(e),
+            signer_ids: Vec::new(e),
+            policy_ids: Vec::new(e),
+            valid_until: None,
+        }
+    }
+
+    fn setup_policy() -> PolicyFixture {
+        let e = Env::default();
+        e.ledger().with_mut(|l| {
+            l.sequence_number = 1000;
+            l.timestamp = 1_797_500_000;
+        });
+        let admin = Address::generate(&e);
+        let sa = Address::generate(&e);
+        let protector = Address::generate(&e);
+        let pool = Address::generate(&e);
+        let adapter = Address::generate(&e);
+        let xlm = Address::generate(&e);
+        let usdc = Address::generate(&e);
+        let oracle = e.register(StubOracleGuard, ());
+
+        let policy_addr = e.register(
+            KyroosPolicy,
+            (
+                oracle,
+                admin.clone(),
+                Vec::from_array(&e, [pool.clone()]),
+                Vec::from_array(&e, [adapter.clone()]),
+            ),
+        );
+        let params = KyroosAccountParams {
+            protector: protector.clone(),
+            blend_pool: pool.clone(),
+            swap_adapter: adapter.clone(),
+            collateral_asset: xlm.clone(),
+            debt_asset: usdc.clone(),
+            trigger_hf_7: 11_500_000,
+            target_hf_7: 13_000_000,
+            max_cost_bps: 200,
+            max_repay_per_action: 50_000_000_000,
+            daily_cap: 100_000_000_000,
+            cooldown_ledgers: 12,
+        };
+        PolicyFixture {
+            e,
+            admin,
+            sa,
+            protector,
+            pool,
+            adapter,
+            xlm,
+            usdc,
+            policy_addr,
+            params,
+        }
+    }
+
+    fn install_rule(f: &PolicyFixture, rule_id: u32, target: &Address, p: &KyroosAccountParams) {
+        let rule = dummy_rule(&f.e, rule_id, target);
+        let client = KyroosPolicyClient::new(&f.e, &f.policy_addr);
+        f.e.mock_auths(&[MockAuth {
+            address: &f.sa,
+            invoke: &MockAuthInvoke {
+                contract: &f.policy_addr,
+                fn_name: "install",
+                args: (p.clone(), rule.clone(), f.sa.clone()).into_val(&f.e),
+                sub_invokes: &[],
+            },
+        }]);
+        client.install(p, &rule, &f.sa);
+    }
+
+    #[test]
+    fn k03_k12_canonical_params_and_bound_rule_enforced() {
+        let f = setup_policy();
+        install_rule(&f, 0, &f.protector, &f.params);
+        install_rule(&f, 1, &f.pool, &f.params);
+        install_rule(&f, 2, &f.adapter, &f.params);
+
+        let client = KyroosPolicyClient::new(&f.e, &f.policy_addr);
+        assert_eq!(client.get_canonical_params(&f.sa), Some(f.params.clone()));
+        assert!(client.is_rule_bound(&f.sa, &0));
+        assert!(client.is_rule_bound(&f.sa, &1));
+        assert!(!client.is_rule_bound(&f.sa, &99));
+
+        // Attempting to install a conflicting second AccountParams on the same account fails
+        let mut conflicting = f.params.clone();
+        conflicting.trigger_hf_7 = 12_500_000;
+        let bad_rule = dummy_rule(&f.e, 3, &f.xlm);
+        f.e.mock_auths(&[MockAuth {
+            address: &f.sa,
+            invoke: &MockAuthInvoke {
+                contract: &f.policy_addr,
+                fn_name: "install",
+                args: (conflicting.clone(), bad_rule.clone(), f.sa.clone()).into_val(&f.e),
+                sub_invokes: &[],
+            },
+        }]);
+        assert!(client.try_install(&conflicting, &bad_rule, &f.sa).is_err());
+
+        // Unbound rule_id 99 fails begin_execution (K-12)
+        f.e.mock_auths(&[MockAuth {
+            address: &f.protector,
+            invoke: &MockAuthInvoke {
+                contract: &f.policy_addr,
+                fn_name: "begin_execution",
+                args: (f.sa.clone(), 99u32).into_val(&f.e),
+                sub_invokes: &[],
+            },
+        }]);
+        assert!(client.try_begin_execution(&f.sa, &99u32).is_err());
+
+        // update_params updates single canonical params visible via every bound rule
+        let mut updated = f.params.clone();
+        updated.target_hf_7 = 14_000_000;
+        f.e.mock_auths(&[MockAuth {
+            address: &f.sa,
+            invoke: &MockAuthInvoke {
+                contract: &f.policy_addr,
+                fn_name: "update_params",
+                args: (f.sa.clone(), 0u32, updated.clone()).into_val(&f.e),
+                sub_invokes: &[],
+            },
+        }]);
+        client.update_params(&f.sa, &0u32, &updated);
+        assert_eq!(
+            client.get_policy_state(&f.sa, &1u32).params.target_hf_7,
+            14_000_000
+        );
+    }
+
+    #[test]
+    fn k04_bounds_and_timelocked_allowlist_enforced() {
+        let f = setup_policy();
+        let client = KyroosPolicyClient::new(&f.e, &f.policy_addr);
+
+        let mut bad_trigger = f.params.clone();
+        bad_trigger.trigger_hf_7 = 10_999_999; // < 1.10
+        let r = dummy_rule(&f.e, 0, &f.protector);
+        f.e.mock_auths(&[MockAuth {
+            address: &f.sa,
+            invoke: &MockAuthInvoke {
+                contract: &f.policy_addr,
+                fn_name: "install",
+                args: (bad_trigger.clone(), r.clone(), f.sa.clone()).into_val(&f.e),
+                sub_invokes: &[],
+            },
+        }]);
+        assert!(client.try_install(&bad_trigger, &r, &f.sa).is_err());
+
+        let mut bad_target = f.params.clone();
+        bad_target.target_hf_7 = 20_000_001; // > 2.00
+        f.e.mock_auths(&[MockAuth {
+            address: &f.sa,
+            invoke: &MockAuthInvoke {
+                contract: &f.policy_addr,
+                fn_name: "install",
+                args: (bad_target.clone(), r.clone(), f.sa.clone()).into_val(&f.e),
+                sub_invokes: &[],
+            },
+        }]);
+        assert!(client.try_install(&bad_target, &r, &f.sa).is_err());
+
+        let mut bad_cost = f.params.clone();
+        bad_cost.max_cost_bps = 501; // > 500 bps
+        f.e.mock_auths(&[MockAuth {
+            address: &f.sa,
+            invoke: &MockAuthInvoke {
+                contract: &f.policy_addr,
+                fn_name: "install",
+                args: (bad_cost.clone(), r.clone(), f.sa.clone()).into_val(&f.e),
+                sub_invokes: &[],
+            },
+        }]);
+        assert!(client.try_install(&bad_cost, &r, &f.sa).is_err());
+
+        // Non-allowlisted pool rejected immediately
+        let new_pool = Address::generate(&f.e);
+        let mut bad_pool = f.params.clone();
+        bad_pool.blend_pool = new_pool.clone();
+        f.e.mock_auths(&[MockAuth {
+            address: &f.sa,
+            invoke: &MockAuthInvoke {
+                contract: &f.policy_addr,
+                fn_name: "install",
+                args: (bad_pool.clone(), r.clone(), f.sa.clone()).into_val(&f.e),
+                sub_invokes: &[],
+            },
+        }]);
+        assert!(client.try_install(&bad_pool, &r, &f.sa).is_err());
+
+        // Admin proposes new pool; execute blocked before 86,400s, succeeds after
+        f.e.mock_auths(&[MockAuth {
+            address: &f.admin,
+            invoke: &MockAuthInvoke {
+                contract: &f.policy_addr,
+                fn_name: "propose_pool",
+                args: (new_pool.clone(), true).into_val(&f.e),
+                sub_invokes: &[],
+            },
+        }]);
+        client.propose_pool(&new_pool, &true);
+
+        f.e.ledger()
+            .with_mut(|l| l.timestamp += ALLOWLIST_TIMELOCK_SECS - 1);
+        f.e.mock_auths(&[MockAuth {
+            address: &f.admin,
+            invoke: &MockAuthInvoke {
+                contract: &f.policy_addr,
+                fn_name: "execute_pool",
+                args: (new_pool.clone(),).into_val(&f.e),
+                sub_invokes: &[],
+            },
+        }]);
+        assert!(client.try_execute_pool(&new_pool).is_err());
+
+        f.e.ledger().with_mut(|l| l.timestamp += 1);
+        f.e.mock_auths(&[MockAuth {
+            address: &f.admin,
+            invoke: &MockAuthInvoke {
+                contract: &f.policy_addr,
+                fn_name: "execute_pool",
+                args: (new_pool.clone(),).into_val(&f.e),
+                sub_invokes: &[],
+            },
+        }]);
+        client.execute_pool(&new_pool);
+        assert!(client.is_pool_allowed(&new_pool));
+    }
+
+    #[test]
+    fn policy_enforce_rejects_oracle_floor_wrong_pair_bad_transfer_and_over_cap() {
+        let f = setup_policy();
+        install_rule(&f, 0, &f.protector, &f.params);
+        install_rule(&f, 1, &f.pool, &f.params);
+        install_rule(&f, 2, &f.adapter, &f.params);
+        install_rule(&f, 3, &f.usdc, &f.params);
+
+        let client = KyroosPolicyClient::new(&f.e, &f.policy_addr);
+        // Without active execution, enforce rejects transfer / swap (K-01)
+        let transfer_ctx = Context::Contract(ContractContext {
+            contract: f.usdc.clone(),
+            fn_name: symbol_short!("transfer"),
+            args: Vec::from_array(
+                &f.e,
+                [
+                    f.sa.clone().into_val(&f.e),
+                    f.adapter.clone().into_val(&f.e),
+                    1_000_000i128.into_val(&f.e),
+                ],
+            ),
+        });
+        let rule_usdc = dummy_rule(&f.e, 3, &f.usdc);
+        f.e.mock_auths(&[MockAuth {
+            address: &f.sa,
+            invoke: &MockAuthInvoke {
+                contract: &f.policy_addr,
+                fn_name: "enforce",
+                args: (
+                    transfer_ctx.clone(),
+                    Vec::<Signer>::new(&f.e),
+                    rule_usdc.clone(),
+                    f.sa.clone(),
+                )
+                    .into_val(&f.e),
+                sub_invokes: &[],
+            },
+        }]);
+        assert!(client
+            .try_enforce(&transfer_ctx, &Vec::new(&f.e), &rule_usdc, &f.sa)
+            .is_err());
+
+        // Start execution + oracle bounds (XLM=$0.10 -> 1e13, USDC=$1.00 -> 1e14)
+        f.e.mock_auths(&[MockAuth {
+            address: &f.protector,
+            invoke: &MockAuthInvoke {
+                contract: &f.policy_addr,
+                fn_name: "begin_execution",
+                args: (f.sa.clone(), 0u32).into_val(&f.e),
+                sub_invokes: &[],
+            },
+        }]);
+        client.begin_execution(&f.sa, &0u32);
+        f.e.mock_auths(&[MockAuth {
+            address: &f.protector,
+            invoke: &MockAuthInvoke {
+                contract: &f.policy_addr,
+                fn_name: "set_execution_oracle_bounds",
+                args: (
+                    f.sa.clone(),
+                    0u32,
+                    10_000_000_000_000i128,
+                    100_000_000_000_000i128,
+                )
+                    .into_val(&f.e),
+                sub_invokes: &[],
+            },
+        }]);
+        client.set_execution_oracle_bounds(&f.sa, &0u32, &10_000_000_000_000, &100_000_000_000_000);
+
+        let rule_swap = dummy_rule(&f.e, 2, &f.adapter);
+        // 1. min_out below oracle floor rejected (1000 XLM at $0.10 w/ 2% max cost -> min_out floor 98 USDC = 980_000_000; pass 900_000_000)
+        let low_min_ctx = Context::Contract(ContractContext {
+            contract: f.adapter.clone(),
+            fn_name: Symbol::new(&f.e, "swap_exact_in"),
+            args: Vec::from_array(
+                &f.e,
+                [
+                    f.sa.clone().into_val(&f.e),
+                    f.xlm.clone().into_val(&f.e),
+                    f.usdc.clone().into_val(&f.e),
+                    10_000_000_000i128.into_val(&f.e),
+                    900_000_000i128.into_val(&f.e),
+                    9_999_999_999u64.into_val(&f.e),
+                ],
+            ),
+        });
+        f.e.mock_auths(&[MockAuth {
+            address: &f.sa,
+            invoke: &MockAuthInvoke {
+                contract: &f.policy_addr,
+                fn_name: "enforce",
+                args: (
+                    low_min_ctx.clone(),
+                    Vec::<Signer>::new(&f.e),
+                    rule_swap.clone(),
+                    f.sa.clone(),
+                )
+                    .into_val(&f.e),
+                sub_invokes: &[],
+            },
+        }]);
+        assert!(client
+            .try_enforce(&low_min_ctx, &Vec::new(&f.e), &rule_swap, &f.sa)
+            .is_err());
+
+        // 2. Wrong pair (random third asset) rejected
+        let rogue_tok = Address::generate(&f.e);
+        let wrong_pair_ctx = Context::Contract(ContractContext {
+            contract: f.adapter.clone(),
+            fn_name: Symbol::new(&f.e, "swap_exact_in"),
+            args: Vec::from_array(
+                &f.e,
+                [
+                    f.sa.clone().into_val(&f.e),
+                    f.xlm.clone().into_val(&f.e),
+                    rogue_tok.into_val(&f.e),
+                    10_000_000_000i128.into_val(&f.e),
+                    980_000_000i128.into_val(&f.e),
+                    9_999_999_999u64.into_val(&f.e),
+                ],
+            ),
+        });
+        f.e.mock_auths(&[MockAuth {
+            address: &f.sa,
+            invoke: &MockAuthInvoke {
+                contract: &f.policy_addr,
+                fn_name: "enforce",
+                args: (
+                    wrong_pair_ctx.clone(),
+                    Vec::<Signer>::new(&f.e),
+                    rule_swap.clone(),
+                    f.sa.clone(),
+                )
+                    .into_val(&f.e),
+                sub_invokes: &[],
+            },
+        }]);
+        assert!(client
+            .try_enforce(&wrong_pair_ctx, &Vec::new(&f.e), &rule_swap, &f.sa)
+            .is_err());
+
+        // 3. Transfer to non-allowed recipient rejected
+        let attacker = Address::generate(&f.e);
+        let bad_xfer_ctx = Context::Contract(ContractContext {
+            contract: f.usdc.clone(),
+            fn_name: symbol_short!("transfer"),
+            args: Vec::from_array(
+                &f.e,
+                [
+                    f.sa.clone().into_val(&f.e),
+                    attacker.into_val(&f.e),
+                    1_000_000i128.into_val(&f.e),
+                ],
+            ),
+        });
+        f.e.mock_auths(&[MockAuth {
+            address: &f.sa,
+            invoke: &MockAuthInvoke {
+                contract: &f.policy_addr,
+                fn_name: "enforce",
+                args: (
+                    bad_xfer_ctx.clone(),
+                    Vec::<Signer>::new(&f.e),
+                    rule_usdc.clone(),
+                    f.sa.clone(),
+                )
+                    .into_val(&f.e),
+                sub_invokes: &[],
+            },
+        }]);
+        assert!(client
+            .try_enforce(&bad_xfer_ctx, &Vec::new(&f.e), &rule_usdc, &f.sa)
+            .is_err());
+
+        // 4. Amount over remaining_debt_cap rejected
+        let over_cap_ctx = Context::Contract(ContractContext {
+            contract: f.usdc.clone(),
+            fn_name: symbol_short!("transfer"),
+            args: Vec::from_array(
+                &f.e,
+                [
+                    f.sa.clone().into_val(&f.e),
+                    f.pool.clone().into_val(&f.e),
+                    (f.params.max_repay_per_action + 1).into_val(&f.e),
+                ],
+            ),
+        });
+        f.e.mock_auths(&[MockAuth {
+            address: &f.sa,
+            invoke: &MockAuthInvoke {
+                contract: &f.policy_addr,
+                fn_name: "enforce",
+                args: (
+                    over_cap_ctx.clone(),
+                    Vec::<Signer>::new(&f.e),
+                    rule_usdc.clone(),
+                    f.sa.clone(),
+                )
+                    .into_val(&f.e),
+                sub_invokes: &[],
+            },
+        }]);
+        assert!(client
+            .try_enforce(&over_cap_ctx, &Vec::new(&f.e), &rule_usdc, &f.sa)
+            .is_err());
     }
 }

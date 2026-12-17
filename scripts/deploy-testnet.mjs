@@ -207,6 +207,9 @@ async function main() {
     const policyWasmHash = await uploadWasm(server, deployer, "kyroos_policy.wasm");
     const policyDeploy = await deployContract(server, deployer, "KyroosPolicy", policyWasmHash, [
       new Address(t.kyroos.dualOracleGuard).toScVal(),
+      new Address(deployer.publicKey()).toScVal(),
+      xdr.ScVal.scvVec([new Address(t.blendV2.pool).toScVal()]),
+      xdr.ScVal.scvVec([new Address(swapDeploy.contractId).toScVal()]),
     ]);
     const protectorWasmHash = await uploadWasm(server, deployer, "kyroos_protector.wasm");
     const protectorDeploy = await deployContract(server, deployer, "KyroosProtector", protectorWasmHash, [
@@ -315,6 +318,9 @@ async function main() {
   const policyWasmHash = await uploadWasm(server, deployer, "kyroos_policy.wasm");
   const policyDeploy = await deployContract(server, deployer, "KyroosPolicy", policyWasmHash, [
     new Address(guardDeploy.contractId).toScVal(),
+    new Address(deployer.publicKey()).toScVal(),
+    xdr.ScVal.scvVec([new Address(t.blendV2.pool).toScVal()]),
+    xdr.ScVal.scvVec([new Address(swapDeploy.contractId).toScVal()]),
   ]);
 
   // 5. KyroosProtector

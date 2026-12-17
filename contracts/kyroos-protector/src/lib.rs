@@ -26,6 +26,7 @@ pub enum ProtectorError {
     HealthNotImproved = 1206,
     DuplicateActionId = 1207,
     NotInitialized = 1208,
+    RuleNotBound = 1209,
 }
 
 #[contracttype]
@@ -204,13 +205,19 @@ fn evaluate_pool_hf(
 
         if b_tokens > 0 || d_tokens > 0 || is_col || is_debt {
             let vp = oracle.validate_price(&Asset::Stellar(addr.clone()));
-            if b_tokens > 0 && col_len < 8 {
+            if b_tokens > 0 {
+                if col_len >= 8 {
+                    panic_with_error!(e, ProtectorError::UnsupportedAsset);
+                }
                 let col_u = underlying_collateral_floor(b_tokens, res.data.b_rate)
                     .unwrap_or_else(|| panic_with_error!(e, ProtectorError::UnsupportedAsset));
                 col_terms[col_len] = (col_u, vp.p_min_14, res.config.c_factor as i128);
                 col_len += 1;
             }
-            if d_tokens > 0 && debt_len < 8 {
+            if d_tokens > 0 {
+                if debt_len >= 8 {
+                    panic_with_error!(e, ProtectorError::UnsupportedAsset);
+                }
                 let debt_u = underlying_debt_ceil(d_tokens, res.data.d_rate)
                     .unwrap_or_else(|| panic_with_error!(e, ProtectorError::UnsupportedAsset));
                 debt_terms[debt_len] = (debt_u, vp.p_max_14, res.config.l_factor as i128);
@@ -325,6 +332,16 @@ impl KyroosProtector {
         params: ProtectParams,
     ) -> Result<ProtectResult, ProtectorError> {
         smart_account.require_auth();
+
+        // K-12: Require stored rule id bound to this smart_account
+        let bound_rule_id: u32 = e
+            .storage()
+            .persistent()
+            .get(&ProtectorKey::AccountRule(smart_account.clone()))
+            .ok_or(ProtectorError::RuleNotBound)?;
+        if bound_rule_id != params.context_rule_id {
+            return Err(ProtectorError::RuleNotBound);
+        }
 
         let action_key = ProtectorKey::UsedAction(smart_account.clone(), params.action_id.clone());
         if e.storage().persistent().has(&action_key) {
@@ -678,5 +695,310 @@ impl KyroosProtector {
             partial,
             refused,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    extern crate std;
+
+    use super::*;
+    use kyroos_common::{
+        blend::{ReserveConfig, ReserveData},
+        math::SCALAR_12,
+    };
+    use soroban_sdk::{
+        testutils::{Address as _, MockAuth, MockAuthInvoke},
+        Map,
+    };
+
+    #[contracttype]
+    enum StubProtKey {
+        Reserves,
+        Positions(Address),
+        OraclePrice,
+        DuplicateRule,
+        RuleBound,
+    }
+
+    #[contract]
+    pub struct StubPool9Reserves;
+
+    #[contractimpl]
+    impl StubPool9Reserves {
+        pub fn seed(e: Env, reserves: Vec<Address>, pos: Positions, sa: Address) {
+            e.storage()
+                .instance()
+                .set(&StubProtKey::Reserves, &reserves);
+            e.storage()
+                .persistent()
+                .set(&StubProtKey::Positions(sa), &pos);
+        }
+
+        pub fn get_reserve_list(e: Env) -> Vec<Address> {
+            e.storage()
+                .instance()
+                .get(&StubProtKey::Reserves)
+                .unwrap_or_else(|| Vec::new(&e))
+        }
+
+        pub fn get_positions(e: Env, sa: Address) -> Positions {
+            e.storage()
+                .persistent()
+                .get(&StubProtKey::Positions(sa))
+                .unwrap_or(Positions {
+                    collateral: Map::new(&e),
+                    liabilities: Map::new(&e),
+                    supply: Map::new(&e),
+                })
+        }
+
+        pub fn get_reserve(e: Env, asset: Address) -> Reserve {
+            let list = Self::get_reserve_list(e.clone());
+            let mut idx = 0u32;
+            for (i, a) in list.iter().enumerate() {
+                if a == asset {
+                    idx = i as u32;
+                    break;
+                }
+            }
+            Reserve {
+                asset,
+                config: ReserveConfig {
+                    c_factor: 7_500_000,
+                    decimals: 7,
+                    enabled: true,
+                    index: idx,
+                    l_factor: 9_500_000,
+                    max_util: 9_500_000,
+                    r_base: 0,
+                    r_one: 0,
+                    r_three: 0,
+                    r_two: 0,
+                    reactivity: 0,
+                    supply_cap: i128::MAX,
+                    util: 0,
+                },
+                data: ReserveData {
+                    b_rate: SCALAR_12,
+                    b_supply: 0,
+                    backstop_credit: 0,
+                    d_rate: SCALAR_12,
+                    d_supply: 0,
+                    ir_mod: 0,
+                    last_time: 0,
+                },
+                scalar: 10_000_000,
+            }
+        }
+    }
+
+    #[contract]
+    pub struct StubOracle;
+
+    #[contractimpl]
+    impl StubOracle {
+        pub fn validate_price(e: Env, _asset: Asset) -> ValidatedPrice {
+            let now = e.ledger().timestamp();
+            ValidatedPrice {
+                p_ref_14: 10_000_000_000_000,
+                p_sec_14: 10_000_000_000_000,
+                p_min_14: 10_000_000_000_000,
+                p_max_14: 10_000_000_000_000,
+                ts_ref: now,
+                ts_sec: now,
+            }
+        }
+    }
+
+    #[contract]
+    pub struct StubPolicy;
+
+    #[contractimpl]
+    impl StubPolicy {
+        pub fn begin_execution(
+            e: Env,
+            _smart_account: Address,
+            _context_rule_id: u32,
+        ) -> PolicyState {
+            let dummy = e.current_contract_address();
+            let list: Vec<Address> = e
+                .storage()
+                .instance()
+                .get(&StubProtKey::Reserves)
+                .unwrap_or_else(|| Vec::new(&e));
+            let pool = list.get(0).unwrap_or_else(|| dummy.clone());
+            let col = list.get(1).unwrap_or_else(|| dummy.clone());
+            let debt = list.get(2).unwrap_or_else(|| dummy.clone());
+            PolicyState {
+                params: KyroosAccountParams {
+                    protector: dummy.clone(),
+                    blend_pool: pool,
+                    swap_adapter: dummy,
+                    collateral_asset: col,
+                    debt_asset: debt,
+                    trigger_hf_7: 11_500_000,
+                    target_hf_7: 13_000_000,
+                    max_cost_bps: 200,
+                    max_repay_per_action: 50_000_000_000,
+                    daily_cap: 100_000_000_000,
+                    cooldown_ledgers: 12,
+                },
+                runtime: PolicyRuntime {
+                    enabled: true,
+                    paused: false,
+                    last_action_ledger: 0,
+                    window_start_ledger: 100,
+                    daily_repaid: 0,
+                },
+            }
+        }
+
+        pub fn configure_targets(e: Env, pool: Address, col: Address, debt: Address) {
+            e.storage().instance().set(
+                &StubProtKey::Reserves,
+                &Vec::from_array(&e, [pool, col, debt]),
+            );
+        }
+    }
+
+    #[test]
+    fn k12_wrong_or_unbound_rule_id_and_duplicate_action_rejected() {
+        let e = Env::default();
+        let sa = Address::generate(&e);
+        let policy = Address::generate(&e);
+        let oracle = Address::generate(&e);
+        let prot_addr = e.register(KyroosProtector, (policy, oracle));
+
+        // 1. Unbound account cannot execute protect()
+        let p = ProtectParams {
+            action_id: BytesN::from_array(&e, &[1u8; 32]),
+            context_rule_id: 0,
+            max_rounds: 3,
+            est_cost_bps: 50,
+            stage1_hint_7: 0,
+            stage2_sell_hint_7: 0,
+        };
+        let client = KyroosProtectorClient::new(&e, &prot_addr);
+        e.mock_auths(&[MockAuth {
+            address: &sa,
+            invoke: &MockAuthInvoke {
+                contract: &prot_addr,
+                fn_name: "protect",
+                args: (sa.clone(), p.clone()).into_val(&e),
+                sub_invokes: &[],
+            },
+        }]);
+        assert_eq!(
+            client.try_protect(&sa, &p),
+            Err(Ok(ProtectorError::RuleNotBound))
+        );
+
+        // 2. Bind rule id 4 and confirm wrong rule_id (0) rejected with RuleNotBound
+        e.as_contract(&prot_addr, || {
+            e.storage()
+                .persistent()
+                .set(&ProtectorKey::AccountRule(sa.clone()), &4u32);
+        });
+        assert_eq!(client.get_protector_rule(&sa), Some(4u32));
+        e.mock_auths(&[MockAuth {
+            address: &sa,
+            invoke: &MockAuthInvoke {
+                contract: &prot_addr,
+                fn_name: "protect",
+                args: (sa.clone(), p.clone()).into_val(&e),
+                sub_invokes: &[],
+            },
+        }]);
+        assert_eq!(
+            client.try_protect(&sa, &p),
+            Err(Ok(ProtectorError::RuleNotBound))
+        );
+
+        // 3. Seed duplicate action_id and verify DuplicateActionId rejected with bound rule_id
+        e.as_contract(&prot_addr, || {
+            e.storage().persistent().set(
+                &ProtectorKey::UsedAction(sa.clone(), p.action_id.clone()),
+                &true,
+            );
+        });
+        let p_bound = ProtectParams {
+            context_rule_id: 4,
+            ..p
+        };
+        e.mock_auths(&[MockAuth {
+            address: &sa,
+            invoke: &MockAuthInvoke {
+                contract: &prot_addr,
+                fn_name: "protect",
+                args: (sa.clone(), p_bound.clone()).into_val(&e),
+                sub_invokes: &[],
+            },
+        }]);
+        assert_eq!(
+            client.try_protect(&sa, &p_bound),
+            Err(Ok(ProtectorError::DuplicateActionId))
+        );
+    }
+
+    #[test]
+    fn k07_more_than_8_positions_returns_unsupported_asset() {
+        let e = Env::default();
+        let sa = Address::generate(&e);
+        let pool_addr = e.register(StubPool9Reserves, ());
+        let oracle_addr = e.register(StubOracle, ());
+        let policy_addr = e.register(StubPolicy, ());
+        let prot_addr = e.register(KyroosProtector, (policy_addr.clone(), oracle_addr));
+
+        let mut reserves = Vec::new(&e);
+        let mut col_map = Map::new(&e);
+        for i in 0..9u32 {
+            let asset = Address::generate(&e);
+            reserves.push_back(asset);
+            col_map.set(i, 1_000_000_000i128);
+        }
+        let debt_asset = reserves.get_unchecked(8);
+        let mut liab_map = Map::new(&e);
+        liab_map.set(8u32, 500_000_000i128);
+
+        StubPool9ReservesClient::new(&e, &pool_addr).seed(
+            &reserves,
+            &Positions {
+                collateral: col_map,
+                liabilities: liab_map,
+                supply: Map::new(&e),
+            },
+            &sa,
+        );
+        StubPolicyClient::new(&e, &policy_addr).configure_targets(
+            &pool_addr,
+            &reserves.get_unchecked(0),
+            &debt_asset,
+        );
+        e.as_contract(&prot_addr, || {
+            e.storage()
+                .persistent()
+                .set(&ProtectorKey::AccountRule(sa.clone()), &0u32);
+        });
+
+        let p = ProtectParams {
+            action_id: BytesN::from_array(&e, &[9u8; 32]),
+            context_rule_id: 0,
+            max_rounds: 3,
+            est_cost_bps: 50,
+            stage1_hint_7: 0,
+            stage2_sell_hint_7: 0,
+        };
+        e.mock_auths(&[MockAuth {
+            address: &sa,
+            invoke: &MockAuthInvoke {
+                contract: &prot_addr,
+                fn_name: "protect",
+                args: (sa.clone(), p.clone()).into_val(&e),
+                sub_invokes: &[],
+            },
+        }]);
+        let res = KyroosProtectorClient::new(&e, &prot_addr).try_protect(&sa, &p);
+        assert_eq!(res, Err(Ok(ProtectorError::UnsupportedAsset)));
     }
 }

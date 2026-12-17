@@ -88,7 +88,7 @@ export function ArmShieldCard({
       setTriggerHf("1.15");
       setTargetHf("1.30");
     } else {
-      setTriggerHf("1.08");
+      setTriggerHf("1.10");
       setTargetHf("1.21");
     }
   };
@@ -235,7 +235,7 @@ export function ArmShieldCard({
   const presets: Array<{ id: Preset; title: string; sub: string; badge: string }> = [
     { id: "chill", title: "Chill (Early Cushion)", sub: "Trigger 1.25 -> Target 1.45", badge: "Conservative" },
     { id: "balanced", title: "Balanced (Default)", sub: "Trigger 1.15 -> Target 1.30", badge: "Recommended" },
-    { id: "tight", title: "Tight (Max Capital)", sub: "Trigger 1.08 -> Target 1.21", badge: "Tight" },
+    { id: "tight", title: "Tight (Max Capital)", sub: "Trigger 1.10 -> Target 1.21", badge: "Tight" },
   ];
 
   return (

@@ -2,20 +2,38 @@
 
 ## 1. Required Soroban Exploit Regression Tests
 Every CI run must execute and pass explicit regression tests in `contracts/` reproducing and blocking:
-1. **OpenZeppelin GHSA-jpg9-m7w4-c7wc (`#3017`):** Delegated signer matching an authorized context contract is rejected (`DelegatedSignerIsContextContract`).
-2. **YieldBlox Feb 2026 2-Tick 100x Oracle Spike:** Two consecutive poisoned Reflector ticks ($106.74 vs $1.06 secondary) fail closed with `OracleDivergence` and zero funds moved.
-3. **Blend Status 3 ("On Ice") Pool Freeze:** When `flash_loan` and `Borrow` are blocked, Stage 1 Reserve-First Repay and Stage 2 Mode B Iterative Unwind succeed atomically.
-4. **Comet-Style Same-Asset Swap (`SameToken`):** Attempting to swap identical `token_in == token_out` reverts cleanly.
-5. **K2 `#44452` Public-Getter TTL Griefing:** Read-only oracle getters never extend persistent storage TTL.
-6. **Soroban Persistent Entry Archival Recovery:** Expired persistent policy/keeper entries are surfaced cleanly and recovered via `RestoreFootprintOp`.
 
-## 2. Verification Pipeline
+1. **OpenZeppelin GHSA-jpg9-m7w4-c7wc (`#3017`):** Delegated signer matching an authorized context contract is rejected (`DelegatedSignerIsContextContract`).
+   - **Passing Test:** `contracts/lab-mocks/src/tests.rs` -> `regression_ghsa_jpg9_m7w4_c7wc_delegated_context_contract_rejected`
+2. **YieldBlox Feb 2026 2-Tick 100x Oracle Spike:** Two consecutive poisoned Reflector ticks ($106.74 vs $1.06 secondary) fail closed with `OracleDivergence` and zero funds moved.
+   - **Passing Tests:** `contracts/dual-oracle-guard/src/lib.rs` -> `test_yieldblox_two_poisoned_ticks_fails_closed`; `contracts/lab-mocks/src/tests.rs` -> `regression_yieldblox_2tick_100x_spike_and_staleness_fail_closed`
+3. **Blend Status 3 ("On Ice") Pool Freeze:** When `flash_loan` and `Borrow` are blocked, Stage 1 Reserve-First Repay and Stage 2 Mode B Iterative Unwind succeed atomically.
+   - **Passing Test:** `contracts/lab-mocks/src/tests.rs` -> `regression_blend_on_ice_status3_mode_b_succeeds_while_flash_loan_reverts`
+4. **Comet-Style Same-Asset Swap (`SameToken`):** Attempting to swap identical `token_in == token_out` reverts cleanly.
+   - **Passing Test:** `contracts/lab-mocks/src/tests.rs` -> `regression_comet_same_asset_swap_reverts`
+5. **K2 `#44452` Public-Getter TTL Griefing:** Read-only oracle getters never extend persistent storage TTL.
+   - **Passing Tests:** `contracts/dual-oracle-guard/src/lib.rs` -> `test_getter_never_extends_persistent_or_instance_ttl`; `contracts/lab-mocks/src/tests.rs` -> `security_k2_44452_oracle_getters_never_extend_persistent_ttl`
+6. **Soroban Persistent Entry Archival Recovery:** Persistent policy entries are extended >= 30 days on-chain and SDK provides `RestoreFootprintOp` recovery XDR builder.
+   - **Passing Tests:** `contracts/lab-mocks/src/tests.rs` -> `security_persistent_policy_ttl_extended_30_days`; `packages/sdk/test/testnet.test.ts` -> `SDK exposes static client protect sim, fee estimator, asset deposit, and archival restore helpers`
+
+## 2. Protocol Hardening Coverage (K-01..K-12)
+
+| ID | Requirement | Enforced In | Passing Test(s) |
+| --- | --- | --- | --- |
+| **K-01** | `ActiveExecution` written in `enforce(protect)` / `begin_execution` and required in `enforce(subcall)` | `contracts/kyroos-policy/src/lib.rs` | `lab-mocks`: `k01_exploit1_toplevel_swap_usdc_zero_min_out_rejected`, `k01_exploit2_toplevel_transfer_to_swap_adapter_rejected`, `k01_exploit3_toplevel_withdraw_all_collateral_rejected`; `kyroos-policy`: `policy_enforce_rejects_oracle_floor_wrong_pair_bad_transfer_and_over_cap` |
+| **K-02** | Pre-check before withdraw + Option B collateral re-supply on swap fail + non-error `ProtectionRefused` | `contracts/kyroos-protector/src/lib.rs` | `lab-mocks`: `k02_thin_pool_refusal_keeps_balances_and_persists_event`, `k02_forced_round2_swap_failure_rolls_back_withdrawn_collateral` |
+| **K-03** | Single canonical `AccountParams(Address)` per smart account | `contracts/kyroos-policy/src/lib.rs` | `kyroos-policy`: `k03_k12_canonical_params_and_bound_rule_enforced` |
+| **K-04** | Hard bounds (`trigger >= 1.10`, `target <= 2.00`, `max_cost <= 500 bps`) + 24h (`86,400s`) timelocked allowlist for pools/adapters | `contracts/kyroos-policy/src/lib.rs` | `kyroos-policy`: `k04_bounds_and_timelocked_allowlist_enforced` |
+| **K-07** | More than 8 collateral or debt positions returns `UnsupportedAsset` (`#1203`) | `contracts/kyroos-protector/src/lib.rs` | `kyroos-protector`: `k07_more_than_8_positions_returns_unsupported_asset` |
+| **K-12** | `context_rule_id` stored & bound to the account (`AccountRule` in protector, `RuleBound` in policy) | `contracts/kyroos-protector/src/lib.rs`, `contracts/kyroos-policy/src/lib.rs` | `kyroos-protector`: `k12_wrong_or_unbound_rule_id_and_duplicate_action_rejected`; `kyroos-policy`: `k03_k12_canonical_params_and_bound_rule_enforced` |
+
+## 3. Verification Pipeline
 - `cargo fmt --check`
 - `cargo clippy --workspace --all-targets -- -D warnings`
-- `cargo test --workspace` (with real `env.set_auths()` and resource assertions)
+- `cargo test --workspace` (with real `env.set_auths()` / `MockAuth` and resource assertions)
 - `cargo scout-audit` (when installed) & `cargo audit`
 
-## 3. User Disclosures
+## 4. User Disclosures
 - Non-custodial Smart Account policy execution; user retains custody at all times.
 - Testnet MVP deployment—do not send Mainnet assets to Testnet contracts.
 - Educational Reserve-First VDA overview is informational only and does not constitute tax or financial advice.
