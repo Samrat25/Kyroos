@@ -128,7 +128,10 @@ impl RedStoneSep40Adapter {
             .get(&AdapterKey::SourceDecimals)
             .unwrap_or(8);
         let client = RedStoneMultiFeedClient::new(&e, &redstone);
-        let raw = client.read_price_data_for_feed(&feed_id);
+        let raw = client
+            .try_read_price_data_for_feed(&feed_id)
+            .ok()
+            .and_then(|r| r.ok())?;
         convert_price_data(&e, &raw, source_decimals)
     }
 
@@ -145,7 +148,10 @@ impl RedStoneSep40Adapter {
             .get(&AdapterKey::SourceDecimals)
             .unwrap_or(8);
         let client = RedStoneMultiFeedClient::new(&e, &redstone);
-        let hist = client.read_price_history(&feed_id, &records);
+        let hist = client
+            .try_read_price_history(&feed_id, &records)
+            .ok()
+            .and_then(|r| r.ok())?;
         if hist.is_empty() {
             return None;
         }
@@ -158,5 +164,45 @@ impl RedStoneSep40Adapter {
 
     pub fn price(e: Env, asset: Asset, _timestamp: u64) -> Option<Sep40PriceData> {
         Self::lastprice(e, asset)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    extern crate std;
+
+    use super::*;
+    use soroban_sdk::{testutils::Address as _, Env};
+
+    #[contract]
+    struct FailingRedStoneFeed;
+
+    #[contractimpl]
+    impl FailingRedStoneFeed {
+        pub fn read_price_data_for_feed(_e: Env, _feed_id: String) -> RedStonePriceData {
+            panic!("upstream redstone unavailable");
+        }
+
+        pub fn read_price_history(
+            _e: Env,
+            _feed_id: String,
+            _limit: u32,
+        ) -> Vec<RedStonePriceData> {
+            panic!("upstream redstone history unavailable");
+        }
+    }
+
+    #[test]
+    fn redstone_adapter_returns_none_cleanly_when_upstream_reverts() {
+        let e = Env::default();
+        let xlm = Address::generate(&e);
+        let rs = e.register(FailingRedStoneFeed, ());
+        let mut feeds = Map::new(&e);
+        feeds.set(xlm.clone(), String::from_str(&e, "XLM"));
+        let adapter = e.register(RedStoneSep40Adapter, (rs, 8u32, feeds));
+        let client = RedStoneSep40AdapterClient::new(&e, &adapter);
+
+        assert_eq!(client.lastprice(&Asset::Stellar(xlm.clone())), None);
+        assert_eq!(client.prices(&Asset::Stellar(xlm), &6), None);
     }
 }

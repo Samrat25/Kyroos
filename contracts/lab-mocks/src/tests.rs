@@ -1282,3 +1282,152 @@ fn security_persistent_policy_ttl_extended_30_days() {
         kyroos_policy::POLICY_EXTEND_AMOUNT
     );
 }
+
+#[test]
+fn security_ttl_extended_for_params_rule_and_protector_after_protect() {
+    let f = setup_fixture();
+    let e = &f.e;
+
+    // Advance ledger by > 1 day so persistent entries drop below POLICY_TTL_THRESHOLD
+    e.ledger().with_mut(|l| {
+        l.sequence_number += 20_000;
+        l.timestamp += 100_000;
+    });
+    set_dual_prices(
+        e,
+        &f.reflector,
+        &f.redstone_raw,
+        &f.xlm,
+        &f.usdc,
+        13_800_000_000_000,
+        13_800_000,
+    );
+
+    let client = KyroosProtectorClient::new(e, &f.protector);
+    let _ = client.protect(
+        &f.smart_account,
+        &ProtectParams {
+            action_id: BytesN::from_array(e, &[88u8; 32]),
+            context_rule_id: f.rule_protector,
+            max_rounds: 3,
+            est_cost_bps: 50,
+            stage1_hint_7: 0,
+            stage2_sell_hint_7: 0,
+        },
+    );
+
+    let min_expected = kyroos_policy::POLICY_EXTEND_AMOUNT - 1;
+    let (params_ttl, rule_ttl, runtime_ttl) = e.as_contract(&f.policy, || {
+        (
+            e.storage()
+                .persistent()
+                .get_ttl(&kyroos_policy::PolicyStorageKey::AccountParams(
+                    f.smart_account.clone(),
+                )),
+            e.storage()
+                .persistent()
+                .get_ttl(&kyroos_policy::PolicyStorageKey::RuleBound(
+                    f.smart_account.clone(),
+                    f.rule_protector,
+                )),
+            e.storage()
+                .persistent()
+                .get_ttl(&kyroos_policy::PolicyStorageKey::Runtime(
+                    f.smart_account.clone(),
+                )),
+        )
+    });
+    assert!(
+        params_ttl >= min_expected,
+        "AccountParams TTL stale: {params_ttl}"
+    );
+    assert!(rule_ttl >= min_expected, "RuleBound TTL stale: {rule_ttl}");
+    assert!(
+        runtime_ttl >= min_expected,
+        "Runtime TTL stale: {runtime_ttl}"
+    );
+
+    let protector_rule_ttl = e.as_contract(&f.protector, || {
+        e.storage()
+            .persistent()
+            .get_ttl(&kyroos_protector::ProtectorKey::AccountRule(
+                f.smart_account.clone(),
+            ))
+    });
+    assert!(
+        protector_rule_ttl >= min_expected,
+        "Protector AccountRule TTL stale: {protector_rule_ttl}"
+    );
+}
+
+#[test]
+fn measure_protect_soroban_cpu_memory_and_footprint() {
+    extern crate std;
+
+    // 1. Measure Stage 1 Reserve-First protect()
+    let f1 = setup_fixture();
+    f1.e.cost_estimate().budget().reset_default();
+    f1.e.cost_estimate().budget().reset_unlimited();
+    let c1 = KyroosProtectorClient::new(&f1.e, &f1.protector);
+    let cpu_before_1 = f1.e.cost_estimate().budget().cpu_instruction_cost();
+    let mem_before_1 = f1.e.cost_estimate().budget().memory_bytes_cost();
+    let res1 = c1.protect(
+        &f1.smart_account,
+        &ProtectParams {
+            action_id: BytesN::from_array(&f1.e, &[71u8; 32]),
+            context_rule_id: f1.rule_protector,
+            max_rounds: 5,
+            est_cost_bps: 50,
+            stage1_hint_7: 0,
+            stage2_sell_hint_7: 0,
+        },
+    );
+    let cpu_stage1 = f1.e.cost_estimate().budget().cpu_instruction_cost() - cpu_before_1;
+    let mem_stage1 = f1.e.cost_estimate().budget().memory_bytes_cost() - mem_before_1;
+    let res_s1 = f1.e.cost_estimate().resources();
+    assert!(res1.stage1_repaid > 0);
+    std::println!(
+        "[RESOURCE-STAGE1] cpu_insns={cpu_stage1} mem_bytes={mem_stage1} instructions={} read_entries={} write_entries={} read_bytes={} write_bytes={}",
+        res_s1.instructions,
+        res_s1.disk_read_entries,
+        res_s1.write_entries,
+        res_s1.disk_read_bytes,
+        res_s1.write_bytes
+    );
+
+    // 2. Measure Stage 2 Mode B Withdraw-Swap-Repay protect()
+    let f2 = setup_fixture();
+    let usdc_client = TokenClient::new(&f2.e, &f2.usdc);
+    let sink = Address::generate(&f2.e);
+    usdc_client.transfer(&f2.smart_account, &sink, &30_000_000_000i128);
+    f2.e.cost_estimate().budget().reset_unlimited();
+    let c2 = KyroosProtectorClient::new(&f2.e, &f2.protector);
+    let cpu_before_2 = f2.e.cost_estimate().budget().cpu_instruction_cost();
+    let mem_before_2 = f2.e.cost_estimate().budget().memory_bytes_cost();
+    let res2 = c2.protect(
+        &f2.smart_account,
+        &ProtectParams {
+            action_id: BytesN::from_array(&f2.e, &[72u8; 32]),
+            context_rule_id: f2.rule_protector,
+            max_rounds: 5,
+            est_cost_bps: 50,
+            stage1_hint_7: 0,
+            stage2_sell_hint_7: 0,
+        },
+    );
+    let cpu_stage2 = f2.e.cost_estimate().budget().cpu_instruction_cost() - cpu_before_2;
+    let mem_stage2 = f2.e.cost_estimate().budget().memory_bytes_cost() - mem_before_2;
+    let res_s2 = f2.e.cost_estimate().resources();
+    assert!(res2.stage2_repaid > 0);
+    std::println!(
+        "[RESOURCE-STAGE2] cpu_insns={cpu_stage2} mem_bytes={mem_stage2} instructions={} read_entries={} write_entries={} read_bytes={} write_bytes={}",
+        res_s2.instructions,
+        res_s2.disk_read_entries,
+        res_s2.write_entries,
+        res_s2.disk_read_bytes,
+        res_s2.write_bytes
+    );
+
+    assert!(cpu_stage1 < 100_000_000, "Stage 1 exceeded 100M CPU limit");
+    assert!(cpu_stage2 < 100_000_000, "Stage 2 exceeded 100M CPU limit");
+}

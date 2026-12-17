@@ -81,6 +81,12 @@ pub struct ExecutionBudget {
     pub ledger: u32,
     pub remaining_debt_cap: i128,
     pub max_col_cap: i128,
+    pub remaining_submit_debt: i128,
+    pub remaining_xfer_debt: i128,
+    pub remaining_withdraw_col: i128,
+    pub remaining_xfer_col: i128,
+    pub remaining_swap_col: i128,
+    pub remaining_swap_debt: i128,
     pub col_p_min_14: i128,
     pub debt_p_max_14: i128,
 }
@@ -274,6 +280,12 @@ impl Policy for KyroosPolicy {
                 ledger: current_ledger,
                 remaining_debt_cap,
                 max_col_cap: 0,
+                remaining_submit_debt: remaining_debt_cap,
+                remaining_xfer_debt: remaining_debt_cap,
+                remaining_withdraw_col: 0,
+                remaining_xfer_col: 0,
+                remaining_swap_col: 0,
+                remaining_swap_debt: remaining_debt_cap,
                 col_p_min_14: 0,
                 debt_p_max_14: 0,
             };
@@ -295,6 +307,9 @@ impl Policy for KyroosPolicy {
                             mul_div_floor(remaining_debt_cap, dp.p_max_14, cp.p_min_14)
                                 .unwrap_or(0)
                                 .saturating_add(1);
+                        budget.remaining_withdraw_col = budget.max_col_cap;
+                        budget.remaining_xfer_col = budget.max_col_cap;
+                        budget.remaining_swap_col = budget.max_col_cap;
                     }
                 }
             }
@@ -305,7 +320,7 @@ impl Policy for KyroosPolicy {
 
         // K-01: Every sub-call under CallContract policy MUST execute inside an active protector session
         let active_key = PolicyStorageKey::ActiveExecution(smart_account.clone());
-        let budget: ExecutionBudget = e
+        let mut budget: ExecutionBudget = e
             .storage()
             .temporary()
             .get(&active_key)
@@ -340,12 +355,19 @@ impl Policy for KyroosPolicy {
                     panic_with_error!(e, KyroosPolicyError::DailyCapExceeded);
                 }
                 if req.request_type == RequestType::Repay as u32 {
-                    if req.address != params.debt_asset || req.amount > budget.remaining_debt_cap {
+                    if req.address != params.debt_asset || req.amount > budget.remaining_submit_debt
+                    {
                         panic_with_error!(e, KyroosPolicyError::DailyCapExceeded);
                     }
-                } else if req.request_type == RequestType::WithdrawCollateral as u32
-                    || req.request_type == RequestType::SupplyCollateral as u32
-                {
+                    budget.remaining_submit_debt -= req.amount;
+                } else if req.request_type == RequestType::WithdrawCollateral as u32 {
+                    if req.address != params.collateral_asset
+                        || req.amount > budget.remaining_withdraw_col
+                    {
+                        panic_with_error!(e, KyroosPolicyError::DailyCapExceeded);
+                    }
+                    budget.remaining_withdraw_col -= req.amount;
+                } else if req.request_type == RequestType::SupplyCollateral as u32 {
                     if req.address != params.collateral_asset || req.amount > budget.max_col_cap {
                         panic_with_error!(e, KyroosPolicyError::DailyCapExceeded);
                     }
@@ -353,6 +375,7 @@ impl Policy for KyroosPolicy {
                     panic_with_error!(e, KyroosPolicyError::UnauthorizedDestination);
                 }
             }
+            e.storage().temporary().set(&active_key, &budget);
             return;
         }
 
@@ -385,7 +408,7 @@ impl Policy for KyroosPolicy {
 
             let oracle_floor =
                 if token_in == params.collateral_asset && token_out == params.debt_asset {
-                    if amount_in > budget.max_col_cap {
+                    if amount_in > budget.remaining_swap_col {
                         panic_with_error!(e, KyroosPolicyError::DailyCapExceeded);
                     }
                     let price_num = budget
@@ -396,9 +419,12 @@ impl Policy for KyroosPolicy {
                         .debt_p_max_14
                         .checked_mul(BPS_DENOM)
                         .unwrap_or_else(|| panic_with_error!(e, KyroosPolicyError::InvalidConfig));
-                    mul_div_floor(amount_in, price_num, price_den).unwrap_or(0)
+                    let floor = mul_div_floor(amount_in, price_num, price_den)
+                        .unwrap_or_else(|| panic_with_error!(e, KyroosPolicyError::InvalidConfig));
+                    budget.remaining_swap_col -= amount_in;
+                    floor
                 } else if token_in == params.debt_asset && token_out == params.collateral_asset {
-                    if amount_in > budget.remaining_debt_cap {
+                    if amount_in > budget.remaining_swap_debt {
                         panic_with_error!(e, KyroosPolicyError::DailyCapExceeded);
                     }
                     let price_num = budget
@@ -409,7 +435,10 @@ impl Policy for KyroosPolicy {
                         .col_p_min_14
                         .checked_mul(BPS_DENOM)
                         .unwrap_or_else(|| panic_with_error!(e, KyroosPolicyError::InvalidConfig));
-                    mul_div_floor(amount_in, price_num, price_den).unwrap_or(0)
+                    let floor = mul_div_floor(amount_in, price_num, price_den)
+                        .unwrap_or_else(|| panic_with_error!(e, KyroosPolicyError::InvalidConfig));
+                    budget.remaining_swap_debt -= amount_in;
+                    floor
                 } else {
                     panic_with_error!(e, KyroosPolicyError::UnauthorizedDestination);
                 };
@@ -417,6 +446,7 @@ impl Policy for KyroosPolicy {
             if min_out < oracle_floor {
                 panic_with_error!(e, KyroosPolicyError::UnauthorizedDestination);
             }
+            e.storage().temporary().set(&active_key, &budget);
             return;
         }
 
@@ -441,14 +471,18 @@ impl Policy for KyroosPolicy {
             if to != params.blend_pool && to != params.swap_adapter {
                 panic_with_error!(e, KyroosPolicyError::UnauthorizedDestination);
             }
-            let cap = if contract == params.debt_asset {
-                budget.remaining_debt_cap
+            if contract == params.debt_asset {
+                if amount > budget.remaining_xfer_debt {
+                    panic_with_error!(e, KyroosPolicyError::DailyCapExceeded);
+                }
+                budget.remaining_xfer_debt -= amount;
             } else {
-                budget.max_col_cap
-            };
-            if amount > cap {
-                panic_with_error!(e, KyroosPolicyError::DailyCapExceeded);
+                if amount > budget.remaining_xfer_col {
+                    panic_with_error!(e, KyroosPolicyError::DailyCapExceeded);
+                }
+                budget.remaining_xfer_col -= amount;
             }
+            e.storage().temporary().set(&active_key, &budget);
             return;
         }
 
@@ -563,6 +597,11 @@ impl Policy for KyroosPolicy {
                 .remove(&PolicyStorageKey::AccountParams(smart_account.clone()));
         } else {
             e.storage().persistent().set(&rules_key, &next_rules);
+            e.storage().persistent().extend_ttl(
+                &rules_key,
+                POLICY_TTL_THRESHOLD,
+                POLICY_EXTEND_AMOUNT,
+            );
         }
 
         PolicyUninstalled {
@@ -759,6 +798,12 @@ impl KyroosPolicy {
             ledger: current_ledger,
             remaining_debt_cap,
             max_col_cap: 0,
+            remaining_submit_debt: remaining_debt_cap,
+            remaining_xfer_debt: remaining_debt_cap,
+            remaining_withdraw_col: 0,
+            remaining_xfer_col: 0,
+            remaining_swap_col: 0,
+            remaining_swap_debt: remaining_debt_cap,
             col_p_min_14: 0,
             debt_p_max_14: 0,
         };
@@ -789,6 +834,9 @@ impl KyroosPolicy {
             .unwrap_or(0)
             .saturating_add(1);
         budget.max_col_cap = max_col_cap;
+        budget.remaining_withdraw_col = max_col_cap;
+        budget.remaining_xfer_col = max_col_cap;
+        budget.remaining_swap_col = max_col_cap;
         budget.col_p_min_14 = col_p_min_14;
         budget.debt_p_max_14 = debt_p_max_14;
         e.storage().temporary().set(&active_key, &budget);
@@ -834,6 +882,16 @@ impl KyroosPolicy {
         runtime.daily_repaid = new_daily;
         runtime.last_action_ledger = current_ledger;
         save_runtime(&e, &smart_account, &runtime);
+        let params_key = PolicyStorageKey::AccountParams(smart_account.clone());
+        e.storage().persistent().extend_ttl(
+            &params_key,
+            POLICY_TTL_THRESHOLD,
+            POLICY_EXTEND_AMOUNT,
+        );
+        let bound_key = PolicyStorageKey::RuleBound(smart_account.clone(), context_rule_id);
+        e.storage()
+            .persistent()
+            .extend_ttl(&bound_key, POLICY_TTL_THRESHOLD, POLICY_EXTEND_AMOUNT);
 
         PolicyActionCommitted {
             smart_account,
@@ -1465,6 +1523,120 @@ mod tests {
             client.try_enforce(&over_cap_ctx, &Vec::new(&f.e), &rule_usdc, &f.sa),
             Err(Ok(soroban_sdk::Error::from_contract_error(
                 KyroosPolicyError::DailyCapExceeded as u32
+            )))
+        );
+    }
+
+    #[test]
+    fn enforce_rejects_cumulative_transfers_exceeding_per_action_cap() {
+        let f = setup_active_enforce_fixture();
+        let client = KyroosPolicyClient::new(&f.e, &f.policy_addr);
+        let rule_usdc = dummy_rule(&f.e, 3, &f.usdc);
+
+        let full_cap_ctx = Context::Contract(ContractContext {
+            contract: f.usdc.clone(),
+            fn_name: symbol_short!("transfer"),
+            args: Vec::from_array(
+                &f.e,
+                [
+                    f.sa.clone().into_val(&f.e),
+                    f.pool.clone().into_val(&f.e),
+                    f.params.max_repay_per_action.into_val(&f.e),
+                ],
+            ),
+        });
+        auth_for(
+            &f.e,
+            &f.sa,
+            &f.policy_addr,
+            "enforce",
+            std::vec![
+                to_scval(&f.e, full_cap_ctx.clone()),
+                to_scval(&f.e, Vec::<Signer>::new(&f.e)),
+                to_scval(&f.e, rule_usdc.clone()),
+                to_scval(&f.e, f.sa.clone()),
+            ],
+            20,
+        );
+        client.enforce(&full_cap_ctx, &Vec::new(&f.e), &rule_usdc, &f.sa);
+
+        // Second full-cap transfer in same tx must fail cumulative remaining_debt_cap
+        auth_for(
+            &f.e,
+            &f.sa,
+            &f.policy_addr,
+            "enforce",
+            std::vec![
+                to_scval(&f.e, full_cap_ctx.clone()),
+                to_scval(&f.e, Vec::<Signer>::new(&f.e)),
+                to_scval(&f.e, rule_usdc.clone()),
+                to_scval(&f.e, f.sa.clone()),
+            ],
+            21,
+        );
+        assert_eq!(
+            client.try_enforce(&full_cap_ctx, &Vec::new(&f.e), &rule_usdc, &f.sa),
+            Err(Ok(soroban_sdk::Error::from_contract_error(
+                KyroosPolicyError::DailyCapExceeded as u32
+            )))
+        );
+    }
+
+    #[test]
+    fn enforce_rejects_oracle_floor_overflow_instead_of_zero() {
+        let f = setup_active_enforce_fixture();
+        let client = KyroosPolicyClient::new(&f.e, &f.policy_addr);
+        let rule_swap = dummy_rule(&f.e, 2, &f.adapter);
+
+        // Choose debt_p_max_14 * 9800 < i128::MAX while amount_in * price_num / 10_000 > i128::MAX
+        let extreme_debt_p = i128::MAX / 20_000;
+        auth_for(
+            &f.e,
+            &f.protector,
+            &f.policy_addr,
+            "set_execution_oracle_bounds",
+            std::vec![
+                to_scval(&f.e, f.sa.clone()),
+                to_scval(&f.e, 0u32),
+                to_scval(&f.e, 1i128),
+                to_scval(&f.e, extreme_debt_p),
+            ],
+            22,
+        );
+        client.set_execution_oracle_bounds(&f.sa, &0u32, &1, &extreme_debt_p);
+
+        let swap_ctx = Context::Contract(ContractContext {
+            contract: f.adapter.clone(),
+            fn_name: Symbol::new(&f.e, "swap_exact_in"),
+            args: Vec::from_array(
+                &f.e,
+                [
+                    f.sa.clone().into_val(&f.e),
+                    f.usdc.clone().into_val(&f.e),
+                    f.xlm.clone().into_val(&f.e),
+                    100_000i128.into_val(&f.e),
+                    0i128.into_val(&f.e),
+                    9_999_999_999u64.into_val(&f.e),
+                ],
+            ),
+        });
+        auth_for(
+            &f.e,
+            &f.sa,
+            &f.policy_addr,
+            "enforce",
+            std::vec![
+                to_scval(&f.e, swap_ctx.clone()),
+                to_scval(&f.e, Vec::<Signer>::new(&f.e)),
+                to_scval(&f.e, rule_swap.clone()),
+                to_scval(&f.e, f.sa.clone()),
+            ],
+            23,
+        );
+        assert_eq!(
+            client.try_enforce(&swap_ctx, &Vec::new(&f.e), &rule_swap, &f.sa),
+            Err(Ok(soroban_sdk::Error::from_contract_error(
+                KyroosPolicyError::InvalidConfig as u32
             )))
         );
     }

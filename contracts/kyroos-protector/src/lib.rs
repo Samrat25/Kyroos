@@ -98,7 +98,7 @@ pub struct ProtectResult {
 
 #[contracttype]
 #[derive(Clone)]
-enum ProtectorKey {
+pub enum ProtectorKey {
     PolicyContract,
     OracleGuard,
     UsedAction(Address, BytesN<32>),
@@ -439,7 +439,9 @@ impl KyroosProtector {
                 let new_pos =
                     pool_client.submit(&smart_account, &smart_account, &smart_account, &reqs);
                 stage1_repaid = needed_1;
-                remaining_cap -= needed_1;
+                remaining_cap = remaining_cap
+                    .checked_sub(needed_1)
+                    .ok_or(ProtectorError::ZeroAction)?;
                 let new_dt = new_pos.liabilities.get(debt_res.config.index).unwrap_or(0);
                 debt_u = underlying_debt_ceil(new_dt, debt_res.data.d_rate).unwrap_or(0);
             }
@@ -537,12 +539,15 @@ impl KyroosProtector {
                 }
             }
 
-            let min_out = mul_div_floor(
-                bounded_sell,
-                col_price.p_min_14 * (BPS_DENOM - cfg.max_cost_bps),
-                debt_price.p_max_14 * BPS_DENOM,
-            )
-            .unwrap_or(0);
+            let price_num = col_price
+                .p_min_14
+                .checked_mul(BPS_DENOM - cfg.max_cost_bps)
+                .ok_or(ProtectorError::SlippageExceeded)?;
+            let price_den = debt_price
+                .p_max_14
+                .checked_mul(BPS_DENOM)
+                .ok_or(ProtectorError::SlippageExceeded)?;
+            let min_out = mul_div_floor(bounded_sell, price_num, price_den).unwrap_or(0);
 
             let mut w_reqs = Vec::new(&e);
             w_reqs.push_back(Request {
@@ -553,7 +558,7 @@ impl KyroosProtector {
             let _after_w =
                 pool_client.submit(&smart_account, &smart_account, &smart_account, &w_reqs);
 
-            let deadline = e.ledger().timestamp() + 120;
+            let deadline = e.ledger().timestamp().saturating_add(120);
             let swap_res = swap_client.try_swap_exact_in(
                 &smart_account,
                 &cfg.collateral_asset,
@@ -606,9 +611,15 @@ impl KyroosProtector {
                 });
                 let after_r =
                     pool_client.submit(&smart_account, &smart_account, &smart_account, &r_reqs);
-                stage2_swapped_col += bounded_sell;
-                stage2_repaid += repay_amt;
-                remaining_cap -= repay_amt;
+                stage2_swapped_col = stage2_swapped_col
+                    .checked_add(bounded_sell)
+                    .ok_or(ProtectorError::ZeroAction)?;
+                stage2_repaid = stage2_repaid
+                    .checked_add(repay_amt)
+                    .ok_or(ProtectorError::ZeroAction)?;
+                remaining_cap = remaining_cap
+                    .checked_sub(repay_amt)
+                    .ok_or(ProtectorError::ZeroAction)?;
 
                 let new_bt = after_r.collateral.get(col_res.config.index).unwrap_or(0);
                 let new_dt = after_r.liabilities.get(debt_res.config.index).unwrap_or(0);
@@ -629,10 +640,18 @@ impl KyroosProtector {
             .unwrap_or(0);
         }
 
-        let total_repaid = stage1_repaid + stage2_repaid;
+        let total_repaid = stage1_repaid
+            .checked_add(stage2_repaid)
+            .ok_or(ProtectorError::ZeroAction)?;
         if total_repaid <= 0 {
             policy_client.abort_execution(&smart_account, &params.context_rule_id);
             if refused {
+                let rule_key = ProtectorKey::AccountRule(smart_account.clone());
+                e.storage().persistent().extend_ttl(
+                    &rule_key,
+                    ACTION_TTL_THRESHOLD,
+                    ACTION_EXTEND_AMOUNT,
+                );
                 e.storage().persistent().set(&action_key, &true);
                 e.storage().persistent().extend_ttl(
                     &action_key,
@@ -665,6 +684,10 @@ impl KyroosProtector {
             return Err(ProtectorError::HealthNotImproved);
         }
 
+        let rule_key = ProtectorKey::AccountRule(smart_account.clone());
+        e.storage()
+            .persistent()
+            .extend_ttl(&rule_key, ACTION_TTL_THRESHOLD, ACTION_EXTEND_AMOUNT);
         e.storage().persistent().set(&action_key, &true);
         e.storage().persistent().extend_ttl(
             &action_key,

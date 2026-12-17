@@ -21,9 +21,10 @@
 - **Instance:** Contract admin, oracle/pool/adapter registry addresses, protocol pause flag.
 - **Persistent:** Per-`(smart_account, context_rule_id)` `PolicyState` (explicitly extended on writes to 30+ days).
 - **Errors:**
-  - `1000..1099`: `KyroosPolicyError` (1001 NotInstalled, 1002 Paused, 1003 CooldownActive, 1004 DailyCapExceeded, 1005 InvalidConfig, 1006 UnauthorizedDestination, 1007 HealthNotImproved, 1008 HealthyPosition)
-  - `1100..1199`: `DualOracleError` (1101 ReflectorStale, 1102 SecondaryStale, 1103 InsufficientTicks, 1104 InvalidPrice, 1105 OracleDivergence)
-  - `1200..1299`: `ProtectorError` (1201 SlippageExceeded, 1202 ThinPoolRefusal, 1203 UnsupportedAsset, 1204 ZeroAction)
+  - `1000..1099`: `KyroosPolicyError` (`1001` NotInstalled, `1002` Paused, `1003` CooldownActive, `1004` DailyCapExceeded, `1005` InvalidConfig, `1006` UnauthorizedDestination, `1007` HealthNotImproved, `1008` AlreadyInstalled, `1009` UnauthorizedCaller, `1010` ExecutionNotActive, `1011` TimelockActive)
+  - `1100..1199`: `DualOracleError` (`1101` ReflectorStale, `1102` SecondaryStale, `1103` InsufficientTicks, `1104` InvalidPrice, `1105` OracleDivergence, `1106` NotInitialized)
+  - `1200..1299`: `ProtectorError` (`1201` SlippageExceeded, `1202` ThinPoolRefusal, `1203` UnsupportedAsset, `1204` ZeroAction, `1205` HealthyPosition, `1206` HealthNotImproved, `1207` DuplicateActionId, `1208` NotInitialized, `1209` RuleNotBound)
+  - `SwapAdapterError`: `3` SameToken, `5` BadRoute, `7` InsufficientOutput, `1301` InvalidAmount, `1302` NotInitialized, `1303` Unsupported, `1304` OracleUnavailable, `1305` OracleFloorViolation
 
 ## Acceptance Checklist
 - [x] Exact `Policy` trait, `WebAuthnSigData`, `RequestType`, and RedStone ABI locked
