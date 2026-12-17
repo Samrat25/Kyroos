@@ -1,16 +1,27 @@
 import { useMemo, useState } from "react";
-import { Fingerprint, Lock, ShieldCheck, Wallet } from "lucide-react";
+import { Fingerprint, KeyRound, TrendingDown, TrendingUp, Wallet } from "lucide-react";
 import { simulateCrashTrajectory } from "@kyroos/sdk";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
+import { Label } from "@/components/ui/label";
+import { Slider } from "@/components/ui/slider";
 
 interface Props {
   busy: boolean;
   onCreatePasskey: () => void;
   onConnectWallet: () => void;
+  showActions?: boolean;
 }
 
 type Preset = "crash32" | "whipsaw" | "thin";
 
-export function PreWalletHook({ busy, onCreatePasskey, onConnectWallet }: Props) {
+export function PreWalletHook({
+  busy,
+  onCreatePasskey,
+  onConnectWallet,
+  showActions = true,
+}: Props) {
   const [shockPct, setShockPct] = useState(32);
   const [preset, setPreset] = useState<Preset>("crash32");
 
@@ -47,138 +58,189 @@ export function PreWalletHook({ busy, onCreatePasskey, onConnectWallet }: Props)
   }, [shockPct, preset]);
 
   return (
-    <div
-      className="card"
-      style={{
-        borderColor: "rgba(47, 95, 208, 0.55)",
-        background: "linear-gradient(145deg, rgba(47, 95, 208, 0.12), rgba(31, 138, 76, 0.06))",
-      }}
-    >
-      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", flexWrap: "wrap", gap: 12 }}>
-        <div>
-          <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 8, flexWrap: "wrap" }}>
-            <span className="pill pill-info">HISTORICAL NOV–DEC 2026 REPLAY MODEL</span>
-            <span className="badge-custody">
-              <Lock size={11} /> Your Wallet, Your Cash
-            </span>
+    <Card className="border-border bg-card">
+      <CardHeader className="pb-2">
+        <div className="flex flex-wrap items-baseline justify-between gap-2">
+          <div>
+            <CardTitle className="text-base font-semibold text-zinc-100">
+              Nov–Dec 2026 Crash Model ($10,000 Loop)
+            </CardTitle>
+            <CardDescription className="mt-1 text-xs text-zinc-400">
+              Fixed-point integer simulation across XLM drawdowns from $0.1536 using 2.63x leverage and a $2,000 USDC
+              buffer.
+            </CardDescription>
           </div>
-          <h1 style={{ margin: "0 0 6px", fontSize: 26, lineHeight: 1.2 }}>
-            Sleep through Stellar crashes. Keep custody of your coins.
-          </h1>
-          <p style={{ margin: 0, fontSize: 14, color: "var(--muted)", maxWidth: 680 }}>
-            Preview exact Blend V2 fixed-point rescue math in 15 seconds—then connect Varial (formerly Freighter), Lobstr, xBull,
-            or create a live Testnet biometric Passkey Smart Account funded with 9,900 XLM.
-          </p>
+          <span className="inline-flex items-center gap-1.5 text-xs text-zinc-400">
+            <KeyRound className="size-3.5 text-zinc-400" /> Non-custodial smart account
+          </span>
         </div>
-      </div>
+      </CardHeader>
 
-      <div style={{ display: "flex", flexWrap: "wrap", gap: 8, marginTop: 16 }}>
-        <button
-          className={`chip-btn compact ${preset === "crash32" ? "active" : ""}`}
-          onClick={() => {
-            setPreset("crash32");
-            setShockPct(32);
-          }}
-        >
-          Nov &apos;26 XLM Crash (-32%)
-        </button>
-        <button
-          className={`chip-btn compact ${preset === "whipsaw" ? "active" : ""}`}
-          onClick={() => {
-            setPreset("whipsaw");
-            setShockPct(15);
-          }}
-        >
-          Whipsaw (-15% &rarr; Rebound)
-        </button>
-        <button
-          className={`chip-btn compact ${preset === "thin" ? "active" : ""}`}
-          onClick={() => {
-            setPreset("thin");
-            setShockPct(30);
-          }}
-        >
-          Thin DEX Pool (Refusal Guard)
-        </button>
-      </div>
-
-      <div className="field-row" style={{ marginTop: 12 }}>
-        <label style={{ display: "flex", justifyContent: "space-between" }}>
-          <span>XLM Price Shock Slider</span>
-          <strong>-{shockPct}% drop from $0.1536</strong>
-        </label>
-        <input
-          type="range"
-          min={0}
-          max={35}
-          step={1}
-          value={shockPct}
-          onChange={(e) => setShockPct(Number(e.target.value))}
-          style={{ minHeight: 28, padding: 0 }}
-        />
-      </div>
-
-      <div className="grid-2" style={{ marginTop: 12 }}>
-        <div
-          className="card"
-          style={{
-            borderColor: simResult.liquidated ? "var(--crit)" : "var(--border)",
-            background: simResult.liquidated ? "var(--crit-soft)" : "var(--surface-2)",
-          }}
-        >
-          <h3>
-            <span>Unprotected Blend Loan ($10K Loop)</span>
-            <span className={`pill ${simResult.liquidated ? "pill-bad" : "pill-warn"}`}>
-              {simResult.liquidated ? "LIQUIDATED" : "AT RISK"}
-            </span>
-          </h3>
-          <div className="big-metric">${simResult.unprotEq.toFixed(0)} ending equity</div>
-          <div style={{ fontSize: 12, color: "var(--muted)", marginTop: 6 }}>
-            {simResult.liquidated
-              ? "Liquidation auctions extract ~5%–10% penalty ($419–$1,011 lost on $10K)."
-              : "Passive alerts (Turbolong-style) require you to wake up and repay manually."}
-          </div>
+      <CardContent className="space-y-4">
+        <div className="flex flex-wrap gap-2">
+          <Button
+            size="sm"
+            variant={preset === "crash32" ? "secondary" : "outline"}
+            className={
+              preset === "crash32"
+                ? "border-zinc-600 bg-[#25252a] text-zinc-100"
+                : "border-zinc-800 bg-[#141416] text-zinc-400 hover:text-zinc-100"
+            }
+            onClick={() => {
+              setPreset("crash32");
+              setShockPct(32);
+            }}
+          >
+            Nov &apos;26 Crash (-32%)
+          </Button>
+          <Button
+            size="sm"
+            variant={preset === "whipsaw" ? "secondary" : "outline"}
+            className={
+              preset === "whipsaw"
+                ? "border-zinc-600 bg-[#25252a] text-zinc-100"
+                : "border-zinc-800 bg-[#141416] text-zinc-400 hover:text-zinc-100"
+            }
+            onClick={() => {
+              setPreset("whipsaw");
+              setShockPct(15);
+            }}
+          >
+            Whipsaw (-15% &rarr; Rebound)
+          </Button>
+          <Button
+            size="sm"
+            variant={preset === "thin" ? "secondary" : "outline"}
+            className={
+              preset === "thin"
+                ? "border-zinc-600 bg-[#25252a] text-zinc-100"
+                : "border-zinc-800 bg-[#141416] text-zinc-400 hover:text-zinc-100"
+            }
+            onClick={() => {
+              setPreset("thin");
+              setShockPct(30);
+            }}
+          >
+            Thin DEX Pool (Refusal Guard)
+          </Button>
         </div>
 
-        <div
-          className="card"
-          style={{
-            borderColor: simResult.refusedThin ? "var(--warn)" : "var(--safe)",
-            background: simResult.refusedThin ? "var(--warn-soft)" : "var(--safe-soft)",
-          }}
-        >
-          <h3>
-            <span>Kyroos Reserve-First Shield</span>
-            <span className={`pill ${simResult.refusedThin ? "pill-warn" : "pill-ok"}`}>
-              {simResult.refusedThin ? "SAFE STAGE 1 + THIN GUARD" : simResult.rescued ? "RESCUED IN 5s" : "WATCHING"}
-            </span>
-          </h3>
-          <div className="big-metric" style={{ color: "#6ee7b7" }}>
-            ${simResult.kyroosEq.toFixed(0)}{" "}
-            <span style={{ fontSize: 14, fontWeight: 700 }}>
-              ({simResult.saved >= 0 ? `+$${simResult.saved.toFixed(0)}` : `-$${Math.abs(simResult.saved).toFixed(0)}`}{" "}
-              / +{simResult.savedPct.toFixed(1)}%)
-            </span>
+        <div className="space-y-2.5 border-t border-zinc-800/80 pt-3.5">
+          <div className="flex items-center justify-between text-xs">
+            <Label className="text-zinc-400">XLM Price Shock Slider</Label>
+            <span className="font-semibold text-zinc-100 tabular-nums">-{shockPct}% drop from $0.1536</span>
           </div>
-          <div style={{ fontSize: 12, color: "#d1fae5", marginTop: 6 }}>
-            {simResult.refusedThin
-              ? "Stage 1 USDC buffer protects first; Stage 2 refuses >2% DEX slippage automatically."
-              : "$0 swap fee on initial dip · 64.4% less collateral sold in Nov–Dec replay."}
-          </div>
+          <Slider
+            min={0}
+            max={35}
+            step={1}
+            value={[shockPct]}
+            onValueChange={(vals) => setShockPct(vals[0] ?? 0)}
+          />
         </div>
-      </div>
 
-      <div style={{ display: "flex", flexWrap: "wrap", gap: 10, marginTop: 16 }}>
-        <button className="primary-btn" onClick={onConnectWallet} disabled={busy}>
-          <Wallet size={16} /> Connect Wallet (Varial (formerly Freighter) / Lobstr / xBull)
-        </button>
-        <button className="safe-btn" onClick={onCreatePasskey} disabled={busy}>
-          <Fingerprint size={16} /> Create Live Passkey Smart Account (9,900 XLM)
-        </button>
-        <span style={{ display: "inline-flex", alignItems: "center", gap: 6, fontSize: 12, color: "var(--muted)" }}>
-          <ShieldCheck size={14} color="#1f8a4c" /> Live Stellar Testnet execution enabled
-        </span>
-      </div>
-    </div>
+        <div className="grid gap-4 md:grid-cols-2">
+          <Card className="border-zinc-800 bg-[#141416] py-4">
+            <CardHeader className="px-4 pb-2">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2.5">
+                  <div className="flex size-8 items-center justify-center rounded-md border border-zinc-800 bg-[#1c1c20] text-red-400">
+                    <TrendingDown className="size-4" />
+                  </div>
+                  <div>
+                    <CardTitle className="text-sm font-semibold text-zinc-100">Unprotected Blend</CardTitle>
+                    <CardDescription className="text-[11px] text-zinc-500">Manual monitoring only</CardDescription>
+                  </div>
+                </div>
+                <Badge
+                  variant="outline"
+                  className={
+                    simResult.liquidated
+                      ? "border-red-500/30 bg-red-500/10 text-[10px] text-red-400"
+                      : "border-amber-500/30 bg-amber-500/10 text-[10px] text-amber-400"
+                  }
+                >
+                  {simResult.liquidated ? "LIQUIDATED" : "AT RISK"}
+                </Badge>
+              </div>
+            </CardHeader>
+            <CardContent className="space-y-1.5 px-4">
+              <div className="text-2xl font-bold tracking-tight text-zinc-100 tabular-nums">
+                ${Math.round(simResult.unprotEq).toLocaleString()}
+                <span className="ml-1.5 text-xs font-normal text-zinc-500">ending equity</span>
+              </div>
+              <p className="text-xs leading-relaxed text-zinc-400">
+                {simResult.liquidated
+                  ? "Liquidation auctions extract ~5%–10% penalty ($419–$1,011 lost on $10K)."
+                  : "Passive alert models leave borrowers exposed to manual reaction delays."}
+              </p>
+            </CardContent>
+          </Card>
+
+          <Card className="border-zinc-800 bg-[#141416] py-4">
+            <CardHeader className="px-4 pb-2">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2.5">
+                  <div className="flex size-8 items-center justify-center rounded-md border border-zinc-800 bg-[#1c1c20] text-emerald-400">
+                    <TrendingUp className="size-4" />
+                  </div>
+                  <div>
+                    <CardTitle className="text-sm font-semibold text-zinc-100">Kyroos Protected</CardTitle>
+                    <CardDescription className="text-[11px] text-zinc-500">Stage 1 USDC + Mode B</CardDescription>
+                  </div>
+                </div>
+                <Badge
+                  variant="outline"
+                  className={
+                    simResult.refusedThin
+                      ? "border-amber-500/30 bg-amber-500/10 text-[10px] text-amber-400"
+                      : "border-zinc-700 bg-zinc-900 text-[10px] text-zinc-200"
+                  }
+                >
+                  {simResult.refusedThin ? "THIN GUARD" : simResult.rescued ? "RESCUED IN 5S" : "WATCHING"}
+                </Badge>
+              </div>
+            </CardHeader>
+            <CardContent className="space-y-1.5 px-4">
+              <div className="flex items-baseline gap-2 text-2xl font-bold tracking-tight text-zinc-100 tabular-nums">
+                <span>${Math.round(simResult.kyroosEq).toLocaleString()}</span>
+                <span className="text-xs font-semibold text-emerald-400">
+                  ({simResult.saved >= 0 ? `+$${simResult.saved.toFixed(0)}` : `-$${Math.abs(simResult.saved).toFixed(0)}`}{" "}
+                  / +{simResult.savedPct.toFixed(1)}%)
+                </span>
+              </div>
+              <p className="text-xs leading-relaxed text-zinc-400">
+                {simResult.refusedThin
+                  ? "Stage 1 USDC buffer protects first; Stage 2 refuses >2% DEX slippage automatically."
+                  : "$0 swap fee on initial dip; 64.4% less collateral sold across historical Nov–Dec replay."}
+              </p>
+            </CardContent>
+          </Card>
+        </div>
+      </CardContent>
+
+      {showActions && (
+        <CardFooter className="flex flex-wrap items-center gap-2.5 border-t border-zinc-800/80 pt-4">
+          <Button
+            size="sm"
+            variant="outline"
+            className="border-zinc-700 bg-[#1c1c20] text-zinc-100 hover:bg-zinc-800"
+            onClick={onConnectWallet}
+            disabled={busy}
+          >
+            <Wallet className="size-3.5" /> Connect Wallet (Varial / Lobstr / xBull)
+          </Button>
+          <Button
+            size="sm"
+            className="bg-zinc-100 text-zinc-950 hover:bg-zinc-200"
+            onClick={onCreatePasskey}
+            disabled={busy}
+          >
+            <Fingerprint className="size-3.5" /> Create Passkey Vault (9,900 Testnet XLM)
+          </Button>
+          <span className="text-xs text-zinc-500">Live Stellar Testnet execution</span>
+        </CardFooter>
+      )}
+    </Card>
   );
 }
