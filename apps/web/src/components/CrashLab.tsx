@@ -87,7 +87,7 @@ export function CrashLab({ t, session, onTxSuccess }: Props) {
               className="border-red-500/40 bg-red-500/10 text-red-300 hover:bg-red-500/20"
               onClick={runSimulatedCrash}
             >
-              <Flame className="size-3.5" /> Simulate Crash (Scenario {scenario})
+              <Flame className="size-3.5" /> {t.simulateCrashLabel} (Scenario {scenario})
             </Button>
             <Button
               size="sm"

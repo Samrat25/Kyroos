@@ -60,15 +60,15 @@ UptimeRobot (free) ──► GET https://keeper.<domain>/api/health every 60s �
 
 ```bash
 cd kyroos/deploy/keeper
-docker compose up -d --build
-docker compose ps                 # keeper must show (healthy)
-docker compose logs -f keeper     # expect: SQLite WAL ... (exec=DRY_RUN), ROUND_OK heartbeats
+docker compose --env-file .env.production up -d --build
+docker compose --env-file .env.production ps                 # keeper must show (healthy)
+docker compose --env-file .env.production logs -f keeper     # expect: SQLite WAL ... (exec=DRY_RUN), ROUND_OK heartbeats
 curl https://keeper.<domain>/api/health
 ```
 
 Verify via `/api/status`: `executionEnabled` is `false` in dry-run, `latestLedger` advances every
 round, `xlmPrice.divergenceBps` is sane, and no repeated RPC errors in logs. **Only then** set
-`KEEPER_EXECUTE=true` in `.env.production` and `docker compose up -d` again. Re-check that
+`KEEPER_EXECUTE=true` in `.env.production` and run `docker compose --env-file .env.production up -d` again. Re-check that
 `executionEnabled` becomes `true` and the keeper public key matches your funded account.
 
 Kill-test (Scenario F, live): `docker compose kill keeper` — the container must restart by itself

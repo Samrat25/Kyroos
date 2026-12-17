@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useState } from "react";
 import { Activity, ExternalLink, Flame, Layers, Shield, Sliders, Wallet } from "lucide-react";
 import { toast } from "sonner";
 import {
@@ -15,15 +15,24 @@ import { TopBar } from "./components/TopBar";
 import { HeroBanner } from "./components/HeroBanner";
 import { RightRail } from "./components/RightRail";
 import { PreWalletHook } from "./components/PreWalletHook";
-import { ShieldCommandCenter } from "./components/ShieldCommandCenter";
-import { BlendPositionPanel } from "./components/BlendPositionPanel";
-import { ArmShieldCard } from "./components/ArmShieldCard";
-import { CrashLab } from "./components/CrashLab";
-import { ContractRegistry } from "./components/ContractRegistry";
-import { ActivityFeed } from "./components/ActivityFeed";
-import { LandingPage } from "./components/LandingPage";
-import { PortfolioPanel } from "./components/PortfolioPanel";
 import { TxPreviewModal, type TxPreviewSpec } from "./components/TxPreviewModal";
+
+const LandingPage = lazy(() => import("./components/LandingPage").then((m) => ({ default: m.LandingPage })));
+const ShieldCommandCenter = lazy(() =>
+  import("./components/ShieldCommandCenter").then((m) => ({ default: m.ShieldCommandCenter })),
+);
+const BlendPositionPanel = lazy(() =>
+  import("./components/BlendPositionPanel").then((m) => ({ default: m.BlendPositionPanel })),
+);
+const PortfolioPanel = lazy(() =>
+  import("./components/PortfolioPanel").then((m) => ({ default: m.PortfolioPanel })),
+);
+const ArmShieldCard = lazy(() => import("./components/ArmShieldCard").then((m) => ({ default: m.ArmShieldCard })));
+const CrashLab = lazy(() => import("./components/CrashLab").then((m) => ({ default: m.CrashLab })));
+const ContractRegistry = lazy(() =>
+  import("./components/ContractRegistry").then((m) => ({ default: m.ContractRegistry })),
+);
+const ActivityFeed = lazy(() => import("./components/ActivityFeed").then((m) => ({ default: m.ActivityFeed })));
 import {
   connectExternalStellarWallet,
   createAndFundPasskeyAccount,
@@ -202,14 +211,16 @@ export function App() {
 
   if (!inApp) {
     return (
-      <LandingPage
-        t={t}
-        locale={locale}
-        onLocaleChange={setLocale}
-        snapshot={snapshot}
-        keeperOnline={keeperOnline}
-        onLaunchApp={launchApp}
-      />
+      <Suspense fallback={<div className="min-h-screen bg-[#101012] p-8 text-xs text-zinc-400">Loading Kyroos...</div>}>
+        <LandingPage
+          t={t}
+          locale={locale}
+          onLocaleChange={setLocale}
+          snapshot={snapshot}
+          keeperOnline={keeperOnline}
+          onLaunchApp={launchApp}
+        />
+      </Suspense>
     );
   }
 
@@ -257,33 +268,49 @@ export function App() {
               </Alert>
             )}
 
-            {view === "shield" && (
-              <div className="space-y-5">
-                <HeroBanner
-                  session={session}
-                  busy={Boolean(busyMsg)}
-                  showCrashPreview={showCrashPreview}
-                  onToggleCrashPreview={setShowCrashPreview}
-                  onCreatePasskey={() => void handleCreatePasskeyVault()}
-                  onGoArmRule={() => setView("arm")}
-                  onGoPosition={() => setView("position")}
-                />
-
-                {showCrashPreview && (
-                  <PreWalletHook
+            <Suspense fallback={<div className="rounded-lg border border-zinc-800 bg-[#141416] p-6 text-xs text-zinc-400">Loading view...</div>}>
+              {view === "shield" && (
+                <div className="space-y-5">
+                  <HeroBanner
+                    session={session}
                     busy={Boolean(busyMsg)}
+                    showCrashPreview={showCrashPreview}
+                    onToggleCrashPreview={setShowCrashPreview}
                     onCreatePasskey={() => void handleCreatePasskeyVault()}
-                    onConnectWallet={() => void handleConnectWallet()}
-                    showActions={!session}
+                    onGoArmRule={() => setView("arm")}
+                    onGoPosition={() => setView("position")}
                   />
-                )}
 
-                <ShieldCommandCenter
-                  t={t}
+                  {showCrashPreview && (
+                    <PreWalletHook
+                      busy={Boolean(busyMsg)}
+                      onCreatePasskey={() => void handleCreatePasskeyVault()}
+                      onConnectWallet={() => void handleConnectWallet()}
+                      showActions={!session}
+                    />
+                  )}
+
+                  <ShieldCommandCenter
+                    t={t}
+                    session={session}
+                    snapshot={snapshot}
+                    recentEvents={recentEvents}
+                    onGoArmRule={() => setView("arm")}
+                    onSessionUpdated={setSession}
+                    onProgress={setBusyMsg}
+                    onRequestPreview={setTxPreview}
+                    onTxSuccess={(msg, hash) => {
+                      notifySuccess(msg, hash);
+                      void refreshLive();
+                    }}
+                  />
+                </div>
+              )}
+
+              {view === "position" && (
+                <BlendPositionPanel
                   session={session}
                   snapshot={snapshot}
-                  recentEvents={recentEvents}
-                  onGoArmRule={() => setView("arm")}
                   onSessionUpdated={setSession}
                   onProgress={setBusyMsg}
                   onRequestPreview={setTxPreview}
@@ -292,70 +319,57 @@ export function App() {
                     void refreshLive();
                   }}
                 />
-              </div>
-            )}
+              )}
 
-            {view === "position" && (
-              <BlendPositionPanel
-                session={session}
-                snapshot={snapshot}
-                onSessionUpdated={setSession}
-                onProgress={setBusyMsg}
-                onRequestPreview={setTxPreview}
-                onTxSuccess={(msg, hash) => {
-                  notifySuccess(msg, hash);
-                  void refreshLive();
-                }}
-              />
-            )}
+              {view === "portfolio" && (
+                <PortfolioPanel
+                  t={t}
+                  session={session}
+                  snapshot={snapshot}
+                  recentEvents={recentEvents}
+                  onGoArmRule={() => setView("arm")}
+                  onGoPosition={() => setView("position")}
+                />
+              )}
 
-            {view === "portfolio" && (
-              <PortfolioPanel
-                session={session}
-                snapshot={snapshot}
-                recentEvents={recentEvents}
-                onGoArmRule={() => setView("arm")}
-                onGoPosition={() => setView("position")}
-              />
-            )}
+              {view === "arm" && (
+                <ArmShieldCard
+                  title={t.wizardTitle}
+                  signLabel={session?.kind === "external" ? "Wallet Popup" : t.signPasskey}
+                  session={session}
+                  snapshot={snapshot}
+                  onSessionUpdated={setSession}
+                  onProgress={setBusyMsg}
+                  onRequestPreview={setTxPreview}
+                  onTxSuccess={(msg, hash) => {
+                    notifySuccess(msg, hash);
+                    setView("shield");
+                    void refreshLive();
+                  }}
+                />
+              )}
 
-            {view === "arm" && (
-              <ArmShieldCard
-                title={t.wizardTitle}
-                signLabel={session?.kind === "external" ? "Wallet Popup" : t.signPasskey}
-                session={session}
-                snapshot={snapshot}
-                onSessionUpdated={setSession}
-                onProgress={setBusyMsg}
-                onRequestPreview={setTxPreview}
-                onTxSuccess={(msg, hash) => {
-                  notifySuccess(msg, hash);
-                  setView("shield");
-                  void refreshLive();
-                }}
-              />
-            )}
+              {view === "lab" && (
+                <CrashLab
+                  t={t}
+                  session={session}
+                  onTxSuccess={(msg, hash) => {
+                    notifySuccess(msg, hash);
+                    void refreshLive();
+                  }}
+                />
+              )}
 
-            {view === "lab" && (
-              <CrashLab
-                t={t}
-                session={session}
-                onTxSuccess={(msg, hash) => {
-                  notifySuccess(msg, hash);
-                  void refreshLive();
-                }}
-              />
-            )}
+              {view === "registry" && <ContractRegistry />}
 
-            {view === "registry" && <ContractRegistry />}
-
-            {view === "activity" && (
-              <ActivityFeed
-                title={t.feedTitle}
-                smartAccountFilter={activePositionAddr}
-                xlmUsdPrice={xlmUsdNum}
-              />
-            )}
+              {view === "activity" && (
+                <ActivityFeed
+                  title={t.feedTitle}
+                  smartAccountFilter={activePositionAddr}
+                  xlmUsdPrice={xlmUsdNum || null}
+                />
+              )}
+            </Suspense>
 
             <footer className="rounded-lg border border-zinc-800/80 bg-[#141416] px-4 py-3 text-[11px] leading-relaxed text-zinc-500">
               {t.disclaimer}

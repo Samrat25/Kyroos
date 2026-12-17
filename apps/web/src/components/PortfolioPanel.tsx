@@ -26,7 +26,10 @@ interface KeeperActionRow {
   createdAt: number;
 }
 
+import type { TranslationDict } from "@/i18n";
+
 interface Props {
+  t: TranslationDict;
   session: ActiveSession;
   snapshot: LiveTestnetSnapshot | null;
   recentEvents: OnChainKyroosEvent[];
@@ -37,6 +40,7 @@ interface Props {
 const KEEPER_URL = (import.meta.env.VITE_KEEPER_URL as string | undefined) ?? "http://127.0.0.1:8787";
 
 export function PortfolioPanel({
+  t,
   session,
   snapshot,
   recentEvents,
@@ -125,7 +129,7 @@ export function PortfolioPanel({
   };
 
   const handleExportVdaCsv = () => {
-    const csv = buildScheduleVdaCsv(recentEvents, xlmPriceUsd || 0.12);
+    const csv = buildScheduleVdaCsv(recentEvents, xlmPriceUsd);
     const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
@@ -160,7 +164,7 @@ export function PortfolioPanel({
                 className="border-zinc-700 bg-[#1c1c20] text-zinc-100 hover:bg-zinc-800"
                 onClick={handleExportPortfolioCsv}
               >
-                <Download className="size-3.5" /> Export Portfolio CSV
+                <Download className="size-3.5" /> {t.exportPortfolioCsv}
               </Button>
               <Button
                 size="sm"
@@ -168,7 +172,7 @@ export function PortfolioPanel({
                 className="border-zinc-700 bg-[#1c1c20] text-zinc-200 hover:bg-zinc-800"
                 onClick={handleExportVdaCsv}
               >
-                <Download className="size-3.5" /> Export VDA CSV
+                <Download className="size-3.5" /> {t.exportVdaCsv}
               </Button>
             </div>
           </div>

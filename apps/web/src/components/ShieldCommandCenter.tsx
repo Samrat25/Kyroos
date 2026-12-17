@@ -78,28 +78,36 @@ export function ShieldCommandCenter({
       return null;
     }
     const shockedXlm14 = (xlmP * BigInt(100 - whatIfDropPct)) / 100n;
-    const colUsd = (Number(snapshot.collateralXlm7) / 1e7) * (Number(shockedXlm14) / 1e14);
-    const debtUsd = (Number(snapshot.debtUsdc7) / 1e7) * (Number(usdcP) / 1e14);
-    const c = Number(snapshot.xlmReserve.cFactor7) / 1e7;
-    const l = Number(snapshot.usdcReserve.lFactor7) / 1e7;
-    const liab = l > 0 ? debtUsd / l : debtUsd;
-    const projectedHf = liab > 0 ? (colUsd * c) / liab : 99.9;
+    const cFactor = snapshot.xlmReserve.cFactor7;
+    const lFactor = snapshot.usdcReserve.lFactor7;
+    const liabDenom = (snapshot.debtUsdc7 * usdcP * 10_000_000n) / (lFactor > 0n ? lFactor : 10_000_000n);
+    const projectedHf7 = liabDenom > 0n ? (snapshot.collateralXlm7 * shockedXlm14 * cFactor) / liabDenom : 999_000_000n;
+    const thresholdsAtDrop = computePositionThresholds({
+      collateralXlm7: snapshot.collateralXlm7,
+      debtUsdc7: snapshot.debtUsdc7,
+      xlmPrice14: shockedXlm14,
+      usdcPrice14: usdcP,
+      cFactor7: cFactor,
+      lFactor7: lFactor,
+      triggerHf7,
+    });
     const stage1AtDrop7 = computeStage1Repay(
       snapshot.collateralXlm7,
       shockedXlm14,
-      snapshot.xlmReserve.cFactor7,
+      cFactor,
       snapshot.debtUsdc7,
       usdcP,
-      snapshot.usdcReserve.lFactor7,
+      lFactor,
       targetHf7,
       snapshot.walletUsdcBalance7 > 0n ? snapshot.walletUsdcBalance7 : snapshot.debtUsdc7,
     );
     return {
-      shockedXlmUsd: Number(shockedXlm14) / 1e14,
-      projectedHf,
+      shockedXlm14,
+      projectedHf7,
+      liqPrice14: thresholdsAtDrop.liquidationXlmPrice14,
       stage1AtDrop7,
     };
-  }, [snapshot, whatIfDropPct, targetHf7]);
+  }, [snapshot, whatIfDropPct, triggerHf7, targetHf7]);
 
   const daysToLiq = useMemo(() => {
     if (!snapshot || snapshot.debtUsdc7 <= 0n || !snapshot.hf7) return null;
@@ -423,7 +431,13 @@ export function ShieldCommandCenter({
                 </div>
               </div>
               <div>
-                <div className="text-[11px] text-zinc-500">Days to Liq (Est.)</div>
+                <div className="text-[11px] text-zinc-500">{t.liqPriceLabel}</div>
+                <div className="mt-0.5 text-lg font-semibold text-orange-400 tabular-nums">
+                  {!hasDebt || !metrics ? "—" : `$${(Number(metrics.liquidationXlmPrice14) / 1e14).toFixed(4)}`}
+                </div>
+              </div>
+              <div>
+                <div className="text-[11px] text-zinc-500">{t.daysToLiqLabel}</div>
                 <div
                   className="mt-0.5 text-lg font-semibold text-zinc-100 tabular-nums"
                   title={
@@ -443,14 +457,36 @@ export function ShieldCommandCenter({
             </div>
 
             <div className="space-y-1.5">
+              <div className="flex items-center justify-between text-[11px] text-zinc-400">
+                <span>{t.riskBandLabel}</span>
+                <span className="font-mono text-zinc-300">
+                  {!hasDebt
+                    ? "Green (No Debt)"
+                    : hf7 <= 10_000_000n
+                      ? "Red (Liquidation <= 1.00)"
+                      : hf7 <= triggerHf7
+                        ? "Orange (Rescue Zone)"
+                        : hf7 < targetHf7
+                          ? "Yellow (Watch Band)"
+                          : "Green (Safe)"}
+                </span>
+              </div>
+              <div className="grid h-2 w-full grid-cols-4 gap-0.5 overflow-hidden rounded-full bg-zinc-900">
+                <div className={hfCritical || hasDebt ? "bg-red-500/80" : "bg-zinc-800"} />
+                <div className={!hfCritical && hasDebt ? "bg-orange-500/80" : hfCritical ? "bg-zinc-800" : "bg-orange-500/20"} />
+                <div className={hfHealthy ? "bg-yellow-500/80" : "bg-zinc-800"} />
+                <div className={!hasDebt || hf7 >= targetHf7 ? "bg-emerald-500/90" : "bg-zinc-800"} />
+              </div>
               <Progress
                 value={hasDebt ? meterPct : 100}
-                className={`h-2 bg-zinc-800 ${
-                  hfHealthy
-                    ? "[&_[data-slot=progress-indicator]]:bg-emerald-500"
-                    : hfCritical
-                      ? "[&_[data-slot=progress-indicator]]:bg-red-500"
-                      : "[&_[data-slot=progress-indicator]]:bg-amber-500"
+                className={`h-1.5 bg-zinc-800 ${
+                  hfCritical
+                    ? "[&_[data-slot=progress-indicator]]:bg-red-500"
+                    : hf7 <= triggerHf7
+                      ? "[&_[data-slot=progress-indicator]]:bg-orange-500"
+                      : hf7 < targetHf7
+                        ? "[&_[data-slot=progress-indicator]]:bg-yellow-500"
+                        : "[&_[data-slot=progress-indicator]]:bg-emerald-500"
                 }`}
               />
               <div className="flex justify-between text-[11px] text-zinc-500">
@@ -489,11 +525,11 @@ export function ShieldCommandCenter({
 
             <div className="space-y-2 rounded-lg border border-zinc-800 bg-[#141416] p-3">
               <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-                <span className="font-medium text-zinc-300">What-If XLM Price Drop</span>
+                <span className="font-medium text-zinc-300">{t.whatIfDropLabel}</span>
                 <span className="font-mono text-zinc-400 tabular-nums">
                   -{whatIfDropPct}%{" "}
                   {whatIf
-                    ? `($${whatIf.shockedXlmUsd.toFixed(4)} → Proj. HF ${whatIf.projectedHf.toFixed(2)})`
+                    ? `($${(Number(whatIf.shockedXlm14) / 1e14).toFixed(4)} → HF ${formatFixed7(whatIf.projectedHf7, 2)} · Liq $${(Number(whatIf.liqPrice14) / 1e14).toFixed(4)})`
                     : "(Open a debt position to stress-test)"}
                 </span>
               </div>
@@ -508,14 +544,16 @@ export function ShieldCommandCenter({
                 <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
                   <span
                     className={
-                      whatIf.projectedHf <= 1.0
+                      whatIf.projectedHf7 <= 10_000_000n
                         ? "text-red-400"
-                        : whatIf.projectedHf <= Number(triggerHf7) / 1e7
-                          ? "text-amber-400"
-                          : "text-emerald-400"
+                        : whatIf.projectedHf7 <= triggerHf7
+                          ? "text-orange-400"
+                          : whatIf.projectedHf7 < targetHf7
+                            ? "text-yellow-400"
+                            : "text-emerald-400"
                     }
                   >
-                    {whatIf.projectedHf <= Number(triggerHf7) / 1e7
+                    {whatIf.projectedHf7 <= triggerHf7
                       ? `Triggers Shield (needs ~$${formatFixed7(whatIf.stage1AtDrop7, 2)} USDC Stage 1 repay)`
                       : "Above trigger threshold — no rescue required"}
                   </span>

@@ -42,8 +42,8 @@ export function AppSidebar({
 }: Props) {
   const generalItems: Array<{ id: NavView; label: string; icon: typeof Shield }> = [
     { id: "shield", label: t.tabShield, icon: Shield },
-    { id: "position", label: "Position & Buffer", icon: Layers },
-    { id: "portfolio", label: "Portfolio & CSV", icon: Wallet },
+    { id: "position", label: t.tabPosition, icon: Layers },
+    { id: "portfolio", label: t.tabPortfolio, icon: Wallet },
   ];
 
   const protectionItems: Array<{ id: NavView; label: string; icon: typeof Sliders }> = [
@@ -53,7 +53,7 @@ export function AppSidebar({
 
   const exploreItems: Array<{ id: NavView; label: string; icon: typeof Flame }> = [
     { id: "lab", label: t.tabCrashLab, icon: Flame },
-    { id: "registry", label: "Contract Registry", icon: Database },
+    { id: "registry", label: t.tabRegistry, icon: Database },
   ];
 
   const renderGroup = (

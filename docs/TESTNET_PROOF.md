@@ -205,15 +205,38 @@ Soroban Testnet per-transaction limits queried directly from RPC `getLedgerEntri
 
 ---
 
-## 7. Verification Scope Matrix (Tested vs. Simulated vs. Not Verified)
+## 7. Real Blend Pool (`CCEBVD...`) Live Stage 1 Execution (Real Guard, Zero Oracle Writes)
+
+Opened a real position on `CCEBVDYM32YNYCVNRXQKDFFPISJJCV557CDZEIRBEE4NCV4KHPQ44HGF` (`1,000 XLM` supplied, `95 Blend USDC` borrowed and kept in the Smart Account as the emergency reserve) using the real-guard contracts (`CBFCPY3DTGMKCKYEFEOAQMAVROKE44BTSCZ2YPM7GXLW2XFCEQL5XZ4Q`, `CADNNOFQE7JD5FQIIUGPB22S4ASTUAAVAAN7BACT7K5JUBMQH57YFAGK`, `CCHRNP3KGTZGB2VPRXXI6NJ2M2PVBDIYAYTL6J5DCE5D4JLHGPFFSXER`) with zero oracle writes. Because the real guard prices XLM at `~$0.1206` while Blend's external `mockOracle` prices XLM at `$0.4200`, the position starts below the `1.15` trigger in guard units (`1.0858`) while remaining healthy (`3.7800`) on the pool oracle.
+
+| Step | TX Hash / Explorer Link | Guard HF (`$0.1206/XLM`) | Pool-Oracle HF (`$0.42/XLM`) | Notes |
+| --- | --- | ---: | ---: | --- |
+| Smart Account (`CCO2CSTI...`) Deploy | [`44ec1b0d1ef8f722d498e577fa5f6e580ee500ea7669ebfcc80c91c3eec30b13`](https://stellar.expert/explorer/testnet/tx/44ec1b0d1ef8f722d498e577fa5f6e580ee500ea7669ebfcc80c91c3eec30b13) | `—` | `—` | `v0.8.0` WebAuthn Smart Account |
+| `CCEBVD::submit` (`1,000 XLM` + `95 USDC`) | [`76e5b5cc751a1ce71c03b104599684be9b4443b3dda5ae8bafbac5a0bc17650d`](https://stellar.expert/explorer/testnet/tx/76e5b5cc751a1ce71c03b104599684be9b4443b3dda5ae8bafbac5a0bc17650d) | **`1.0857659`** | **`3.7799999`** | `95.00 USDC` kept as reserve (`oracleSpread = 20 bps`) |
+| `KyroosProtector::activate_policy` (`ruleId = 1`) | [`e7a2b8a8efc78210b1631c4b485169e42c962c505a1740f7d12bf82898935c7f`](https://stellar.expert/explorer/testnet/tx/e7a2b8a8efc78210b1631c4b485169e42c962c505a1740f7d12bf82898935c7f) | `1.0857659` | `3.7799999` | `trigger = 1.15`, `target = 1.30`, `maxCost = 200 bps` |
+| **Stage 1 `KyroosProtector::protect()`** *(ledger 6302507)* | [`1ee1d5431f3609c36ee180f32b0812fef5fb0668930be4ff1babcff52a6e8f95`](https://stellar.expert/explorer/testnet/tx/1ee1d5431f3609c36ee180f32b0812fef5fb0668930be4ff1babcff52a6e8f95) | **`1.3000009`** | **`4.5258403`** | Repaid **`15.6555072 USDC`** (`0 XLM` sold); `cpu = 63,928,101` (`15.98%`), `readEntries = 46`, `writeEntries = 8`, `writeBytes = 1,672 B` |
+
+---
+
+## 8. `networks.json` On-Chain Testnet Address Audit (`43 / 44` Verified)
+
+Queried every Testnet `C...` contract (`getLedgerEntries` persistent contract instance), `wasmHash` (`getLedgerEntries` contract code), and `G...` account (Horizon `/accounts/`) listed in `packages/math-vectors/networks.json`:
+- **Verified Existing (`43 / 44`):** `ozSmartAccountV080` (wasmHash + verifiers + 3 reference policies), `blendV2` (`pool`, `factory`, `backstop`, `mockOracle`, `blndToken`), `tokens` (`xlmSac`, `blendUsdc`, `circleUsdc`, `circleUsdcIssuer`, `weth`, `wbtc`, `kusdc`), `oracles` (`reflectorExternalCexDex`, `reflectorSdex`, `reflectorFx`, `redstoneMultiFeedAdapter`, `chainlinkProxy`, `pyth`), `soroswap` (`router`, `factory`, `aggregatorV3`, `xlmBlendUsdc`, `xlmCircleUsdc`, `xlmKusdc`), `kyroos` (all 5 core + 7 demo contracts + `keeperPublicKey`).
+- **Missing / Not Found (`1 / 44`):** `testnet.oracles.band` (`CBRV5ZEQSSCQ4FFO64OF46I3UASBVEJNE5C2MCFWVIXL4Z7DMD7PJJMF`) returned `NOT_FOUND` on Testnet `getLedgerEntries` (unused by Kyroos's Reflector + RedStone guard).
+
+---
+
+## 9. Verification Scope Matrix (Tested vs. Simulated vs. Not Verified)
 
 - **Tested (Unit + Integration + Host Regressions):**
   - `contracts/` workspace: Rust host tests (`cargo test --workspace`) across `kyroos-common`, `dual-oracle-guard`, `redstone-sep40-adapter`, `kyroos-policy`, `kyroos-protector`, `swap-adapter`, `kusdc-token`, `kyroos-demo-oracle`, `kyroos-demo-pool`, and `lab-mocks` using real `env.set_auths()`, including zero-signer `signature_expiration_ledger` decoupling & bounded `swap_deadline` (`<= 600s`).
   - TypeScript packages (`@kyroos/sdk`, `@kyroos/keeper`, `apps/web`, `lab/` Scenarios A–H): golden vector bit-parity, `BigInt` rounding, `Bearer` auth / CORS tests, paginated `getEvents` discovery, and UI sanity tests.
+  - Real Blend Testnet pool `CCEBVD...` Stage 1 Reserve-First `protect()` (`1ee1d543...`, real guard, zero oracle writes).
 - **Simulated / Controlled Testnet Infrastructure:**
   - `lab/` Scenarios A–H run deterministic TypeScript/SQLite simulations (not on-chain txs).
-  - Live Demo E2E (`scripts/verify-demo-pool-e2e.mjs`) executes real Stellar Testnet transactions against Kyroos-controlled demo infrastructure: `KyroosDemoPool` (`CCSPLV...`), `KusdcToken`, `DemoOracleA`/`B` (**Testnet demo oracle (Kyroos-controlled)**), and `DemoDualOracleGuard` (**demo guard, controlled prices**).
+  - Live Demo E2E (`scripts/verify-demo-pool-e2e.mjs`) executes real Stellar Testnet transactions (Stage 1, Stage 2 Mode B unwind, and `#1105` sudden-drop halt) against Kyroos-controlled demo infrastructure: `KyroosDemoPool` (`CCSPLV...`), `KusdcToken`, `DemoOracleA`/`B` (**Testnet demo oracle (Kyroos-controlled)**), and `DemoDualOracleGuard` (**demo guard, controlled prices**).
 - **Not Verified:**
-  - **New contracts on the real Blend Testnet pool (`CCEBVD...`):** Not executed E2E because shared `mockOracle` (`CAZOKR...`) is externally administered (`GATALT...`) and Kyroos does not write to it, while our factory-deployed `CCZCSAV...` / `CBAIM3...` pools cannot activate without Testnet `BLND:USDC` backstop liquidity (`PoolError #1204`).
+  - **Stage 2 (Mode B swap+repay) on the real Blend Testnet pool (`CCEBVD...`) & `xlmBlendUsdc` depth:** Not executed because `CCEBVD...` `mockOracle` is externally fixed at `$0.42/XLM` (vs guard `$0.1206/XLM`) and would not clear min-out against real prices, while factory clones (`CCZCSAV...`/`CBAIM3...`) remain unactivated (`PoolError #1204`).
   - **Soroban persistent storage archival expiration + `RestoreFootprintOp` recovery:** Contract 30-day TTL extension and SDK `RestoreFootprintOp` builder are verified, while true archival-and-restore on expired persistent state remains `PARTIAL` (`docs/SECURITY.md` §1.6).
+  - **`deploy/keeper` Docker runtime & Caddy TLS termination:** Verified clean-clone `pnpm install --frozen-lockfile --ignore-scripts --filter @kyroos/keeper...`, `@kyroos/sdk` + `@kyroos/keeper` build, and standalone live execution on port `18787`; Docker image/compose execution was not run because Docker Desktop Linux Engine was stopped on this host.
   - **Mainnet execution & Mainnet `SoroswapAggregatorV3`:** Disabled (`KEEPER_EXECUTE=false`; `SoroswapAggregatorV3` returns `Unsupported` `#1303`; Mainnet runner is read-only shadow only).

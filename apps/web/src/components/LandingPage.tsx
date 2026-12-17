@@ -64,7 +64,7 @@ export function LandingPage({
               className="bg-zinc-100 text-zinc-950 hover:bg-zinc-200"
               onClick={() => onLaunchApp("shield")}
             >
-              Launch App <ArrowRight className="size-3.5" />
+              {t.launchAppLabel} <ArrowRight className="size-3.5" />
             </Button>
           </div>
         </div>

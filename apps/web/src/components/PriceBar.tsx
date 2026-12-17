@@ -70,7 +70,7 @@ export function PriceBar({
           <div className="rounded-lg border border-zinc-800 bg-[#141416] p-3">
             <div className="flex items-center justify-between text-[11px] text-zinc-500">
               <span>Reflector TWAP</span>
-              <span>{refAgeSecs !== null && refAgeSecs !== undefined ? `${refAgeSecs}s` : "—"}</span>
+              <span>{refAgeSecs !== null && refAgeSecs !== undefined ? `${refAgeSecs}s ago` : "Unavailable"}</span>
             </div>
             <div
               className={`mt-1 text-lg font-semibold tabular-nums ${
@@ -79,14 +79,19 @@ export function PriceBar({
             >
               {s.refDisplay}
             </div>
-            {s.refSpotDisplay && (
-              <div className="mt-0.5 text-[10px] text-zinc-500 tabular-nums">Spot: {s.refSpotDisplay}</div>
-            )}
+            <div
+              className={`mt-0.5 text-[10px] tabular-nums ${
+                s.refSpotDisplay ? "text-zinc-500" : "text-red-400"
+              }`}
+            >
+              Spot: {s.refSpotDisplay ?? "Unavailable"}
+              {refAgeSecs !== null && refAgeSecs !== undefined ? ` (${refAgeSecs}s)` : ""}
+            </div>
           </div>
           <div className="rounded-lg border border-zinc-800 bg-[#141416] p-3">
             <div className="flex items-center justify-between text-[11px] text-zinc-500">
               <span>RedStone TWAP</span>
-              <span>{secAgeSecs !== null && secAgeSecs !== undefined ? `${secAgeSecs}s` : "—"}</span>
+              <span>{secAgeSecs !== null && secAgeSecs !== undefined ? `${secAgeSecs}s ago` : "Unavailable"}</span>
             </div>
             <div
               className={`mt-1 text-lg font-semibold tabular-nums ${
@@ -95,17 +100,30 @@ export function PriceBar({
             >
               {s.secDisplay}
             </div>
-            {s.secSpotDisplay && (
-              <div className="mt-0.5 text-[10px] text-zinc-500 tabular-nums">Spot: {s.secSpotDisplay}</div>
-            )}
+            <div
+              className={`mt-0.5 text-[10px] tabular-nums ${
+                s.secSpotDisplay ? "text-zinc-500" : "text-red-400"
+              }`}
+            >
+              Spot: {s.secSpotDisplay ?? "Unavailable"}
+              {secAgeSecs !== null && secAgeSecs !== undefined ? ` (${secAgeSecs}s)` : ""}
+            </div>
           </div>
         </div>
 
         <div className="flex items-center justify-between rounded-lg border border-zinc-800 bg-[#141416] px-3 py-2 text-xs">
           <span className="text-zinc-400">
-            Testnet demo oracle (Kyroos-controlled) ({blendPoolOracleSynced ? "synced" : "unsynced"})
+            Blend Pool Oracle ({blendPoolOracleSynced ? "synced · demo" : "unsynced · static"})
           </span>
-          <strong className={`tabular-nums ${blendPoolOracleSynced ? "text-emerald-400" : "text-amber-400"}`}>
+          <strong
+            className={`tabular-nums ${
+              s.blendDisplay === "Unavailable"
+                ? "text-red-400"
+                : blendPoolOracleSynced
+                  ? "text-emerald-400"
+                  : "text-amber-400"
+            }`}
+          >
             {s.blendDisplay}
           </strong>
         </div>
