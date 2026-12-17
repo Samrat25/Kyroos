@@ -287,7 +287,7 @@ async function main() {
           pSec14: lastOracle.xlmRedstone14,
           tsSec: lastOracle.redstoneTsSecs,
           nowSecs,
-          maxAgeSecs: 86_400,
+          maxAgeSecs: 21_600,
           maxDevBps: 300n,
         },
         latestLedger,

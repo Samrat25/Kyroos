@@ -67,3 +67,23 @@ DualOracleGuard.get_config(): {"max_age_secs":"604800","max_dev_bps":"300","min_
 3. **DualOracleGuard K-06 (`contracts/dual-oracle-guard/src/lib.rs`):** Enforced `min_ticks` within `6..=REFLECTOR_RECORDS`, compared Reflector trimmed TWAP vs RedStone Adapter trimmed TWAP (`prices(..., 6)`) within `max_dev_bps`, added separate wider `lastprice()` spot-vs-spot check (`2 * max_dev_bps`), kept getter strictly pure (zero TTL extension), and added 7 in-crate Rust tests with `env.set_auths(&[])`. *(Note: the updated WASM binary compiles cleanly; on-chain Testnet redeployment of `DualOracleGuard` will be recorded in `docs/TESTNET_PROOF.md` in Page 7.)*
 4. **Keeper & Web UI (`apps/keeper/`, `apps/web/`):** Removed all hardcoded `$0.12` / `0.1200` / `xlmReflector = xlmRedstone` fallbacks; missing sources propagate `null` / `UNAVAILABLE` / `"OracleUnavailable"` and halt actions; `PriceBar` and `RightRail` display TWAPs, spots, ages, spread, band, and `"Testnet pool oracle (synced)"` status cleanly; `KEEPER_SYNC_MOCK_ORACLE=true` syncs Blend's Testnet MockOracle when configured.
 5. **Lab Scenario H (`lab/src/scenarios.ts`):** Added deterministic fast-crash scenario where TWAP lags spot (`PAUSED_ORACLE_HALT`, alert logged, zero funds moved).
+
+---
+
+## 4. Testnet `max_age_secs` Calibration Decision
+
+Live cadence sampling across two Testnet blocks (`Ledger 6293770` at `nowSecs=1797492504` and `Ledger 6293916` at `nowSecs=1797493234`) measured the inter-tick update gaps on both sources:
+
+- **Reflector CEX/DEX (`CCYOZJCOPG34LLQQ7N24YXBM7LL62R7ONMZ3G6WZAAYPB5OYKOMJRN63`):**
+  - Observed cadence: strictly every **`300s`** (5 minutes) for both `XLM` and `USDC`.
+  - Observed latest tick age across checks: **`34s` – `204s`**.
+  - Observed max update gap: **`300s`**.
+- **RedStone MultiFeed (`CBIHT4HVRIT5OMVLSXZ44J2ZAXYBDDGOSCN3LTN2DOC6SWHDS5IP6BK3`) / `RedStoneSep40Adapter`:**
+  - `XLM` 6-tick history timestamps (`s`): `1797488940`, `1797489960` (`+1,020s`), `1797490080` (`+120s`), `1797490590` (`+510s`), `1797491200` (`+610s`), `1797492710` (`+1,510s`).
+    - Observed max update gap (`XLM`): **`1,510s`** (~25.2 min); observed latest tick age: **`524s` – `1,304s`**.
+  - `USDC` 6-tick history timestamps (`s`): `1797474670`, `1797475000` (`+330s`), `1797487470` (`+12,470s`), `1797487770` (`+300s`), `1797488630` (`+860s`), `1797488940` (`+310s`).
+    - Observed max update gap (`USDC`): **`12,470s`** (~3.46 hours); observed latest tick age: **`3,564s` – `4,294s`** (~1.0 – 1.2 hours).
+
+**Decision (`max_age_secs`):**
+- **Stellar Testnet (`scripts/deploy-testnet.mjs`, `apps/keeper/src/index.ts`):** Set `max_age_secs = 21_600` (**6 hours**). The initial `604,800s` (7d) / `86,400s` (24h) values were overly permissive; conversely, `600s` rejects healthy Testnet RedStone pushes because RedStone Testnet pushes infrequently (`1,510s` max gap on `XLM`, `12,470s` max gap + up to `4,294s` age on `USDC`). `21,600s` clears `12,470s + 4,294s = 16,764s` with margin while still halting if Testnet feeds go stale for >6h.
+- **Mainnet & Lab Default (`lab/src/scenarios.ts`, `lab-mocks` unit tests):** Keep strict **`600s` (10 minutes)** where production RedStone heartbeats / deterministic feeds update on tight cadences.

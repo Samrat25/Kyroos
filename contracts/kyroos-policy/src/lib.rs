@@ -851,10 +851,34 @@ mod tests {
 
     use super::*;
     use soroban_sdk::{
+        auth::{Context as AuthContext, CustomAccountInterface},
+        crypto::Hash,
         symbol_short,
-        testutils::{Address as _, Ledger as _, MockAuth, MockAuthInvoke},
-        IntoVal, String,
+        testutils::{Address as _, Ledger as _},
+        xdr::{
+            InvokeContractArgs, ScVal, SorobanAddressCredentials, SorobanAuthorizationEntry,
+            SorobanAuthorizedFunction, SorobanAuthorizedInvocation, SorobanCredentials, VecM,
+        },
+        IntoVal, String, TryFromVal, Val,
     };
+
+    #[contract]
+    struct TestAuthAccount;
+
+    #[contractimpl]
+    impl CustomAccountInterface for TestAuthAccount {
+        type Signature = ();
+        type Error = KyroosPolicyError;
+
+        fn __check_auth(
+            _env: Env,
+            _signature_payload: Hash<32>,
+            _signatures: (),
+            _auth_contexts: Vec<AuthContext>,
+        ) -> Result<(), KyroosPolicyError> {
+            Ok(())
+        }
+    }
 
     #[contract]
     pub struct StubOracleGuard;
@@ -864,7 +888,7 @@ mod tests {
         pub fn validate_price(e: Env, _asset: Asset) -> PolicyOraclePrice {
             let now = e.ledger().timestamp();
             PolicyOraclePrice {
-                p_ref_14: 10_000_000_000_000, // $0.10 or $1.00 stub handled per call below? No, use fixed!
+                p_ref_14: 10_000_000_000_000,
                 p_sec_14: 10_000_000_000_000,
                 p_min_14: 10_000_000_000_000,
                 p_max_14: 10_000_000_000_000,
@@ -872,6 +896,37 @@ mod tests {
                 ts_sec: now,
             }
         }
+    }
+
+    fn to_scval<T: IntoVal<Env, Val>>(e: &Env, v: T) -> ScVal {
+        ScVal::try_from_val(e, &v.into_val(e)).unwrap()
+    }
+
+    fn auth_for(
+        e: &Env,
+        signer: &Address,
+        contract: &Address,
+        fn_name: &str,
+        args: std::vec::Vec<ScVal>,
+        nonce: i64,
+    ) {
+        let entry = SorobanAuthorizationEntry {
+            credentials: SorobanCredentials::Address(SorobanAddressCredentials {
+                address: signer.into(),
+                nonce,
+                signature_expiration_ledger: 2_000,
+                signature: to_scval(e, ()),
+            }),
+            root_invocation: SorobanAuthorizedInvocation {
+                function: SorobanAuthorizedFunction::ContractFn(InvokeContractArgs {
+                    contract_address: contract.into(),
+                    function_name: fn_name.try_into().unwrap(),
+                    args: args.try_into().unwrap_or_else(|_| VecM::default()),
+                }),
+                sub_invocations: VecM::default(),
+            },
+        };
+        e.set_auths(&[entry]);
     }
 
     struct PolicyFixture {
@@ -906,9 +961,9 @@ mod tests {
             l.sequence_number = 1000;
             l.timestamp = 1_797_500_000;
         });
-        let admin = Address::generate(&e);
-        let sa = Address::generate(&e);
-        let protector = Address::generate(&e);
+        let admin = e.register(TestAuthAccount, ());
+        let sa = e.register(TestAuthAccount, ());
+        let protector = e.register(TestAuthAccount, ());
         let pool = Address::generate(&e);
         let adapter = Address::generate(&e);
         let xlm = Address::generate(&e);
@@ -951,27 +1006,70 @@ mod tests {
         }
     }
 
-    fn install_rule(f: &PolicyFixture, rule_id: u32, target: &Address, p: &KyroosAccountParams) {
+    fn install_rule(
+        f: &PolicyFixture,
+        rule_id: u32,
+        target: &Address,
+        p: &KyroosAccountParams,
+        nonce: i64,
+    ) {
         let rule = dummy_rule(&f.e, rule_id, target);
         let client = KyroosPolicyClient::new(&f.e, &f.policy_addr);
-        f.e.mock_auths(&[MockAuth {
-            address: &f.sa,
-            invoke: &MockAuthInvoke {
-                contract: &f.policy_addr,
-                fn_name: "install",
-                args: (p.clone(), rule.clone(), f.sa.clone()).into_val(&f.e),
-                sub_invokes: &[],
-            },
-        }]);
+        auth_for(
+            &f.e,
+            &f.sa,
+            &f.policy_addr,
+            "install",
+            std::vec![
+                to_scval(&f.e, p.clone()),
+                to_scval(&f.e, rule.clone()),
+                to_scval(&f.e, f.sa.clone()),
+            ],
+            nonce,
+        );
         client.install(p, &rule, &f.sa);
+    }
+
+    fn setup_active_enforce_fixture() -> PolicyFixture {
+        let f = setup_policy();
+        install_rule(&f, 0, &f.protector, &f.params, 1);
+        install_rule(&f, 1, &f.pool, &f.params, 2);
+        install_rule(&f, 2, &f.adapter, &f.params, 3);
+        install_rule(&f, 3, &f.usdc, &f.params, 4);
+
+        let client = KyroosPolicyClient::new(&f.e, &f.policy_addr);
+        auth_for(
+            &f.e,
+            &f.protector,
+            &f.policy_addr,
+            "begin_execution",
+            std::vec![to_scval(&f.e, f.sa.clone()), to_scval(&f.e, 0u32)],
+            5,
+        );
+        client.begin_execution(&f.sa, &0u32);
+        auth_for(
+            &f.e,
+            &f.protector,
+            &f.policy_addr,
+            "set_execution_oracle_bounds",
+            std::vec![
+                to_scval(&f.e, f.sa.clone()),
+                to_scval(&f.e, 0u32),
+                to_scval(&f.e, 10_000_000_000_000i128),
+                to_scval(&f.e, 100_000_000_000_000i128),
+            ],
+            6,
+        );
+        client.set_execution_oracle_bounds(&f.sa, &0u32, &10_000_000_000_000, &100_000_000_000_000);
+        f
     }
 
     #[test]
     fn k03_k12_canonical_params_and_bound_rule_enforced() {
         let f = setup_policy();
-        install_rule(&f, 0, &f.protector, &f.params);
-        install_rule(&f, 1, &f.pool, &f.params);
-        install_rule(&f, 2, &f.adapter, &f.params);
+        install_rule(&f, 0, &f.protector, &f.params, 1);
+        install_rule(&f, 1, &f.pool, &f.params, 2);
+        install_rule(&f, 2, &f.adapter, &f.params, 3);
 
         let client = KyroosPolicyClient::new(&f.e, &f.policy_addr);
         assert_eq!(client.get_canonical_params(&f.sa), Some(f.params.clone()));
@@ -979,45 +1077,50 @@ mod tests {
         assert!(client.is_rule_bound(&f.sa, &1));
         assert!(!client.is_rule_bound(&f.sa, &99));
 
-        // Attempting to install a conflicting second AccountParams on the same account fails
+        // Conflicting second AccountParams on the same account fails
         let mut conflicting = f.params.clone();
         conflicting.trigger_hf_7 = 12_500_000;
         let bad_rule = dummy_rule(&f.e, 3, &f.xlm);
-        f.e.mock_auths(&[MockAuth {
-            address: &f.sa,
-            invoke: &MockAuthInvoke {
-                contract: &f.policy_addr,
-                fn_name: "install",
-                args: (conflicting.clone(), bad_rule.clone(), f.sa.clone()).into_val(&f.e),
-                sub_invokes: &[],
-            },
-        }]);
+        auth_for(
+            &f.e,
+            &f.sa,
+            &f.policy_addr,
+            "install",
+            std::vec![
+                to_scval(&f.e, conflicting.clone()),
+                to_scval(&f.e, bad_rule.clone()),
+                to_scval(&f.e, f.sa.clone()),
+            ],
+            4,
+        );
         assert!(client.try_install(&conflicting, &bad_rule, &f.sa).is_err());
 
         // Unbound rule_id 99 fails begin_execution (K-12)
-        f.e.mock_auths(&[MockAuth {
-            address: &f.protector,
-            invoke: &MockAuthInvoke {
-                contract: &f.policy_addr,
-                fn_name: "begin_execution",
-                args: (f.sa.clone(), 99u32).into_val(&f.e),
-                sub_invokes: &[],
-            },
-        }]);
+        auth_for(
+            &f.e,
+            &f.protector,
+            &f.policy_addr,
+            "begin_execution",
+            std::vec![to_scval(&f.e, f.sa.clone()), to_scval(&f.e, 99u32)],
+            5,
+        );
         assert!(client.try_begin_execution(&f.sa, &99u32).is_err());
 
         // update_params updates single canonical params visible via every bound rule
         let mut updated = f.params.clone();
         updated.target_hf_7 = 14_000_000;
-        f.e.mock_auths(&[MockAuth {
-            address: &f.sa,
-            invoke: &MockAuthInvoke {
-                contract: &f.policy_addr,
-                fn_name: "update_params",
-                args: (f.sa.clone(), 0u32, updated.clone()).into_val(&f.e),
-                sub_invokes: &[],
-            },
-        }]);
+        auth_for(
+            &f.e,
+            &f.sa,
+            &f.policy_addr,
+            "update_params",
+            std::vec![
+                to_scval(&f.e, f.sa.clone()),
+                to_scval(&f.e, 0u32),
+                to_scval(&f.e, updated.clone()),
+            ],
+            6,
+        );
         client.update_params(&f.sa, &0u32, &updated);
         assert_eq!(
             client.get_policy_state(&f.sa, &1u32).params.target_hf_7,
@@ -1033,107 +1136,112 @@ mod tests {
         let mut bad_trigger = f.params.clone();
         bad_trigger.trigger_hf_7 = 10_999_999; // < 1.10
         let r = dummy_rule(&f.e, 0, &f.protector);
-        f.e.mock_auths(&[MockAuth {
-            address: &f.sa,
-            invoke: &MockAuthInvoke {
-                contract: &f.policy_addr,
-                fn_name: "install",
-                args: (bad_trigger.clone(), r.clone(), f.sa.clone()).into_val(&f.e),
-                sub_invokes: &[],
-            },
-        }]);
+        auth_for(
+            &f.e,
+            &f.sa,
+            &f.policy_addr,
+            "install",
+            std::vec![
+                to_scval(&f.e, bad_trigger.clone()),
+                to_scval(&f.e, r.clone()),
+                to_scval(&f.e, f.sa.clone()),
+            ],
+            1,
+        );
         assert!(client.try_install(&bad_trigger, &r, &f.sa).is_err());
 
         let mut bad_target = f.params.clone();
         bad_target.target_hf_7 = 20_000_001; // > 2.00
-        f.e.mock_auths(&[MockAuth {
-            address: &f.sa,
-            invoke: &MockAuthInvoke {
-                contract: &f.policy_addr,
-                fn_name: "install",
-                args: (bad_target.clone(), r.clone(), f.sa.clone()).into_val(&f.e),
-                sub_invokes: &[],
-            },
-        }]);
+        auth_for(
+            &f.e,
+            &f.sa,
+            &f.policy_addr,
+            "install",
+            std::vec![
+                to_scval(&f.e, bad_target.clone()),
+                to_scval(&f.e, r.clone()),
+                to_scval(&f.e, f.sa.clone()),
+            ],
+            2,
+        );
         assert!(client.try_install(&bad_target, &r, &f.sa).is_err());
 
         let mut bad_cost = f.params.clone();
         bad_cost.max_cost_bps = 501; // > 500 bps
-        f.e.mock_auths(&[MockAuth {
-            address: &f.sa,
-            invoke: &MockAuthInvoke {
-                contract: &f.policy_addr,
-                fn_name: "install",
-                args: (bad_cost.clone(), r.clone(), f.sa.clone()).into_val(&f.e),
-                sub_invokes: &[],
-            },
-        }]);
+        auth_for(
+            &f.e,
+            &f.sa,
+            &f.policy_addr,
+            "install",
+            std::vec![
+                to_scval(&f.e, bad_cost.clone()),
+                to_scval(&f.e, r.clone()),
+                to_scval(&f.e, f.sa.clone()),
+            ],
+            3,
+        );
         assert!(client.try_install(&bad_cost, &r, &f.sa).is_err());
 
         // Non-allowlisted pool rejected immediately
         let new_pool = Address::generate(&f.e);
         let mut bad_pool = f.params.clone();
         bad_pool.blend_pool = new_pool.clone();
-        f.e.mock_auths(&[MockAuth {
-            address: &f.sa,
-            invoke: &MockAuthInvoke {
-                contract: &f.policy_addr,
-                fn_name: "install",
-                args: (bad_pool.clone(), r.clone(), f.sa.clone()).into_val(&f.e),
-                sub_invokes: &[],
-            },
-        }]);
+        auth_for(
+            &f.e,
+            &f.sa,
+            &f.policy_addr,
+            "install",
+            std::vec![
+                to_scval(&f.e, bad_pool.clone()),
+                to_scval(&f.e, r.clone()),
+                to_scval(&f.e, f.sa.clone()),
+            ],
+            4,
+        );
         assert!(client.try_install(&bad_pool, &r, &f.sa).is_err());
 
         // Admin proposes new pool; execute blocked before 86,400s, succeeds after
-        f.e.mock_auths(&[MockAuth {
-            address: &f.admin,
-            invoke: &MockAuthInvoke {
-                contract: &f.policy_addr,
-                fn_name: "propose_pool",
-                args: (new_pool.clone(), true).into_val(&f.e),
-                sub_invokes: &[],
-            },
-        }]);
+        auth_for(
+            &f.e,
+            &f.admin,
+            &f.policy_addr,
+            "propose_pool",
+            std::vec![to_scval(&f.e, new_pool.clone()), to_scval(&f.e, true)],
+            5,
+        );
         client.propose_pool(&new_pool, &true);
 
         f.e.ledger()
             .with_mut(|l| l.timestamp += ALLOWLIST_TIMELOCK_SECS - 1);
-        f.e.mock_auths(&[MockAuth {
-            address: &f.admin,
-            invoke: &MockAuthInvoke {
-                contract: &f.policy_addr,
-                fn_name: "execute_pool",
-                args: (new_pool.clone(),).into_val(&f.e),
-                sub_invokes: &[],
-            },
-        }]);
+        auth_for(
+            &f.e,
+            &f.admin,
+            &f.policy_addr,
+            "execute_pool",
+            std::vec![to_scval(&f.e, new_pool.clone())],
+            6,
+        );
         assert!(client.try_execute_pool(&new_pool).is_err());
 
         f.e.ledger().with_mut(|l| l.timestamp += 1);
-        f.e.mock_auths(&[MockAuth {
-            address: &f.admin,
-            invoke: &MockAuthInvoke {
-                contract: &f.policy_addr,
-                fn_name: "execute_pool",
-                args: (new_pool.clone(),).into_val(&f.e),
-                sub_invokes: &[],
-            },
-        }]);
+        auth_for(
+            &f.e,
+            &f.admin,
+            &f.policy_addr,
+            "execute_pool",
+            std::vec![to_scval(&f.e, new_pool.clone())],
+            7,
+        );
         client.execute_pool(&new_pool);
         assert!(client.is_pool_allowed(&new_pool));
     }
 
     #[test]
-    fn policy_enforce_rejects_oracle_floor_wrong_pair_bad_transfer_and_over_cap() {
+    fn policy_enforce_rejects_without_active_execution() {
         let f = setup_policy();
-        install_rule(&f, 0, &f.protector, &f.params);
-        install_rule(&f, 1, &f.pool, &f.params);
-        install_rule(&f, 2, &f.adapter, &f.params);
-        install_rule(&f, 3, &f.usdc, &f.params);
+        install_rule(&f, 3, &f.usdc, &f.params, 1);
 
         let client = KyroosPolicyClient::new(&f.e, &f.policy_addr);
-        // Without active execution, enforce rejects transfer / swap (K-01)
         let transfer_ctx = Context::Contract(ContractContext {
             contract: f.usdc.clone(),
             fn_name: symbol_short!("transfer"),
@@ -1147,55 +1255,42 @@ mod tests {
             ),
         });
         let rule_usdc = dummy_rule(&f.e, 3, &f.usdc);
-        f.e.mock_auths(&[MockAuth {
-            address: &f.sa,
-            invoke: &MockAuthInvoke {
-                contract: &f.policy_addr,
-                fn_name: "enforce",
-                args: (
-                    transfer_ctx.clone(),
-                    Vec::<Signer>::new(&f.e),
-                    rule_usdc.clone(),
-                    f.sa.clone(),
-                )
-                    .into_val(&f.e),
-                sub_invokes: &[],
-            },
-        }]);
+
+        // Negative auth check
+        f.e.set_auths(&[]);
         assert!(client
             .try_enforce(&transfer_ctx, &Vec::new(&f.e), &rule_usdc, &f.sa)
             .is_err());
 
-        // Start execution + oracle bounds (XLM=$0.10 -> 1e13, USDC=$1.00 -> 1e14)
-        f.e.mock_auths(&[MockAuth {
-            address: &f.protector,
-            invoke: &MockAuthInvoke {
-                contract: &f.policy_addr,
-                fn_name: "begin_execution",
-                args: (f.sa.clone(), 0u32).into_val(&f.e),
-                sub_invokes: &[],
-            },
-        }]);
-        client.begin_execution(&f.sa, &0u32);
-        f.e.mock_auths(&[MockAuth {
-            address: &f.protector,
-            invoke: &MockAuthInvoke {
-                contract: &f.policy_addr,
-                fn_name: "set_execution_oracle_bounds",
-                args: (
-                    f.sa.clone(),
-                    0u32,
-                    10_000_000_000_000i128,
-                    100_000_000_000_000i128,
-                )
-                    .into_val(&f.e),
-                sub_invokes: &[],
-            },
-        }]);
-        client.set_execution_oracle_bounds(&f.sa, &0u32, &10_000_000_000_000, &100_000_000_000_000);
+        // Real smart-account auth without ActiveExecution must reject (K-01)
+        auth_for(
+            &f.e,
+            &f.sa,
+            &f.policy_addr,
+            "enforce",
+            std::vec![
+                to_scval(&f.e, transfer_ctx.clone()),
+                to_scval(&f.e, Vec::<Signer>::new(&f.e)),
+                to_scval(&f.e, rule_usdc.clone()),
+                to_scval(&f.e, f.sa.clone()),
+            ],
+            2,
+        );
+        assert_eq!(
+            client.try_enforce(&transfer_ctx, &Vec::new(&f.e), &rule_usdc, &f.sa),
+            Err(Ok(soroban_sdk::Error::from_contract_error(
+                KyroosPolicyError::ExecutionNotActive as u32
+            )))
+        );
+    }
 
+    #[test]
+    fn policy_enforce_rejects_min_out_below_oracle_floor() {
+        let f = setup_active_enforce_fixture();
+        let client = KyroosPolicyClient::new(&f.e, &f.policy_addr);
         let rule_swap = dummy_rule(&f.e, 2, &f.adapter);
-        // 1. min_out below oracle floor rejected (1000 XLM at $0.10 w/ 2% max cost -> min_out floor 98 USDC = 980_000_000; pass 900_000_000)
+
+        // 1000 XLM at $0.10 w/ 2% max cost -> min_out floor 98 USDC = 980_000_000; pass 900_000_000
         let low_min_ctx = Context::Contract(ContractContext {
             contract: f.adapter.clone(),
             fn_name: Symbol::new(&f.e, "swap_exact_in"),
@@ -1211,27 +1306,39 @@ mod tests {
                 ],
             ),
         });
-        f.e.mock_auths(&[MockAuth {
-            address: &f.sa,
-            invoke: &MockAuthInvoke {
-                contract: &f.policy_addr,
-                fn_name: "enforce",
-                args: (
-                    low_min_ctx.clone(),
-                    Vec::<Signer>::new(&f.e),
-                    rule_swap.clone(),
-                    f.sa.clone(),
-                )
-                    .into_val(&f.e),
-                sub_invokes: &[],
-            },
-        }]);
+        f.e.set_auths(&[]);
         assert!(client
             .try_enforce(&low_min_ctx, &Vec::new(&f.e), &rule_swap, &f.sa)
             .is_err());
 
-        // 2. Wrong pair (random third asset) rejected
+        auth_for(
+            &f.e,
+            &f.sa,
+            &f.policy_addr,
+            "enforce",
+            std::vec![
+                to_scval(&f.e, low_min_ctx.clone()),
+                to_scval(&f.e, Vec::<Signer>::new(&f.e)),
+                to_scval(&f.e, rule_swap.clone()),
+                to_scval(&f.e, f.sa.clone()),
+            ],
+            10,
+        );
+        assert_eq!(
+            client.try_enforce(&low_min_ctx, &Vec::new(&f.e), &rule_swap, &f.sa),
+            Err(Ok(soroban_sdk::Error::from_contract_error(
+                KyroosPolicyError::UnauthorizedDestination as u32
+            )))
+        );
+    }
+
+    #[test]
+    fn policy_enforce_rejects_wrong_swap_pair() {
+        let f = setup_active_enforce_fixture();
+        let client = KyroosPolicyClient::new(&f.e, &f.policy_addr);
+        let rule_swap = dummy_rule(&f.e, 2, &f.adapter);
         let rogue_tok = Address::generate(&f.e);
+
         let wrong_pair_ctx = Context::Contract(ContractContext {
             contract: f.adapter.clone(),
             fn_name: Symbol::new(&f.e, "swap_exact_in"),
@@ -1247,27 +1354,39 @@ mod tests {
                 ],
             ),
         });
-        f.e.mock_auths(&[MockAuth {
-            address: &f.sa,
-            invoke: &MockAuthInvoke {
-                contract: &f.policy_addr,
-                fn_name: "enforce",
-                args: (
-                    wrong_pair_ctx.clone(),
-                    Vec::<Signer>::new(&f.e),
-                    rule_swap.clone(),
-                    f.sa.clone(),
-                )
-                    .into_val(&f.e),
-                sub_invokes: &[],
-            },
-        }]);
+        f.e.set_auths(&[]);
         assert!(client
             .try_enforce(&wrong_pair_ctx, &Vec::new(&f.e), &rule_swap, &f.sa)
             .is_err());
 
-        // 3. Transfer to non-allowed recipient rejected
+        auth_for(
+            &f.e,
+            &f.sa,
+            &f.policy_addr,
+            "enforce",
+            std::vec![
+                to_scval(&f.e, wrong_pair_ctx.clone()),
+                to_scval(&f.e, Vec::<Signer>::new(&f.e)),
+                to_scval(&f.e, rule_swap.clone()),
+                to_scval(&f.e, f.sa.clone()),
+            ],
+            11,
+        );
+        assert_eq!(
+            client.try_enforce(&wrong_pair_ctx, &Vec::new(&f.e), &rule_swap, &f.sa),
+            Err(Ok(soroban_sdk::Error::from_contract_error(
+                KyroosPolicyError::UnauthorizedDestination as u32
+            )))
+        );
+    }
+
+    #[test]
+    fn policy_enforce_rejects_transfer_to_non_allowed_address() {
+        let f = setup_active_enforce_fixture();
+        let client = KyroosPolicyClient::new(&f.e, &f.policy_addr);
+        let rule_usdc = dummy_rule(&f.e, 3, &f.usdc);
         let attacker = Address::generate(&f.e);
+
         let bad_xfer_ctx = Context::Contract(ContractContext {
             contract: f.usdc.clone(),
             fn_name: symbol_short!("transfer"),
@@ -1280,26 +1399,38 @@ mod tests {
                 ],
             ),
         });
-        f.e.mock_auths(&[MockAuth {
-            address: &f.sa,
-            invoke: &MockAuthInvoke {
-                contract: &f.policy_addr,
-                fn_name: "enforce",
-                args: (
-                    bad_xfer_ctx.clone(),
-                    Vec::<Signer>::new(&f.e),
-                    rule_usdc.clone(),
-                    f.sa.clone(),
-                )
-                    .into_val(&f.e),
-                sub_invokes: &[],
-            },
-        }]);
+        f.e.set_auths(&[]);
         assert!(client
             .try_enforce(&bad_xfer_ctx, &Vec::new(&f.e), &rule_usdc, &f.sa)
             .is_err());
 
-        // 4. Amount over remaining_debt_cap rejected
+        auth_for(
+            &f.e,
+            &f.sa,
+            &f.policy_addr,
+            "enforce",
+            std::vec![
+                to_scval(&f.e, bad_xfer_ctx.clone()),
+                to_scval(&f.e, Vec::<Signer>::new(&f.e)),
+                to_scval(&f.e, rule_usdc.clone()),
+                to_scval(&f.e, f.sa.clone()),
+            ],
+            12,
+        );
+        assert_eq!(
+            client.try_enforce(&bad_xfer_ctx, &Vec::new(&f.e), &rule_usdc, &f.sa),
+            Err(Ok(soroban_sdk::Error::from_contract_error(
+                KyroosPolicyError::UnauthorizedDestination as u32
+            )))
+        );
+    }
+
+    #[test]
+    fn policy_enforce_rejects_amount_over_cap() {
+        let f = setup_active_enforce_fixture();
+        let client = KyroosPolicyClient::new(&f.e, &f.policy_addr);
+        let rule_usdc = dummy_rule(&f.e, 3, &f.usdc);
+
         let over_cap_ctx = Context::Contract(ContractContext {
             contract: f.usdc.clone(),
             fn_name: symbol_short!("transfer"),
@@ -1312,23 +1443,29 @@ mod tests {
                 ],
             ),
         });
-        f.e.mock_auths(&[MockAuth {
-            address: &f.sa,
-            invoke: &MockAuthInvoke {
-                contract: &f.policy_addr,
-                fn_name: "enforce",
-                args: (
-                    over_cap_ctx.clone(),
-                    Vec::<Signer>::new(&f.e),
-                    rule_usdc.clone(),
-                    f.sa.clone(),
-                )
-                    .into_val(&f.e),
-                sub_invokes: &[],
-            },
-        }]);
+        f.e.set_auths(&[]);
         assert!(client
             .try_enforce(&over_cap_ctx, &Vec::new(&f.e), &rule_usdc, &f.sa)
             .is_err());
+
+        auth_for(
+            &f.e,
+            &f.sa,
+            &f.policy_addr,
+            "enforce",
+            std::vec![
+                to_scval(&f.e, over_cap_ctx.clone()),
+                to_scval(&f.e, Vec::<Signer>::new(&f.e)),
+                to_scval(&f.e, rule_usdc.clone()),
+                to_scval(&f.e, f.sa.clone()),
+            ],
+            13,
+        );
+        assert_eq!(
+            client.try_enforce(&over_cap_ctx, &Vec::new(&f.e), &rule_usdc, &f.sa),
+            Err(Ok(soroban_sdk::Error::from_contract_error(
+                KyroosPolicyError::DailyCapExceeded as u32
+            )))
+        );
     }
 }

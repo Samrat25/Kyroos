@@ -708,9 +708,59 @@ mod tests {
         math::SCALAR_12,
     };
     use soroban_sdk::{
-        testutils::{Address as _, MockAuth, MockAuthInvoke},
-        Map,
+        auth::{Context as AuthContext, CustomAccountInterface},
+        crypto::Hash,
+        testutils::Address as _,
+        xdr::{
+            InvokeContractArgs, ScVal, SorobanAddressCredentials, SorobanAuthorizationEntry,
+            SorobanAuthorizedFunction, SorobanAuthorizedInvocation, SorobanCredentials, VecM,
+        },
+        Map, TryFromVal,
     };
+
+    #[contract]
+    pub struct TestAuthAccount;
+
+    #[contractimpl]
+    impl CustomAccountInterface for TestAuthAccount {
+        type Signature = ();
+        type Error = ProtectorError;
+
+        fn __check_auth(
+            _env: Env,
+            _signature_payload: Hash<32>,
+            _signatures: (),
+            _auth_contexts: Vec<AuthContext>,
+        ) -> Result<(), ProtectorError> {
+            Ok(())
+        }
+    }
+
+    fn to_scval<T: IntoVal<Env, Val>>(e: &Env, v: T) -> ScVal {
+        ScVal::try_from_val(e, &v.into_val(e)).unwrap()
+    }
+
+    fn set_protect_auth(e: &Env, sa: &Address, prot_addr: &Address, p: &ProtectParams, nonce: i64) {
+        let entry = SorobanAuthorizationEntry {
+            credentials: SorobanCredentials::Address(SorobanAddressCredentials {
+                address: sa.into(),
+                nonce,
+                signature_expiration_ledger: 2_000,
+                signature: to_scval(e, ()),
+            }),
+            root_invocation: SorobanAuthorizedInvocation {
+                function: SorobanAuthorizedFunction::ContractFn(InvokeContractArgs {
+                    contract_address: prot_addr.into(),
+                    function_name: "protect".try_into().unwrap(),
+                    args: std::vec![to_scval(e, sa.clone()), to_scval(e, p.clone())]
+                        .try_into()
+                        .unwrap_or_else(|_| VecM::default()),
+                }),
+                sub_invocations: VecM::default(),
+            },
+        };
+        e.set_auths(&[entry]);
+    }
 
     #[contracttype]
     enum StubProtKey {
@@ -863,14 +913,13 @@ mod tests {
     }
 
     #[test]
-    fn k12_wrong_or_unbound_rule_id_and_duplicate_action_rejected() {
+    fn k12_wrong_or_unbound_rule_id_rejected() {
         let e = Env::default();
-        let sa = Address::generate(&e);
+        let sa = e.register(TestAuthAccount, ());
         let policy = Address::generate(&e);
         let oracle = Address::generate(&e);
         let prot_addr = e.register(KyroosProtector, (policy, oracle));
 
-        // 1. Unbound account cannot execute protect()
         let p = ProtectParams {
             action_id: BytesN::from_array(&e, &[1u8; 32]),
             context_rule_id: 0,
@@ -880,15 +929,13 @@ mod tests {
             stage2_sell_hint_7: 0,
         };
         let client = KyroosProtectorClient::new(&e, &prot_addr);
-        e.mock_auths(&[MockAuth {
-            address: &sa,
-            invoke: &MockAuthInvoke {
-                contract: &prot_addr,
-                fn_name: "protect",
-                args: (sa.clone(), p.clone()).into_val(&e),
-                sub_invokes: &[],
-            },
-        }]);
+
+        // Negative auth check: missing auth must fail before contract error
+        e.set_auths(&[]);
+        assert!(client.try_protect(&sa, &p).is_err());
+
+        // 1. Unbound account cannot execute protect()
+        set_protect_auth(&e, &sa, &prot_addr, &p, 1);
         assert_eq!(
             client.try_protect(&sa, &p),
             Err(Ok(ProtectorError::RuleNotBound))
@@ -901,42 +948,47 @@ mod tests {
                 .set(&ProtectorKey::AccountRule(sa.clone()), &4u32);
         });
         assert_eq!(client.get_protector_rule(&sa), Some(4u32));
-        e.mock_auths(&[MockAuth {
-            address: &sa,
-            invoke: &MockAuthInvoke {
-                contract: &prot_addr,
-                fn_name: "protect",
-                args: (sa.clone(), p.clone()).into_val(&e),
-                sub_invokes: &[],
-            },
-        }]);
+        set_protect_auth(&e, &sa, &prot_addr, &p, 2);
         assert_eq!(
             client.try_protect(&sa, &p),
             Err(Ok(ProtectorError::RuleNotBound))
         );
+    }
 
-        // 3. Seed duplicate action_id and verify DuplicateActionId rejected with bound rule_id
+    #[test]
+    fn protector_rejects_duplicate_action_id() {
+        let e = Env::default();
+        let sa = e.register(TestAuthAccount, ());
+        let policy = Address::generate(&e);
+        let oracle = Address::generate(&e);
+        let prot_addr = e.register(KyroosProtector, (policy, oracle));
+
         e.as_contract(&prot_addr, || {
+            e.storage()
+                .persistent()
+                .set(&ProtectorKey::AccountRule(sa.clone()), &4u32);
             e.storage().persistent().set(
-                &ProtectorKey::UsedAction(sa.clone(), p.action_id.clone()),
+                &ProtectorKey::UsedAction(sa.clone(), BytesN::from_array(&e, &[1u8; 32])),
                 &true,
             );
         });
-        let p_bound = ProtectParams {
+
+        let p = ProtectParams {
+            action_id: BytesN::from_array(&e, &[1u8; 32]),
             context_rule_id: 4,
-            ..p
+            max_rounds: 3,
+            est_cost_bps: 50,
+            stage1_hint_7: 0,
+            stage2_sell_hint_7: 0,
         };
-        e.mock_auths(&[MockAuth {
-            address: &sa,
-            invoke: &MockAuthInvoke {
-                contract: &prot_addr,
-                fn_name: "protect",
-                args: (sa.clone(), p_bound.clone()).into_val(&e),
-                sub_invokes: &[],
-            },
-        }]);
+        let client = KyroosProtectorClient::new(&e, &prot_addr);
+
+        e.set_auths(&[]);
+        assert!(client.try_protect(&sa, &p).is_err());
+
+        set_protect_auth(&e, &sa, &prot_addr, &p, 1);
         assert_eq!(
-            client.try_protect(&sa, &p_bound),
+            client.try_protect(&sa, &p),
             Err(Ok(ProtectorError::DuplicateActionId))
         );
     }
@@ -944,7 +996,7 @@ mod tests {
     #[test]
     fn k07_more_than_8_positions_returns_unsupported_asset() {
         let e = Env::default();
-        let sa = Address::generate(&e);
+        let sa = e.register(TestAuthAccount, ());
         let pool_addr = e.register(StubPool9Reserves, ());
         let oracle_addr = e.register(StubOracle, ());
         let policy_addr = e.register(StubPolicy, ());
@@ -989,15 +1041,7 @@ mod tests {
             stage1_hint_7: 0,
             stage2_sell_hint_7: 0,
         };
-        e.mock_auths(&[MockAuth {
-            address: &sa,
-            invoke: &MockAuthInvoke {
-                contract: &prot_addr,
-                fn_name: "protect",
-                args: (sa.clone(), p.clone()).into_val(&e),
-                sub_invokes: &[],
-            },
-        }]);
+        set_protect_auth(&e, &sa, &prot_addr, &p, 1);
         let res = KyroosProtectorClient::new(&e, &prot_addr).try_protect(&sa, &p);
         assert_eq!(res, Err(Ok(ProtectorError::UnsupportedAsset)));
     }
