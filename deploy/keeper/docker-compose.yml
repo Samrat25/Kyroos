@@ -1,0 +1,48 @@
+# 24/7 Testnet keeper deployment. See docs/DEPLOYMENT.md.
+# Keeper is reachable only inside the compose network; Caddy terminates TLS in front.
+services:
+  keeper:
+    build:
+      context: ../..
+      dockerfile: deploy/keeper/Dockerfile
+    env_file: .env.production
+    environment:
+      KYROOS_KEEPER_HOST: "0.0.0.0"
+      KYROOS_KEEPER_PORT: "8787"
+      KYROOS_KEEPER_DB: "/data/kyroos-keeper.sqlite"
+    volumes:
+      - keeper-data:/data
+    restart: unless-stopped
+    expose:
+      - "8787"
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  caddy:
+    image: caddy:2-alpine
+    environment:
+      KEEPER_DOMAIN: "${KEEPER_DOMAIN:-localhost}"
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    depends_on:
+      keeper:
+        condition: service_healthy
+    restart: unless-stopped
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+volumes:
+  keeper-data:
+  caddy-data:
+  caddy-config:

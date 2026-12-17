@@ -1,6 +1,16 @@
 import { useState } from "react";
-import { ChevronDown, ChevronUp, ExternalLink, ShieldCheck, X } from "lucide-react";
-import { stellarExpertContractUrl } from "../wallet";
+import { ChevronDown, ChevronUp, ExternalLink, FileCheck2 } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import { stellarExpertContractUrl } from "@/wallet";
 
 export interface TxPreviewSpec {
   title: string;
@@ -21,94 +31,106 @@ interface Props {
 
 export function TxPreviewModal({ preview, busy, onClose }: Props) {
   const [showRaw, setShowRaw] = useState(false);
-  if (!preview) return null;
 
   return (
-    <div className="modal-backdrop" role="dialog" aria-modal="true" aria-label={preview.title}>
-      <div className="modal-card">
-        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 14 }}>
-          <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-            <ShieldCheck size={20} color="#1f8a4c" />
-            <strong style={{ fontSize: 17 }}>{preview.title}</strong>
-          </div>
-          <button className="chip-btn compact" onClick={onClose} disabled={busy} aria-label="Close">
-            <X size={15} />
-          </button>
-        </div>
+    <Dialog open={Boolean(preview)} onOpenChange={(open) => !open && !busy && onClose()}>
+      <DialogContent className="max-h-[90vh] overflow-y-auto border-zinc-800 bg-[#18181b] text-zinc-100 sm:max-w-lg">
+        {preview && (
+          <>
+            <DialogHeader>
+              <DialogTitle className="flex items-center gap-2 text-base text-zinc-100">
+                <FileCheck2 className="size-5 text-emerald-400" />
+                {preview.title}
+              </DialogTitle>
+              <DialogDescription className="text-xs text-zinc-400">
+                Verify exact contract invocation details and on-chain safety bounds before signing.
+              </DialogDescription>
+            </DialogHeader>
 
-        <div style={{ display: "flex", flexDirection: "column", gap: 10, fontSize: 13 }}>
-          <div className="mono-row">
-            <span style={{ color: "var(--muted)" }}>Contract</span>
-            <a
-              href={stellarExpertContractUrl(preview.contractId)}
-              target="_blank"
-              rel="noreferrer"
-              className="mono-addr"
-              style={{ textDecoration: "none", display: "inline-flex", alignItems: "center", gap: 4 }}
-            >
-              {preview.contractId.slice(0, 8)}…{preview.contractId.slice(-6)} <ExternalLink size={12} />
-            </a>
-          </div>
-          <div className="mono-row">
-            <span style={{ color: "var(--muted)" }}>Function</span>
-            <code>{preview.method}()</code>
-          </div>
-          <div className="mono-row">
-            <span style={{ color: "var(--muted)" }}>Worst-Case Cost</span>
-            <strong>{preview.worstCaseCost}</strong>
-          </div>
-        </div>
+            <div className="space-y-2 text-xs">
+              <div className="flex items-center justify-between rounded-lg border border-zinc-800 bg-[#141416] px-3 py-2">
+                <span className="text-zinc-500">Contract</span>
+                <a
+                  href={stellarExpertContractUrl(preview.contractId)}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="inline-flex items-center gap-1 font-mono text-zinc-200 hover:underline"
+                >
+                  {preview.contractId.slice(0, 8)}…{preview.contractId.slice(-6)}
+                  <ExternalLink className="size-3 text-zinc-400" />
+                </a>
+              </div>
+              <div className="flex items-center justify-between rounded-lg border border-zinc-800 bg-[#141416] px-3 py-2">
+                <span className="text-zinc-500">Function</span>
+                <code className="font-mono text-zinc-200">{preview.method}()</code>
+              </div>
+              <div className="flex items-center justify-between gap-2 rounded-lg border border-zinc-800 bg-[#141416] px-3 py-2">
+                <span className="text-zinc-500">Worst-Case Cost</span>
+                <strong className="text-right text-zinc-100">{preview.worstCaseCost}</strong>
+              </div>
+            </div>
 
-        <div style={{ marginTop: 14 }}>
-          <div style={{ fontSize: 12, fontWeight: 700, color: "var(--muted)", marginBottom: 6 }}>
-            PLAIN-ENGLISH SUMMARY
-          </div>
-          <ul style={{ margin: 0, paddingLeft: 18, fontSize: 13, lineHeight: 1.6 }}>
-            {preview.summaryLines.map((line) => (
-              <li key={line}>{line}</li>
-            ))}
-          </ul>
-        </div>
+            <div className="space-y-1.5">
+              <div className="text-[11px] font-semibold tracking-wider text-zinc-500 uppercase">
+                Plain-English Summary
+              </div>
+              <ul className="list-disc space-y-1 pl-4 text-xs leading-relaxed text-zinc-300">
+                {preview.summaryLines.map((line) => (
+                  <li key={line}>{line}</li>
+                ))}
+              </ul>
+            </div>
 
-        <div
-          style={{
-            marginTop: 14,
-            padding: 12,
-            borderRadius: 10,
-            background: "var(--safe-soft)",
-            border: "1px solid rgba(31, 138, 76, 0.45)",
-          }}
-        >
-          <div style={{ fontSize: 12, fontWeight: 700, color: "#6ee7b7", marginBottom: 4 }}>
-            HARD ON-CHAIN BOUNDS
-          </div>
-          <ul style={{ margin: 0, paddingLeft: 18, fontSize: 12, color: "#d1fae5", lineHeight: 1.55 }}>
-            {preview.bounds.map((b) => (
-              <li key={b}>{b}</li>
-            ))}
-          </ul>
-        </div>
+            <div className="rounded-lg border border-emerald-500/30 bg-emerald-500/5 p-3">
+              <div className="text-[11px] font-semibold tracking-wider text-emerald-400 uppercase">
+                Hard On-Chain Bounds
+              </div>
+              <ul className="mt-1 list-disc space-y-1 pl-4 text-xs leading-relaxed text-zinc-300">
+                {preview.bounds.map((b) => (
+                  <li key={b}>{b}</li>
+                ))}
+              </ul>
+            </div>
 
-        <div style={{ marginTop: 12 }}>
-          <button
-            type="button"
-            className="chip-btn compact"
-            onClick={() => setShowRaw((s) => !s)}
-          >
-            {showRaw ? <ChevronUp size={13} /> : <ChevronDown size={13} />} Raw XDR / ScVal Args
-          </button>
-          {showRaw && <pre className="xdr-box" style={{ marginTop: 8 }}>{preview.rawArgsJson}</pre>}
-        </div>
+            <Collapsible open={showRaw} onOpenChange={setShowRaw}>
+              <CollapsibleTrigger asChild>
+                <Button
+                  type="button"
+                  size="xs"
+                  variant="outline"
+                  className="border-zinc-800 bg-[#141416] text-zinc-300 hover:bg-zinc-900"
+                >
+                  {showRaw ? <ChevronUp className="size-3" /> : <ChevronDown className="size-3" />}
+                  Raw XDR / ScVal Args
+                </Button>
+              </CollapsibleTrigger>
+              <CollapsibleContent className="mt-2">
+                <pre className="max-h-48 overflow-auto rounded-lg border border-zinc-800 bg-[#111113] p-3 font-mono text-[11px] text-zinc-300">
+                  {preview.rawArgsJson}
+                </pre>
+              </CollapsibleContent>
+            </Collapsible>
 
-        <div style={{ display: "flex", justifyContent: "flex-end", gap: 10, marginTop: 18 }}>
-          <button className="chip-btn" onClick={onClose} disabled={busy}>
-            Cancel
-          </button>
-          <button className="safe-btn" onClick={() => void preview.onConfirm()} disabled={busy}>
-            {busy ? "Signing & Submitting..." : "Confirm & Sign Transaction"}
-          </button>
-        </div>
-      </div>
-    </div>
+            <DialogFooter className="gap-2 pt-2">
+              <Button
+                variant="outline"
+                className="border-zinc-800 bg-[#141416] text-zinc-300 hover:bg-zinc-800"
+                onClick={onClose}
+                disabled={busy}
+              >
+                Cancel
+              </Button>
+              <Button
+                className="bg-zinc-100 text-zinc-950 hover:bg-zinc-200"
+                onClick={() => void preview.onConfirm()}
+                disabled={busy}
+              >
+                {busy ? "Signing & Submitting..." : "Confirm & Sign Transaction"}
+              </Button>
+            </DialogFooter>
+          </>
+        )}
+      </DialogContent>
+    </Dialog>
   );
 }

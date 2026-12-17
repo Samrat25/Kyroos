@@ -8,13 +8,19 @@ import {
   getTestnetConfig,
   type LiveTestnetSnapshot,
 } from "@kyroos/sdk";
+import { Alert, AlertDescription } from "@/components/ui/alert";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
 import {
   ensureProtectedVaultAndBalance,
   getActivePositionAddress,
   stellarExpertTxUrl,
   submitSessionContractCall,
   type ActiveSession,
-} from "../wallet";
+} from "@/wallet";
 import type { TxPreviewSpec } from "./TxPreviewModal";
 
 function parseFixed7(value: string): bigint {
@@ -108,7 +114,11 @@ export function BlendPositionPanel({
         session.kind === "external"
           ? `${supplyXlm} XLM (shortfall) + ~0.04 XLM Testnet fees deducted from Wallet ${session.address.slice(0, 6)}...`
           : "~0.02 XLM Soroban network fee",
-      rawArgsJson: JSON.stringify({ vault: targetAddr, requests: reqs.map((r) => ({ ...r, amount7: r.amount7.toString() })) }, null, 2),
+      rawArgsJson: JSON.stringify(
+        { vault: targetAddr, requests: reqs.map((r) => ({ ...r, amount7: r.amount7.toString() })) },
+        null,
+        2,
+      ),
       onConfirm: async () => {
         try {
           let activeSession: ActiveSession = session;
@@ -161,7 +171,11 @@ export function BlendPositionPanel({
         session.kind === "external"
           ? `${swapXlm} XLM (shortfall) + ~0.02 XLM Soroban fee deducted from Wallet ${session.address.slice(0, 6)}...`
           : "~0.02 XLM Soroban network fee + AMM pool spread",
-      rawArgsJson: JSON.stringify({ vault: targetAddr, token_in: "XLM", token_out: "Blend USDC", amount_in: in7.toString() }, null, 2),
+      rawArgsJson: JSON.stringify(
+        { vault: targetAddr, token_in: "XLM", token_out: "Blend USDC", amount_in: in7.toString() },
+        null,
+        2,
+      ),
       onConfirm: async () => {
         try {
           let activeSession: ActiveSession = session;
@@ -183,7 +197,7 @@ export function BlendPositionPanel({
             nativeToScVal(BigInt(deadline), { type: "u64" }),
           ]);
           setLastTx({ label: "Emergency Buffer Swapped", hash: res.hash });
-          onTxSuccess(`Added Blend USDC to Emergency Cash Buffer`, res.hash);
+          onTxSuccess("Added Blend USDC to Emergency Cash Buffer", res.hash);
         } finally {
           onProgress(null);
         }
@@ -226,15 +240,19 @@ export function BlendPositionPanel({
     if (!session || !targetAddr || !snapshot || (snapshot.debtUsdc7 <= 0n && snapshot.collateralXlm7 <= 0n)) return;
     setErrorMsg(null);
     const reqs: Array<{ address: string; amount7: bigint; requestType: 3 | 5 }> = [];
-    const repayAmt = snapshot.debtUsdc7 > 0n
-      ? (snapshot.walletUsdcBalance7 >= snapshot.debtUsdc7 + 10_000n ? snapshot.debtUsdc7 + 10_000n : snapshot.walletUsdcBalance7)
-      : 0n;
+    const repayAmt =
+      snapshot.debtUsdc7 > 0n
+        ? snapshot.walletUsdcBalance7 >= snapshot.debtUsdc7 + 10_000n
+          ? snapshot.debtUsdc7 + 10_000n
+          : snapshot.walletUsdcBalance7
+        : 0n;
     if (repayAmt > 0n) {
       reqs.push({ address: cfg.tokens.blendUsdc, amount7: repayAmt, requestType: 5 });
     }
-    const withdrawAmt = snapshot.debtUsdc7 <= repayAmt && snapshot.collateralXlm7 > 1_000_000n
-      ? snapshot.collateralXlm7 - 500_000n
-      : 0n;
+    const withdrawAmt =
+      snapshot.debtUsdc7 <= repayAmt && snapshot.collateralXlm7 > 1_000_000n
+        ? snapshot.collateralXlm7 - 500_000n
+        : 0n;
     if (withdrawAmt > 0n) {
       reqs.push({ address: cfg.tokens.xlmSac, amount7: withdrawAmt, requestType: 3 });
     }
@@ -250,7 +268,9 @@ export function BlendPositionPanel({
       method: "submit",
       summaryLines: [
         repayAmt > 0n ? `Repay ${(Number(repayAmt) / 1e7).toFixed(2)} USDC debt` : "No USDC repay queued",
-        withdrawAmt > 0n ? `Withdraw ${(Number(withdrawAmt) / 1e7).toFixed(2)} XLM back to your account` : "Debt remains after partial repay; repay full debt to unlock all collateral",
+        withdrawAmt > 0n
+          ? `Withdraw ${(Number(withdrawAmt) / 1e7).toFixed(2)} XLM back to your account`
+          : "Debt remains after partial repay; repay full debt to unlock all collateral",
       ],
       bounds: ["Bypasses keeper & oracle pauses — owner-only escape hatch always unlocked"],
       worstCaseCost:
@@ -272,100 +292,186 @@ export function BlendPositionPanel({
   };
 
   return (
-    <div className="grid-2">
-      <div className="card">
-        <h3>
-          <span style={{ display: "flex", alignItems: "center", gap: 6 }}>
-            <Landmark size={15} /> Live Blend TestnetV2 Position Builder
-          </span>
-          <div style={{ display: "flex", gap: 6 }}>
-            <button className="chip-btn compact" onClick={() => applyPreset("safe")} disabled={!snapshot}>
-              Safe ~1.55
-            </button>
-            <button className="chip-btn compact" onClick={() => applyPreset("trigger")} disabled={!snapshot}>
-              Trigger Test ~1.18
-            </button>
+    <div className="grid gap-4 lg:grid-cols-2">
+      {/* Position Builder Card */}
+      <Card className="border-border bg-card py-5">
+        <CardHeader className="px-5 pb-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <CardTitle className="flex items-center gap-2 text-sm font-semibold text-zinc-100">
+                <Landmark className="size-4 text-zinc-400" />
+                Live Blend Position Builder
+              </CardTitle>
+              <CardDescription className="mt-0.5 text-xs text-zinc-500">
+                Supply XLM collateral &amp; borrow USDC on TestnetV2
+              </CardDescription>
+            </div>
+            <div className="flex gap-1.5">
+              <Button
+                size="xs"
+                variant="outline"
+                className="border-zinc-800 bg-[#141416] text-zinc-300 hover:bg-zinc-800"
+                onClick={() => applyPreset("safe")}
+                disabled={!snapshot}
+              >
+                Safe ~1.55
+              </Button>
+              <Button
+                size="xs"
+                variant="outline"
+                className="border-zinc-800 bg-[#141416] text-zinc-300 hover:bg-zinc-800"
+                onClick={() => applyPreset("trigger")}
+                disabled={!snapshot}
+              >
+                Trigger ~1.18
+              </Button>
+            </div>
           </div>
-        </h3>
-        <div className="grid-2">
-          <div className="field-row">
-            <label>Supply XLM Collateral</label>
-            <input value={supplyXlm} onChange={(e) => setSupplyXlm(e.target.value)} />
+        </CardHeader>
+
+        <CardContent className="space-y-4 px-5">
+          <div className="grid grid-cols-2 gap-3">
+            <div className="space-y-1.5">
+              <Label htmlFor="supply-xlm" className="text-xs text-zinc-400">
+                Supply XLM Collateral
+              </Label>
+              <Input
+                id="supply-xlm"
+                value={supplyXlm}
+                onChange={(e) => setSupplyXlm(e.target.value)}
+                className="border-zinc-800 bg-[#141416] font-mono text-sm text-zinc-100"
+              />
+            </div>
+            <div className="space-y-1.5">
+              <Label htmlFor="borrow-usdc" className="text-xs text-zinc-400">
+                Borrow Blend USDC
+              </Label>
+              <Input
+                id="borrow-usdc"
+                value={borrowUsdc}
+                onChange={(e) => setBorrowUsdc(e.target.value)}
+                className="border-zinc-800 bg-[#141416] font-mono text-sm text-zinc-100"
+              />
+            </div>
           </div>
-          <div className="field-row">
-            <label>Borrow Blend USDC</label>
-            <input value={borrowUsdc} onChange={(e) => setBorrowUsdc(e.target.value)} />
-          </div>
-        </div>
 
-        <div className="mono-row" style={{ marginBottom: 12 }}>
-          <span>Projected Post-Tx Safety Score</span>
-          <strong style={{ color: previewHf7 !== null && previewHf7 <= 11_500_000n ? "#fcd34d" : "#6ee7b7" }}>
-            {previewHf7 !== null ? formatFixed7(previewHf7, 2) : "No Debt (∞)"}
-          </strong>
-        </div>
-
-        <button className="primary-btn" style={{ width: "100%" }} onClick={handleOpenPosition} disabled={!session}>
-          Preview &amp; Open Protected Position
-        </button>
-      </div>
-
-      <div className="card">
-        <h3>
-          <span style={{ display: "flex", alignItems: "center", gap: 6 }}>
-            <ArrowRightLeft size={15} /> Buffer, Manual Repay &amp; Exit Hatch
-          </span>
-          <button
-            className="danger-btn"
-            style={{ minHeight: 32, padding: "4px 10px", fontSize: 12 }}
-            onClick={handleExitNow}
-            disabled={!session || !snapshot || (snapshot.debtUsdc7 === 0n && snapshot.collateralXlm7 === 0n)}
-          >
-            <LogOut size={12} /> Exit Now
-          </button>
-        </h3>
-
-        <div style={{ display: "flex", gap: 8, alignItems: "flex-end", marginBottom: 12 }}>
-          <div className="field-row" style={{ flex: 1, margin: 0 }}>
-            <label>Swap XLM &rarr; Emergency Cash Buffer (USDC)</label>
-            <input value={swapXlm} onChange={(e) => setSwapXlm(e.target.value)} />
-          </div>
-          <button className="chip-btn" onClick={handleSwapXlmToUsdc} disabled={!session}>
-            Top Up USDC
-          </button>
-        </div>
-
-        <div style={{ display: "flex", gap: 8, alignItems: "flex-end" }}>
-          <div className="field-row" style={{ flex: 1, margin: 0 }}>
-            <label>Manual Repay Blend USDC Debt</label>
-            <input value={repayUsdc} onChange={(e) => setRepayUsdc(e.target.value)} />
-          </div>
-          <button className="chip-btn" onClick={handleRepay} disabled={!session}>
-            Repay
-          </button>
-        </div>
-
-        {errorMsg && (
-          <div className="live-strip banner-crit" style={{ marginTop: 12, fontSize: 12 }}>
-            <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
-              <ShieldAlert size={14} /> {errorMsg}
-            </span>
-          </div>
-        )}
-        {lastTx && (
-          <div style={{ marginTop: 12, fontSize: 12 }}>
-            <strong>{lastTx.label}:</strong>{" "}
-            <a
-              href={stellarExpertTxUrl(lastTx.hash)}
-              target="_blank"
-              rel="noreferrer"
-              style={{ color: "#93c5fd", display: "inline-flex", alignItems: "center", gap: 4 }}
+          <div className="flex items-center justify-between rounded-lg border border-zinc-800 bg-[#141416] px-3 py-2.5 text-xs">
+            <span className="text-zinc-400">Projected Post-Tx Safety Score</span>
+            <Badge
+              variant="outline"
+              className={
+                previewHf7 !== null && previewHf7 <= 11_500_000n
+                  ? "border-amber-500/30 bg-amber-500/10 text-amber-400"
+                  : "border-emerald-500/30 bg-emerald-500/10 text-emerald-400"
+              }
             >
-              {lastTx.hash.slice(0, 14)}... <ExternalLink size={12} />
-            </a>
+              {previewHf7 !== null ? formatFixed7(previewHf7, 2) : "No Debt (∞)"}
+            </Badge>
           </div>
-        )}
-      </div>
+        </CardContent>
+
+        <CardFooter className="px-5">
+          <Button
+            className="w-full bg-zinc-100 text-zinc-950 hover:bg-zinc-200"
+            onClick={handleOpenPosition}
+            disabled={!session}
+          >
+            Preview &amp; Open Protected Position
+          </Button>
+        </CardFooter>
+      </Card>
+
+      {/* Buffer Top-Up & Exit Hatch Card */}
+      <Card className="border-border bg-card py-5">
+        <CardHeader className="px-5 pb-3">
+          <div className="flex items-center justify-between gap-2">
+            <div>
+              <CardTitle className="flex items-center gap-2 text-sm font-semibold text-zinc-100">
+                <ArrowRightLeft className="size-4 text-zinc-400" />
+                Buffer, Repay &amp; Exit Hatch
+              </CardTitle>
+              <CardDescription className="mt-0.5 text-xs text-zinc-500">
+                Owner-only controls — bypass keeper pauses
+              </CardDescription>
+            </div>
+            <Button
+              size="xs"
+              variant="destructive"
+              onClick={handleExitNow}
+              disabled={!session || !snapshot || (snapshot.debtUsdc7 === 0n && snapshot.collateralXlm7 === 0n)}
+            >
+              <LogOut className="size-3" /> Exit Now
+            </Button>
+          </div>
+        </CardHeader>
+
+        <CardContent className="space-y-4 px-5">
+          <div className="flex items-end gap-2">
+            <div className="flex-1 space-y-1.5">
+              <Label htmlFor="swap-xlm" className="text-xs text-zinc-400">
+                Swap XLM &rarr; Emergency USDC Buffer
+              </Label>
+              <Input
+                id="swap-xlm"
+                value={swapXlm}
+                onChange={(e) => setSwapXlm(e.target.value)}
+                className="border-zinc-800 bg-[#141416] font-mono text-sm text-zinc-100"
+              />
+            </div>
+            <Button
+              variant="outline"
+              className="border-zinc-700 bg-[#1c1c20] text-zinc-200 hover:bg-zinc-800"
+              onClick={handleSwapXlmToUsdc}
+              disabled={!session}
+            >
+              Top Up USDC
+            </Button>
+          </div>
+
+          <div className="flex items-end gap-2">
+            <div className="flex-1 space-y-1.5">
+              <Label htmlFor="repay-usdc" className="text-xs text-zinc-400">
+                Manual Repay Blend USDC Debt
+              </Label>
+              <Input
+                id="repay-usdc"
+                value={repayUsdc}
+                onChange={(e) => setRepayUsdc(e.target.value)}
+                className="border-zinc-800 bg-[#141416] font-mono text-sm text-zinc-100"
+              />
+            </div>
+            <Button
+              variant="outline"
+              className="border-zinc-700 bg-[#1c1c20] text-zinc-200 hover:bg-zinc-800"
+              onClick={handleRepay}
+              disabled={!session}
+            >
+              Repay
+            </Button>
+          </div>
+
+          {errorMsg && (
+            <Alert className="border-red-500/40 bg-red-500/10 py-2.5 text-zinc-100">
+              <ShieldAlert className="size-4 text-red-400" />
+              <AlertDescription className="text-xs text-red-300">{errorMsg}</AlertDescription>
+            </Alert>
+          )}
+
+          {lastTx && (
+            <div className="flex items-center justify-between rounded-md border border-zinc-800 bg-[#141416] px-3 py-2 text-xs">
+              <span className="font-medium text-zinc-300">{lastTx.label}</span>
+              <a
+                href={stellarExpertTxUrl(lastTx.hash)}
+                target="_blank"
+                rel="noreferrer"
+                className="inline-flex items-center gap-1 font-mono text-zinc-400 hover:text-zinc-100"
+              >
+                {lastTx.hash.slice(0, 12)}... <ExternalLink className="size-3" />
+              </a>
+            </div>
+          )}
+        </CardContent>
+      </Card>
     </div>
   );
 }

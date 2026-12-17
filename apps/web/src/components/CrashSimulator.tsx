@@ -10,6 +10,10 @@ import {
   YAxis,
 } from "recharts";
 import { formatFixed7, simulateCrashTrajectory } from "@kyroos/sdk";
+import { Badge } from "@/components/ui/badge";
+import { Card, CardContent, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
+import { Label } from "@/components/ui/label";
+import { Slider } from "@/components/ui/slider";
 
 interface Props {
   title: string;
@@ -56,85 +60,125 @@ export function CrashSimulator({ title }: Props) {
   const edge = Number(last.kyroosEquity7 - last.unprotectedEquity7) / 1e7;
 
   return (
-    <div className="card">
-      <h3>
-        <span>{title}</span>
-        <span className="pill pill-ok">
-          +${edge.toFixed(0)} vs Unprotected
-        </span>
-      </h3>
-
-      <div className="grid-3" style={{ marginBottom: 16 }}>
-        <div className="field-row">
-          <label>Idle USDC Reserve: ${reserveUsd}</label>
-          <input
-            type="range"
-            min={0}
-            max={4000}
-            step={250}
-            value={reserveUsd}
-            onChange={(e) => setReserveUsd(Number(e.target.value))}
-          />
+    <Card className="border-border bg-card py-5">
+      <CardHeader className="px-5 pb-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <CardTitle className="text-sm font-semibold text-zinc-100">{title}</CardTitle>
+          <Badge variant="outline" className="border-emerald-500/30 bg-emerald-500/10 text-emerald-400">
+            +${edge.toFixed(0)} vs Unprotected
+          </Badge>
         </div>
-        <div className="field-row">
-          <label>Loop Leverage: {leverageX.toFixed(2)}x (Safe Cap 2.63x)</label>
-          <input
-            type="range"
-            min={1.5}
-            max={3.2}
-            step={0.05}
-            value={leverageX}
-            onChange={(e) => setLeverageX(Number(e.target.value))}
-          />
-        </div>
-        <div className="field-row">
-          <label>Trigger HF: {triggerHf.toFixed(2)}</label>
-          <input
-            type="range"
-            min={1.05}
-            max={1.25}
-            step={0.01}
-            value={triggerHf}
-            onChange={(e) => setTriggerHf(Number(e.target.value))}
-          />
-        </div>
-      </div>
+      </CardHeader>
 
-      <div style={{ width: "100%", height: 290 }}>
-        <ResponsiveContainer>
-          <LineChart data={chartData}>
-            <CartesianGrid stroke="#22314d" strokeDasharray="3 3" />
-            <XAxis dataKey="day" stroke="#8ea2c0" fontSize={12} />
-            <YAxis stroke="#8ea2c0" fontSize={12} />
-            <Tooltip
-              contentStyle={{ background: "#0f1726", border: "1px solid #22314d" }}
+      <CardContent className="space-y-5 px-5">
+        <div className="grid gap-4 md:grid-cols-3">
+          <div className="space-y-2 rounded-lg border border-zinc-800 bg-[#141416] p-3">
+            <div className="flex items-center justify-between text-xs">
+              <Label className="text-zinc-400">Idle USDC Reserve</Label>
+              <span className="font-semibold text-zinc-100">${reserveUsd}</span>
+            </div>
+            <Slider
+              min={0}
+              max={4000}
+              step={250}
+              value={[reserveUsd]}
+              onValueChange={(v) => setReserveUsd(v[0] ?? 0)}
             />
-            <Legend />
-            <Line
-              type="monotone"
-              dataKey="kyroosEquity"
-              name="Kyroos Reserve-First ($)"
-              stroke="#38bdf8"
-              strokeWidth={3}
-            />
-            <Line
-              type="monotone"
-              dataKey="unprotectedEquity"
-              name="Unprotected Blend ($)"
-              stroke="#f43f5e"
-              strokeWidth={2}
-              strokeDasharray="5 5"
-            />
-          </LineChart>
-        </ResponsiveContainer>
-      </div>
+          </div>
 
-      <div style={{ display: "flex", flexWrap: "wrap", gap: 18, marginTop: 12, fontSize: 13, color: "var(--muted)" }}>
-        <span>End Kyroos Equity: <strong>${formatFixed7(last.kyroosEquity7, 2)}</strong></span>
-        <span>End Unprotected: <strong>${formatFixed7(last.unprotectedEquity7, 2)}</strong></span>
-        <span>Collateral Sold: <strong>${formatFixed7(last.kyroosColSoldUsd7, 2)}</strong></span>
-        <span>DEX Fees: <strong>${formatFixed7(last.kyroosSwapFees7, 2)}</strong></span>
-      </div>
-    </div>
+          <div className="space-y-2 rounded-lg border border-zinc-800 bg-[#141416] p-3">
+            <div className="flex items-center justify-between text-xs">
+              <Label className="text-zinc-400">Loop Leverage</Label>
+              <span className="font-semibold text-zinc-100">{leverageX.toFixed(2)}x</span>
+            </div>
+            <Slider
+              min={1.5}
+              max={3.2}
+              step={0.05}
+              value={[leverageX]}
+              onValueChange={(v) => setLeverageX(v[0] ?? 2.63)}
+            />
+          </div>
+
+          <div className="space-y-2 rounded-lg border border-zinc-800 bg-[#141416] p-3">
+            <div className="flex items-center justify-between text-xs">
+              <Label className="text-zinc-400">Trigger HF</Label>
+              <span className="font-semibold text-zinc-100">{triggerHf.toFixed(2)}</span>
+            </div>
+            <Slider
+              min={1.05}
+              max={1.25}
+              step={0.01}
+              value={[triggerHf]}
+              onValueChange={(v) => setTriggerHf(v[0] ?? 1.15)}
+            />
+          </div>
+        </div>
+
+        <div className="h-[290px] w-full rounded-lg border border-zinc-800/80 bg-[#141416] p-3">
+          <ResponsiveContainer>
+            <LineChart data={chartData}>
+              <CartesianGrid stroke="#27272a" strokeDasharray="3 3" />
+              <XAxis dataKey="day" stroke="#71717a" fontSize={11} />
+              <YAxis stroke="#71717a" fontSize={11} />
+              <Tooltip
+                contentStyle={{
+                  backgroundColor: "#18181b",
+                  border: "1px solid #27272a",
+                  borderRadius: "8px",
+                  fontSize: "12px",
+                  color: "#f4f4f5",
+                }}
+              />
+              <Legend />
+              <Line
+                type="monotone"
+                dataKey="kyroosEquity"
+                name="Kyroos Reserve-First ($)"
+                stroke="#22c55e"
+                strokeWidth={2.5}
+                dot={{ r: 3 }}
+              />
+              <Line
+                type="monotone"
+                dataKey="unprotectedEquity"
+                name="Unprotected Blend ($)"
+                stroke="#ef4444"
+                strokeWidth={2}
+                strokeDasharray="5 5"
+                dot={{ r: 2.5 }}
+              />
+            </LineChart>
+          </ResponsiveContainer>
+        </div>
+      </CardContent>
+
+      <CardFooter className="grid grid-cols-2 gap-3 border-t border-zinc-800/80 px-5 pt-4 text-xs md:grid-cols-4">
+        <div>
+          <div className="text-zinc-500">End Kyroos Equity</div>
+          <div className="mt-0.5 font-semibold text-emerald-400 tabular-nums">
+            ${formatFixed7(last.kyroosEquity7, 2)}
+          </div>
+        </div>
+        <div>
+          <div className="text-zinc-500">End Unprotected</div>
+          <div className="mt-0.5 font-semibold text-zinc-200 tabular-nums">
+            ${formatFixed7(last.unprotectedEquity7, 2)}
+          </div>
+        </div>
+        <div>
+          <div className="text-zinc-500">Collateral Sold</div>
+          <div className="mt-0.5 font-semibold text-zinc-200 tabular-nums">
+            ${formatFixed7(last.kyroosColSoldUsd7, 2)}
+          </div>
+        </div>
+        <div>
+          <div className="text-zinc-500">DEX Fees</div>
+          <div className="mt-0.5 font-semibold text-zinc-200 tabular-nums">
+            ${formatFixed7(last.kyroosSwapFees7, 2)}
+          </div>
+        </div>
+      </CardFooter>
+    </Card>
   );
 }
