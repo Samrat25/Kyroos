@@ -14,9 +14,13 @@ node_modules/
 .env
 .env.*
 !.env.example
+!.env.production.example
 *.pem
 *.keystore
 *.jks
+
+# Production deployment secrets (VPS only)
+deploy/keeper/.env.production
 
 # Local Runtime State (Zero-SaaS Keeper & Lab)
 *.sqlite

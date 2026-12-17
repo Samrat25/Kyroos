@@ -5,7 +5,12 @@ import {
   fetchOnChainKyroosEvents,
   type OnChainKyroosEvent,
 } from "@kyroos/sdk";
-import { stellarExpertAccountUrl, stellarExpertTxUrl } from "../wallet";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { ScrollArea } from "@/components/ui/scroll-area";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { stellarExpertAccountUrl, stellarExpertTxUrl } from "@/wallet";
 
 interface KeeperEvt {
   actionId: string;
@@ -87,111 +92,148 @@ export function ActivityFeed({
   };
 
   return (
-    <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
-      <div className="card">
-        <h3>
-          <span>{title}</span>
-          <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-            <span className={`pill ${connected ? "pill-ok" : "pill-warn"}`}>
+    <Card className="border-border bg-card py-5">
+      <CardHeader className="px-5 pb-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <CardTitle className="text-base font-semibold text-zinc-100">{title}</CardTitle>
+          <div className="flex flex-wrap items-center gap-2">
+            <Badge
+              variant="outline"
+              className={
+                connected
+                  ? "border-emerald-500/30 bg-emerald-500/10 text-[11px] text-emerald-400"
+                  : "border-amber-500/30 bg-amber-500/10 text-[11px] text-amber-400"
+              }
+            >
               {connected ? "5s KEEPER SSE LIVE" : "KEEPER OFFLINE (RPC DIRECT)"}
-            </span>
-            <button className="chip-btn compact" onClick={handleExportCsv}>
-              <Download size={13} /> Export Schedule VDA CSV
-            </button>
+            </Badge>
+            <Button
+              size="xs"
+              variant="outline"
+              className="border-zinc-700 bg-[#1c1c20] text-zinc-200 hover:bg-zinc-800"
+              onClick={handleExportCsv}
+            >
+              <Download className="size-3" /> Export Schedule VDA CSV
+            </Button>
           </div>
-        </h3>
+        </div>
+      </CardHeader>
 
-        <div className="grid-2">
-          <div>
-            <div style={{ fontSize: 12, fontWeight: 700, color: "var(--muted)", marginBottom: 8 }}>
-              ON-CHAIN SOROBAN EVENTS ({chainEvents.length})
-            </div>
+      <CardContent className="px-5">
+        <Tabs defaultValue="chain" className="w-full">
+          <TabsList className="bg-[#121214]">
+            <TabsTrigger value="chain" className="text-xs">
+              On-Chain Soroban Events ({chainEvents.length})
+            </TabsTrigger>
+            <TabsTrigger value="keeper" className="text-xs">
+              5s Keeper Stream ({keeperEvents.length})
+            </TabsTrigger>
+          </TabsList>
+
+          <TabsContent value="chain" className="mt-4">
             {chainEvents.length === 0 ? (
-              <div style={{ fontSize: 13, color: "var(--muted)" }}>
+              <div className="rounded-lg border border-dashed border-zinc-800 bg-[#141416] p-6 text-center text-xs text-zinc-500">
                 No recent KyroosProtector / KyroosPolicy contract events in recent Testnet ledgers.
               </div>
             ) : (
-              <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
-                {chainEvents.slice(0, 20).map((ev) => (
-                  <div
-                    key={ev.id}
-                    className="card"
-                    style={{ padding: "10px 12px", background: "var(--surface-2)" }}
-                  >
-                    <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 4 }}>
-                      <span
-                        className={`pill ${
-                          ev.kind === "PROTECTED"
-                            ? "pill-ok"
-                            : ev.kind === "REFUSED"
-                              ? "pill-warn"
-                              : "pill-info"
-                        }`}
-                      >
-                        {ev.kind}
-                      </span>
-                      <span style={{ fontSize: 12, color: "var(--muted)" }}>Ledger #{ev.ledger}</span>
-                    </div>
-                    <div style={{ fontSize: 13, marginBottom: 4 }}>{ev.detail}</div>
-                    <div style={{ display: "flex", justifyContent: "space-between", fontSize: 12 }}>
-                      <a href={stellarExpertAccountUrl(ev.smartAccount)} target="_blank" rel="noreferrer" style={{ color: "var(--muted)" }}>
-                        {ev.smartAccount.slice(0, 6)}...{ev.smartAccount.slice(-4)}
-                      </a>
-                      {ev.txHash && (
-                        <a href={stellarExpertTxUrl(ev.txHash)} target="_blank" rel="noreferrer" style={{ color: "#93c5fd" }}>
-                          Stellar Expert <ExternalLink size={11} />
+              <ScrollArea className="h-[420px] pr-2">
+                <div className="space-y-2.5">
+                  {chainEvents.slice(0, 20).map((ev) => (
+                    <div key={ev.id} className="rounded-lg border border-zinc-800 bg-[#141416] p-3 text-xs">
+                      <div className="flex items-center justify-between gap-2">
+                        <Badge
+                          variant="outline"
+                          className={
+                            ev.kind === "PROTECTED"
+                              ? "border-emerald-500/30 bg-emerald-500/10 text-[10px] text-emerald-400"
+                              : ev.kind === "REFUSED"
+                                ? "border-amber-500/30 bg-amber-500/10 text-[10px] text-amber-400"
+                                : "border-zinc-700 bg-zinc-900 text-[10px] text-zinc-300"
+                          }
+                        >
+                          {ev.kind}
+                        </Badge>
+                        <span className="font-mono text-zinc-500">Ledger #{ev.ledger}</span>
+                      </div>
+                      <p className="mt-1.5 text-zinc-300">{ev.detail}</p>
+                      <div className="mt-2 flex items-center justify-between text-[11px] text-zinc-500">
+                        <a
+                          href={stellarExpertAccountUrl(ev.smartAccount)}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="font-mono hover:text-zinc-300"
+                        >
+                          {ev.smartAccount.slice(0, 6)}...{ev.smartAccount.slice(-4)}
                         </a>
-                      )}
+                        {ev.txHash && (
+                          <a
+                            href={stellarExpertTxUrl(ev.txHash)}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="inline-flex items-center gap-1 text-zinc-300 hover:underline"
+                          >
+                            Stellar Expert <ExternalLink className="size-3" />
+                          </a>
+                        )}
+                      </div>
                     </div>
-                  </div>
-                ))}
-              </div>
+                  ))}
+                </div>
+              </ScrollArea>
             )}
-          </div>
+          </TabsContent>
 
-          <div>
-            <div style={{ fontSize: 12, fontWeight: 700, color: "var(--muted)", marginBottom: 8 }}>
-              5-SECOND KEEPER TELEMETRY &amp; TX FEED
-            </div>
+          <TabsContent value="keeper" className="mt-4 space-y-3">
             {actions.length > 0 && (
-              <div style={{ display: "flex", flexDirection: "column", gap: 8, marginBottom: 12 }}>
+              <div className="space-y-2">
                 {actions.map((act) => (
-                  <div key={act.actionId} className="mono-row banner-safe">
-                    <span>
-                      <strong>{act.status}</strong> &middot; Ledger #{act.ledger}
+                  <div
+                    key={act.actionId}
+                    className="flex items-center justify-between rounded-lg border border-emerald-500/30 bg-emerald-500/5 px-3 py-2 text-xs"
+                  >
+                    <span className="text-zinc-200">
+                      <strong>{act.status}</strong> · Ledger #{act.ledger}
                     </span>
                     {act.txHash && (
-                      <a href={stellarExpertTxUrl(act.txHash)} target="_blank" rel="noreferrer" style={{ color: "#6ee7b7" }}>
-                        {act.txHash.slice(0, 10)}... <ExternalLink size={11} />
+                      <a
+                        href={stellarExpertTxUrl(act.txHash)}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="inline-flex items-center gap-1 font-mono text-emerald-400 hover:underline"
+                      >
+                        {act.txHash.slice(0, 10)}... <ExternalLink className="size-3" />
                       </a>
                     )}
                   </div>
                 ))}
               </div>
             )}
-            <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
-              {keeperEvents.slice(0, 15).map((evt, idx) => (
-                <div
-                  key={`${evt.actionId}-${evt.ledger}-${idx}`}
-                  style={{
-                    padding: "10px 12px",
-                    background: "var(--surface-2)",
-                    borderRadius: 10,
-                    border: "1px solid var(--border)",
-                    fontSize: 12,
-                  }}
-                >
-                  <div style={{ display: "flex", justifyContent: "space-between", marginBottom: 3 }}>
-                    <strong>{evt.kind}</strong>
-                    <span style={{ color: "var(--muted)" }}>Ledger #{evt.ledger}</span>
-                  </div>
-                  <div style={{ color: "var(--muted)", wordBreak: "break-word" }}>{evt.detail}</div>
+
+            <ScrollArea className="h-[380px] pr-2">
+              {keeperEvents.length === 0 ? (
+                <div className="rounded-lg border border-dashed border-zinc-800 bg-[#141416] p-6 text-center text-xs text-zinc-500">
+                  Start the local 5-second keeper daemon to inspect real-time SSE frames here.
                 </div>
-              ))}
-            </div>
-          </div>
-        </div>
-      </div>
-    </div>
+              ) : (
+                <div className="space-y-2">
+                  {keeperEvents.slice(0, 15).map((evt, idx) => (
+                    <div
+                      key={`${evt.actionId}-${evt.ledger}-${idx}`}
+                      className="rounded-lg border border-zinc-800 bg-[#141416] p-3 text-xs"
+                    >
+                      <div className="flex items-center justify-between">
+                        <strong className="text-zinc-200">{evt.kind}</strong>
+                        <span className="font-mono text-zinc-500">Ledger #{evt.ledger}</span>
+                      </div>
+                      <p className="mt-1 break-words text-zinc-400">{evt.detail}</p>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </ScrollArea>
+          </TabsContent>
+        </Tabs>
+      </CardContent>
+    </Card>
   );
 }

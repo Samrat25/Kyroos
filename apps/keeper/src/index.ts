@@ -32,9 +32,12 @@ function oracleDivergenceBps(a: bigint, b: bigint): number {
 async function main() {
   const cfg = getTestnetConfig();
   const dbPath = process.env.KYROOS_KEEPER_DB ?? "./kyroos-keeper.sqlite";
-  const port = Number(process.env.KYROOS_KEEPER_PORT ?? "8787");
-  const primaryRpc = process.env.STELLAR_RPC_URL ?? cfg.sorobanRpc;
-  const backupRpc = process.env.STELLAR_RPC_BACKUP_URL ?? primaryRpc;
+  const port = Number(process.env.KYROOS_KEEPER_PORT ?? process.env.PORT ?? "8787");
+  const host = process.env.KYROOS_KEEPER_HOST ?? "127.0.0.1";
+  // Accept both naming schemes: runtime (STELLAR_RPC_*) and .env.example / deploy script (SOROBAN_RPC_*)
+  const primaryRpc = process.env.STELLAR_RPC_URL ?? process.env.SOROBAN_RPC_PRIMARY ?? cfg.sorobanRpc;
+  const backupRpc =
+    process.env.STELLAR_RPC_BACKUP_URL ?? process.env.SOROBAN_RPC_SECONDARY ?? primaryRpc;
   const dryRun = process.env.KEEPER_EXECUTE !== "true";
   const keeperKeypair = loadKeeperKeypair();
 
@@ -141,7 +144,7 @@ async function main() {
     },
   );
 
-  const boundPort = await feedServer.listen(port);
+  const boundPort = await feedServer.listen(port, host);
   console.log(
     `[kyroos-keeper] SQLite WAL (${dbPath}) + REST/SSE on http://127.0.0.1:${boundPort} (exec=${status.executionEnabled ? status.keeperPublicKey : "DRY_RUN"})`,
   );

@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1240 360">
+  <rect width="1240" height="360" fill="#f8f8f8"/>
+  <g transform="translate(14,11) scale(0.66)" fill="#111111">
+    <circle cx="252" cy="138" r="62"/>
+    <circle cx="300" cy="222" r="56"/>
+    <circle cx="206" cy="252" r="46"/>
+    <circle cx="246" cy="322" r="76"/>
+    <circle cx="304" cy="398" r="34"/>
+    <circle cx="374" cy="116" r="19"/>
+  </g>
+  <text x="402" y="232" font-family="Inter, Arial, Helvetica, sans-serif" font-size="164" font-weight="700" letter-spacing="-3" fill="#111111">Kyroos</text>
+</svg>

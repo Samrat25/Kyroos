@@ -4,12 +4,13 @@ import {
   AlertTriangle,
   CheckCircle2,
   ExternalLink,
-  Lock,
+  Gauge,
+  KeyRound,
   Pause,
   Play,
-  Shield,
   ShieldAlert,
   ShieldOff,
+  TrendingDown,
 } from "lucide-react";
 import {
   computePositionThresholds,
@@ -19,7 +20,12 @@ import {
   type LiveTestnetSnapshot,
   type OnChainKyroosEvent,
 } from "@kyroos/sdk";
-import type { TranslationDict } from "../i18n";
+import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
+import { Progress } from "@/components/ui/progress";
+import type { TranslationDict } from "@/i18n";
 import {
   estimateVaultCallFee,
   getActivePositionAddress,
@@ -28,7 +34,7 @@ import {
   submitSessionContractCall,
   uninstallShieldPolicy,
   type ActiveSession,
-} from "../wallet";
+} from "@/wallet";
 import { BlendPositionPanel } from "./BlendPositionPanel";
 import { PriceBar } from "./PriceBar";
 import type { TxPreviewSpec } from "./TxPreviewModal";
@@ -95,13 +101,8 @@ export function ShieldCommandCenter({
   const hasDebt = Boolean(snapshot && snapshot.debtUsdc7 > 0n);
   const hfNum = Number(hf7) / 1e7;
   const meterPct = Math.max(0, Math.min(100, ((hfNum - 0.95) / 0.85) * 100));
-  const scoreColor = !hasDebt
-    ? "#6ee7b7"
-    : hf7 <= 10_000_000n
-      ? "#fca5a5"
-      : hf7 <= triggerHf7 + 500_000n
-        ? "#fcd34d"
-        : "#6ee7b7";
+  const hfHealthy = !hasDebt || hf7 > triggerHf7;
+  const hfCritical = hasDebt && hf7 <= 10_000_000n;
 
   const latestRescue = recentEvents.find(
     (e) => e.kind === "PROTECTED" && (!activeAddr || e.smartAccount === activeAddr),
@@ -169,189 +170,248 @@ export function ShieldCommandCenter({
   const avoidedPenaltyUsd = (hasDebt ? metrics.debtUsd * 0.05 : 0) + bufferUsedUsd * 0.05;
 
   return (
-    <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
-      {/* Screen 4: Honest Full-Width System State Banners */}
+    <div className="space-y-4">
+      {/* Honest System State Alerts */}
       {snapshot && snapshot.oracleStatus !== "OK" && (
-        <div className="live-strip banner-crit">
-          <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-            <ShieldAlert size={18} color="#c8372d" />
-            <div>
-              <strong>Oracle Disagreement / Stale Halt:</strong>{" "}
-              Reflector (${(Number(snapshot.xlmPrice.pRef14) / 1e14).toFixed(4)}) vs RedStone ($
-              {(Number(snapshot.xlmPrice.pSec14) / 1e14).toFixed(4)}, spread {snapshot.oracleSpreadBps} bps). Auto-shield
-              paused to block fake-price triggers. Manual Repay and Exit remain unlocked.
-            </div>
-          </div>
-        </div>
+        <Alert className="border-red-500/40 bg-red-500/10 text-zinc-100">
+          <ShieldAlert className="size-4 text-red-400" />
+          <AlertTitle className="text-red-300">Oracle Disagreement / Stale Halt</AlertTitle>
+          <AlertDescription className="text-xs text-zinc-300">
+            Reflector (${(Number(snapshot.xlmPrice.pRef14) / 1e14).toFixed(4)}) vs RedStone ($
+            {(Number(snapshot.xlmPrice.pSec14) / 1e14).toFixed(4)}, spread {snapshot.oracleSpreadBps} bps). Auto-shield
+            paused to block fake-price triggers; manual Repay &amp; Exit remain unlocked.
+          </AlertDescription>
+        </Alert>
       )}
 
       {poolIsOnIce && (
-        <div className="live-strip banner-warn">
-          <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-            <AlertTriangle size={18} color="#b7791f" />
-            <div>
-              <strong>Blend Pool &ldquo;On Ice&rdquo; (Status {snapshot?.poolStatus}):</strong> Borrowing &amp; flash loans
-              are frozen by Blend, but Kyroos Reserve-First &amp; Iterative Mode B unwind remain active.
-            </div>
-          </div>
-        </div>
+        <Alert className="border-amber-500/40 bg-amber-500/10 text-zinc-100">
+          <AlertTriangle className="size-4 text-amber-400" />
+          <AlertTitle className="text-amber-300">Blend Pool &ldquo;On Ice&rdquo; (Status {snapshot?.poolStatus})</AlertTitle>
+          <AlertDescription className="text-xs text-zinc-300">
+            Borrowing &amp; flash loans are frozen by Blend, but Kyroos Reserve-First &amp; Iterative Mode B unwind remain active.
+          </AlertDescription>
+        </Alert>
       )}
 
       {latestRefusal && (
-        <div className="live-strip banner-warn">
-          <div>
-            <strong>Thin Pool Refusal (Ledger #{latestRefusal.ledger}):</strong> {latestRefusal.detail}
-          </div>
-          {latestRefusal.txHash && (
-            <a href={stellarExpertTxUrl(latestRefusal.txHash)} target="_blank" rel="noreferrer" style={{ color: "#fcd34d" }}>
-              Stellar Expert <ExternalLink size={12} />
-            </a>
-          )}
-        </div>
+        <Alert className="border-amber-500/40 bg-amber-500/10 text-zinc-100">
+          <AlertTriangle className="size-4 text-amber-400" />
+          <AlertTitle className="flex items-center justify-between text-amber-300">
+            <span>Thin Pool Refusal (Ledger #{latestRefusal.ledger})</span>
+            {latestRefusal.txHash && (
+              <a
+                href={stellarExpertTxUrl(latestRefusal.txHash)}
+                target="_blank"
+                rel="noreferrer"
+                className="inline-flex items-center gap-1 text-xs font-normal text-amber-300 hover:underline"
+              >
+                Stellar Expert <ExternalLink className="size-3" />
+              </a>
+            )}
+          </AlertTitle>
+          <AlertDescription className="text-xs text-zinc-300">{latestRefusal.detail}</AlertDescription>
+        </Alert>
       )}
 
       {latestRescue && (
-        <div className="live-strip banner-safe">
-          <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-            <CheckCircle2 size={18} color="#1f8a4c" />
-            <span>
-              <strong>Rescued (Ledger #{latestRescue.ledger}):</strong> {latestRescue.detail}
-            </span>
-          </div>
-          {latestRescue.txHash && (
-            <a
-              href={stellarExpertTxUrl(latestRescue.txHash)}
-              target="_blank"
-              rel="noreferrer"
-              style={{ color: "#6ee7b7", display: "inline-flex", alignItems: "center", gap: 4 }}
-            >
-              Verify Tx <ExternalLink size={12} />
-            </a>
-          )}
-        </div>
+        <Alert className="border-emerald-500/40 bg-emerald-500/10 text-zinc-100">
+          <CheckCircle2 className="size-4 text-emerald-400" />
+          <AlertTitle className="flex items-center justify-between text-emerald-300">
+            <span>Rescued (Ledger #{latestRescue.ledger})</span>
+            {latestRescue.txHash && (
+              <a
+                href={stellarExpertTxUrl(latestRescue.txHash)}
+                target="_blank"
+                rel="noreferrer"
+                className="inline-flex items-center gap-1 text-xs font-normal text-emerald-300 hover:underline"
+              >
+                Verify Tx <ExternalLink className="size-3" />
+              </a>
+            )}
+          </AlertTitle>
+          <AlertDescription className="text-xs text-zinc-300">{latestRescue.detail}</AlertDescription>
+        </Alert>
       )}
 
-      {/* Screen 3: Shield Status Header */}
-      <div className="live-strip">
-        <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
-          <span className={`pill ${policy && !policy.paused ? "pill-ok" : "pill-warn"}`}>
-            <Shield size={12} />
-            {policy ? (policy.paused ? "SHIELD: PAUSED" : `SHIELD: ARMED (RULE #${policy.ruleId})`) : "SHIELD: NOT ARMED"}
-          </span>
-          <span className={`pill ${poolIsOnIce ? "pill-warn" : "pill-ok"}`}>
-            Blend Pool: {poolIsOnIce ? `On Ice (Status ${snapshot?.poolStatus})` : "Active"}
-          </span>
-          <span className="badge-custody">
-            <Lock size={11} /> {t.custodyBadge}
-          </span>
-        </div>
+      {/* Shield Status Control Strip */}
+      <Card className="border-border bg-card py-3">
+        <CardContent className="flex flex-wrap items-center justify-between gap-3 px-4">
+          <div className="flex flex-wrap items-center gap-2">
+            <Badge
+              variant="outline"
+              className={
+                policy && !policy.paused
+                  ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-400"
+                  : "border-amber-500/30 bg-amber-500/10 text-amber-400"
+              }
+            >
+              {policy ? (policy.paused ? "SHIELD: PAUSED" : `SHIELD: ARMED (#${policy.ruleId})`) : "SHIELD: NOT ARMED"}
+            </Badge>
+            <Badge
+              variant="outline"
+              className={
+                poolIsOnIce
+                  ? "border-amber-500/30 bg-amber-500/10 text-amber-400"
+                  : "border-zinc-700 bg-zinc-900 text-zinc-300"
+              }
+            >
+              Blend Pool: {poolIsOnIce ? `On Ice (${snapshot?.poolStatus})` : "Active"}
+            </Badge>
+            <Badge variant="outline" className="border-zinc-800 bg-zinc-900 text-zinc-400">
+              <KeyRound className="mr-1 size-3 text-zinc-400" /> {t.custodyBadge}
+            </Badge>
+          </div>
 
-        <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
-          {policy ? (
-            <>
-              <button className="chip-btn compact" onClick={handleTogglePause}>
-                {policy.paused ? <Play size={13} /> : <Pause size={13} />}{" "}
-                {policy.paused ? "Resume Shield" : "Pause Shield"}
-              </button>
-              <button
-                className="danger-btn"
-                style={{ minHeight: 34, padding: "4px 10px", fontSize: 12 }}
-                onClick={handleUninstallShield}
-                title="Remove CallContract authorization rule & uninstall KyroosPolicy"
+          <div className="flex flex-wrap items-center gap-2">
+            {policy ? (
+              <>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  className="border-zinc-700 bg-[#1c1c20] text-zinc-200 hover:bg-zinc-800"
+                  onClick={handleTogglePause}
+                >
+                  {policy.paused ? <Play className="size-3.5" /> : <Pause className="size-3.5" />}
+                  {policy.paused ? "Resume Shield" : "Pause Shield"}
+                </Button>
+                <Button
+                  size="sm"
+                  variant="destructive"
+                  onClick={handleUninstallShield}
+                  title="Remove CallContract authorization rule & uninstall KyroosPolicy"
+                >
+                  <ShieldOff className="size-3.5" /> Revoke Rule
+                </Button>
+              </>
+            ) : (
+              session && (
+                <Button size="sm" className="bg-zinc-100 text-zinc-950 hover:bg-zinc-200" onClick={onGoArmRule}>
+                  Arm Shield Now
+                </Button>
+              )
+            )}
+          </div>
+        </CardContent>
+      </Card>
+
+      {/* Main 2-Column CryptoGraphy-Style Cards: Safety Score & Oracle/Cost */}
+      <div className="grid gap-4 lg:grid-cols-2">
+        {/* Card 1: Safety Score */}
+        <Card className="border-border bg-card py-5">
+          <CardHeader className="px-5 pb-3">
+            <div className="flex items-start justify-between gap-2">
+              <div className="flex items-center gap-3">
+                <div className="flex size-10 items-center justify-center rounded-md border border-zinc-800 bg-[#202024]">
+                  <Gauge className={`size-5 ${hfCritical ? "text-red-400" : hfHealthy ? "text-emerald-400" : "text-amber-400"}`} />
+                </div>
+                <div>
+                  <CardTitle className="text-sm font-semibold text-zinc-100">
+                    {t.safetyScoreTitle}{" "}
+                    <span className="font-normal text-zinc-500">({t.healthFactorSub})</span>
+                  </CardTitle>
+                  <CardDescription className="mt-0.5 text-xs text-zinc-500">
+                    Trigger {formatFixed7(triggerHf7, 2)} &rarr; Target {formatFixed7(targetHf7, 2)}
+                  </CardDescription>
+                </div>
+              </div>
+              <Badge
+                variant="outline"
+                className={
+                  hfHealthy
+                    ? "border-emerald-500/30 bg-emerald-500/10 text-[10px] text-emerald-400"
+                    : "border-amber-500/30 bg-amber-500/10 text-[10px] text-amber-400"
+                }
               >
-                <ShieldOff size={13} /> Revoke Rule
-              </button>
-            </>
-          ) : (
-            session && (
-              <button className="safe-btn" style={{ minHeight: 34, padding: "4px 12px", fontSize: 12 }} onClick={onGoArmRule}>
-                Arm Shield Now
-              </button>
-            )
-          )}
-        </div>
-      </div>
-
-      {/* Screen 3 Main Gauge + Portfolio + Price Bar */}
-      <div className="grid-2">
-        <div className="card">
-          <h3>
-            <span>
-              {t.safetyScoreTitle}{" "}
-              <span style={{ fontWeight: 400, fontSize: 12 }}>({t.healthFactorSub})</span>
-            </span>
-            <span className={`pill ${!hasDebt || hf7 > triggerHf7 ? "pill-ok" : "pill-warn"}`}>
-              {!hasDebt ? "NO DEBT" : hf7 > triggerHf7 ? "SAFE - ARMED" : "RESCUE ZONE"}
-            </span>
-          </h3>
-
-          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", gap: 12 }}>
-            <div className="big-num" style={{ color: scoreColor }}>
-              {hasDebt ? formatFixed7(hf7, 2) : "∞"}
+                {!hasDebt ? "NO DEBT" : hfHealthy ? "SAFE · ARMED" : "RESCUE ZONE"}
+              </Badge>
             </div>
-            <div style={{ textAlign: "right", fontSize: 12, color: "var(--muted)" }}>
+          </CardHeader>
+
+          <CardContent className="px-5 space-y-4">
+            {/* 3-Column KPI Header matching NEXUSCOIN card stats */}
+            <div className="grid grid-cols-3 gap-3">
               <div>
-                {t.dropToRescue}:{" "}
-                <strong style={{ color: "#fcd34d" }}>
+                <div className="text-[11px] text-zinc-500">Health Factor</div>
+                <div
+                  className={`mt-0.5 text-2xl font-bold tabular-nums ${
+                    hfCritical ? "text-red-400" : hfHealthy ? "text-emerald-400" : "text-amber-400"
+                  }`}
+                >
+                  {hasDebt ? formatFixed7(hf7, 2) : "∞"}
+                </div>
+              </div>
+              <div>
+                <div className="text-[11px] text-zinc-500">{t.dropToRescue}</div>
+                <div className="mt-0.5 text-lg font-semibold text-amber-400 tabular-nums">
                   {!hasDebt
                     ? "—"
                     : hf7 <= triggerHf7
                       ? "0.0% (Triggered)"
                       : `${Math.min(0, metrics.dropToRescuePct).toFixed(1)}%`}
-                </strong>
+                </div>
               </div>
               <div>
-                {t.dropToLiquidation}:{" "}
-                <strong style={{ color: "#fca5a5" }}>
+                <div className="text-[11px] text-zinc-500">{t.dropToLiquidation}</div>
+                <div className="mt-0.5 text-lg font-semibold text-red-400 tabular-nums">
                   {!hasDebt
                     ? "—"
                     : hf7 <= 10_000_000n
                       ? "0.0% (In Rescue Zone)"
                       : `${Math.min(0, metrics.dropToLiquidationPct).toFixed(1)}%`}
-                </strong>
+                </div>
               </div>
             </div>
-          </div>
 
-          <div className="meter-track">
-            <div
-              className="meter-fill"
-              style={{
-                width: `${hasDebt ? meterPct : 100}%`,
-                background: !hasDebt || hf7 > triggerHf7 ? "var(--safe)" : hf7 <= 10_000_000n ? "var(--crit)" : "var(--warn)",
-              }}
-            />
-          </div>
+            <div className="space-y-1.5">
+              <Progress
+                value={hasDebt ? meterPct : 100}
+                className={`h-2 bg-zinc-800 ${
+                  hfHealthy
+                    ? "[&_[data-slot=progress-indicator]]:bg-emerald-500"
+                    : hfCritical
+                      ? "[&_[data-slot=progress-indicator]]:bg-red-500"
+                      : "[&_[data-slot=progress-indicator]]:bg-amber-500"
+                }`}
+              />
+              <div className="flex justify-between text-[11px] text-zinc-500">
+                <span>{t.liquidationLabel} 1.00</span>
+                <span>{t.triggerLabel} {formatFixed7(triggerHf7, 2)}</span>
+                <span>{t.targetLabel} {formatFixed7(targetHf7, 2)}</span>
+              </div>
+            </div>
 
-          <div style={{ display: "flex", justifyContent: "space-between", fontSize: 12, color: "var(--muted)", marginBottom: 14 }}>
-            <span>{t.liquidationLabel} 1.00</span>
-            <span>{t.triggerLabel} {formatFixed7(triggerHf7, 2)}</span>
-            <span>{t.targetLabel} {formatFixed7(targetHf7, 2)}</span>
-          </div>
+            <div className="grid grid-cols-2 divide-x divide-y divide-zinc-800 overflow-hidden rounded-lg border border-zinc-800 bg-[#141416]">
+              <div className="p-2.5">
+                <div className="text-[11px] text-zinc-500">Net Equity</div>
+                <div className="mt-0.5 text-sm font-semibold text-zinc-100 tabular-nums">
+                  ${metrics.netEquityUsd.toFixed(2)}
+                </div>
+              </div>
+              <div className="p-2.5">
+                <div className="text-[11px] text-zinc-500">Collateral</div>
+                <div className="mt-0.5 text-sm font-semibold text-zinc-100 tabular-nums">
+                  {snapshot ? `${formatFixed7(snapshot.collateralXlm7, 1)} XLM` : "—"}
+                </div>
+              </div>
+              <div className="p-2.5">
+                <div className="text-[11px] text-zinc-500">Loan Debt</div>
+                <div className="mt-0.5 text-sm font-semibold text-zinc-100 tabular-nums">
+                  ${snapshot ? formatFixed7(snapshot.debtUsdc7, 2) : "0.00"} USDC
+                </div>
+              </div>
+              <div className="bg-emerald-500/5 p-2.5">
+                <div className="text-[11px] text-emerald-400/90">{t.emergencyBuffer}</div>
+                <div className="mt-0.5 text-sm font-semibold text-emerald-400 tabular-nums">
+                  ${snapshot ? formatFixed7(snapshot.walletUsdcBalance7, 2) : "0.00"} USDC
+                </div>
+              </div>
+            </div>
+          </CardContent>
+        </Card>
 
-          <div className="grid-2" style={{ gap: 8 }}>
-            <div className="mono-row">
-              <span style={{ color: "var(--muted)" }}>Net Equity</span>
-              <strong>${metrics.netEquityUsd.toFixed(2)}</strong>
-            </div>
-            <div className="mono-row">
-              <span style={{ color: "var(--muted)" }}>Collateral</span>
-              <strong>{snapshot ? `${formatFixed7(snapshot.collateralXlm7, 1)} XLM` : "—"}</strong>
-            </div>
-            <div className="mono-row">
-              <span style={{ color: "var(--muted)" }}>Loan Debt</span>
-              <strong>${snapshot ? formatFixed7(snapshot.debtUsdc7, 2) : "0.00"} USDC</strong>
-            </div>
-            <div className="mono-row" style={{ borderColor: "rgba(31, 138, 76, 0.45)" }}>
-              <span style={{ color: "#6ee7b7" }}>{t.emergencyBuffer}</span>
-              <strong style={{ color: "#6ee7b7" }}>
-                ${snapshot ? formatFixed7(snapshot.walletUsdcBalance7, 2) : "0.00"} USDC
-              </strong>
-            </div>
-          </div>
-        </div>
-
-        <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
+        {/* Card 2: Oracles + Cost of Safety */}
+        <div className="flex flex-col gap-4">
           <PriceBar
             title={t.oracleBarTitle}
             pRef14={snapshot?.xlmPrice.pRef14 ?? 12_000_000_000_000n}
@@ -361,49 +421,53 @@ export function ShieldCommandCenter({
             bandHaltLabel={t.bandHalted}
           />
 
-          <div className="card">
-            <h3>
-              <span>{t.costSafetyTitle}</span>
-              <span className="pill pill-info">0% Upfront Fee</span>
-            </h3>
-            <div className="grid-2" style={{ gap: 8 }}>
-              <div className="mono-row">
-                <span>Stage 1 Swap Fee (Reserve)</span>
-                <strong style={{ color: "#6ee7b7" }}>$0.00 (0% slip)</strong>
+          <Card className="flex-1 border-border bg-card py-4">
+            <CardHeader className="px-4 pb-2">
+              <div className="flex items-center justify-between gap-2">
+                <CardTitle className="flex items-center gap-2 text-sm font-semibold text-zinc-100">
+                  <TrendingDown className="size-4 text-zinc-400" />
+                  {t.costSafetyTitle}
+                </CardTitle>
+                <Badge variant="outline" className="border-zinc-700 bg-zinc-900 text-[10px] text-zinc-300">
+                  0% Upfront Fee
+                </Badge>
               </div>
-              <div className="mono-row">
-                <span>Idle USDC Opp. Cost (~4.5% APR)</span>
-                <strong>
-                  $
-                  {(
-                    (snapshot ? Number(snapshot.walletUsdcBalance7) / 1e7 : 0) *
-                    0.045
-                  ).toFixed(2)}
-                  /yr
-                </strong>
+            </CardHeader>
+
+            <CardContent className="px-4">
+              <div className="grid grid-cols-3 gap-2.5 text-xs">
+                <div className="rounded-lg border border-zinc-800 bg-[#141416] p-2.5">
+                  <div className="text-[11px] text-zinc-500">Stage 1 Swap</div>
+                  <div className="mt-0.5 font-semibold text-emerald-400">$0.00</div>
+                </div>
+                <div className="rounded-lg border border-zinc-800 bg-[#141416] p-2.5">
+                  <div className="text-[11px] text-zinc-500">Stage 2 Cap</div>
+                  <div className="mt-0.5 font-semibold text-zinc-100">
+                    {policy ? `${(Number(policy.maxCostBps) / 100).toFixed(2)}%` : "2.00%"}
+                  </div>
+                </div>
+                <div className="rounded-lg border border-zinc-800 bg-[#141416] p-2.5">
+                  <div className="text-[11px] text-zinc-500">Opp. Cost</div>
+                  <div className="mt-0.5 font-semibold text-zinc-100">
+                    ${((snapshot ? Number(snapshot.walletUsdcBalance7) / 1e7 : 0) * 0.045).toFixed(2)}/yr
+                  </div>
+                </div>
               </div>
-              <div className="mono-row">
-                <span>Stage 2 Max Swap Cap</span>
-                <strong>
-                  {policy ? `${(Number(policy.maxCostBps) / 100).toFixed(2)}% (${policy.maxCostBps.toString()} bps)` : "2.00% (200 bps)"}
-                </strong>
-              </div>
-              <div className="mono-row">
-                <span>Liq Penalty At Risk · Buffer Used</span>
-                <strong>
-                  ${avoidedPenaltyUsd.toFixed(2)} · ${bufferUsedUsd.toFixed(2)}
-                </strong>
-              </div>
-            </div>
-            <div style={{ fontSize: 12, color: "var(--muted)", marginTop: 10 }}>
-              Estimated next Stage 1 repay needed to reach {formatFixed7(targetHf7, 2)}:{" "}
-              <strong>${formatFixed7(stage1Needed7, 2)} USDC</strong> (reduces liquidation risk via non-custodial defense — not a guarantee under extreme liquidity gaps).
-            </div>
-          </div>
+            </CardContent>
+
+            <CardFooter className="flex flex-wrap items-center justify-between gap-2 px-4 pt-1 text-xs text-zinc-400">
+              <span>
+                Next Stage 1 estimate: <strong className="text-zinc-200">${formatFixed7(stage1Needed7, 2)} USDC</strong>
+              </span>
+              <span className="text-zinc-500">
+                Liq Risk: ${avoidedPenaltyUsd.toFixed(2)} · Used: ${bufferUsedUsd.toFixed(2)}
+              </span>
+            </CardFooter>
+          </Card>
         </div>
       </div>
 
-      {/* Real Blend V2 Actions directly below */}
+      {/* Live Blend V2 Position Builder & Escape Hatch */}
       <BlendPositionPanel
         session={session}
         snapshot={snapshot}
