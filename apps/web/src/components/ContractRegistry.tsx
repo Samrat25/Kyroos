@@ -86,13 +86,13 @@ export function ContractRegistry() {
         icon: Cpu,
       },
       {
-        label: "BLEND V2 POOL",
-        ticker: "LEND",
+        label: "TESTNET DEMO POOL",
+        ticker: "DEMO",
         category: "defi",
         id: cfg.blendV2.pool,
-        role: "TestnetV2 Pool",
-        tier: "XLM / USDC",
-        note: "Live Stellar Blend V2 isolated lending pool backing user collateral and USDC debt.",
+        role: "Testnet demo pool",
+        tier: "Demo Only",
+        note: "Isolated Blend V2 Testnet demo pool (demo environment only — Kyroos is a protection layer, not a lender).",
         icon: Landmark,
       },
       {
@@ -145,7 +145,7 @@ export function ContractRegistry() {
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h2 className="text-base font-semibold text-zinc-100">Verified Stellar Testnet Registry</h2>
-          <p className="text-xs text-zinc-500">Live deployed contracts for Protocol 25+ / Blend TestnetV2</p>
+          <p className="text-xs text-zinc-500">Live deployed contracts for Protocol 25+ / Blend Testnet demo pool</p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <div className="relative w-56">

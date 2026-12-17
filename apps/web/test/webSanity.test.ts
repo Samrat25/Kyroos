@@ -46,3 +46,15 @@ test("Web SPA includes en/hi/bn translations and static .well-known passkey mani
   );
   assert.ok(Array.isArray(aasa.webcredentials.apps));
 });
+
+test("BlendPositionPanel defaults borrow cap to 1.25 HF and labels pool as Testnet demo pool", () => {
+  const panel = readFileSync(resolve(import.meta.dirname, "../src/components/BlendPositionPanel.tsx"), "utf8");
+  const shield = readFileSync(resolve(import.meta.dirname, "../src/components/ShieldCommandCenter.tsx"), "utf8");
+  const registry = readFileSync(resolve(import.meta.dirname, "../src/components/ContractRegistry.tsx"), "utf8");
+  assert.ok(panel.includes("VITE_MIN_BORROW_HF ?? \"1.25\""));
+  assert.ok(panel.includes("12_500_000n"));
+  assert.ok(panel.includes("Testnet demo pool"));
+  assert.ok(registry.includes("Testnet demo pool"));
+  assert.equal(shield.includes("0.045"), false);
+  assert.equal(panel.includes("15% Blend pool"), false);
+});

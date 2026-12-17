@@ -27,6 +27,15 @@ import {
 } from "@/wallet";
 import type { TxPreviewSpec } from "./TxPreviewModal";
 
+function resolveDefaultMinBorrowHf(): string {
+  const raw = String((import.meta as { env?: Record<string, string | undefined> }).env?.VITE_MIN_BORROW_HF ?? "1.25").trim();
+  const parsed = parseFixed7(raw);
+  if (parsed >= 10_500_000n && parsed <= 20_000_000n) {
+    return formatBorrowInput7(parsed);
+  }
+  return "1.25";
+}
+
 function parseFixed7(value: string): bigint {
   const cleaned = value.trim();
   if (!/^\d+(\.\d+)?$/.test(cleaned)) return 0n;
@@ -77,6 +86,7 @@ export function BlendPositionPanel({
   const activeSa = getActiveSmartAccountAddress(session);
   const [supplyXlm, setSupplyXlm] = useState("2500");
   const [borrowUsdc, setBorrowUsdc] = useState("150");
+  const [minBorrowHfInput, setMinBorrowHfInput] = useState<string>(() => resolveDefaultMinBorrowHf());
   const [swapXlm, setSwapXlm] = useState("100");
   const [repayUsdc, setRepayUsdc] = useState("25");
   const [depositUsdc, setDepositUsdc] = useState("50");
@@ -108,35 +118,33 @@ export function BlendPositionPanel({
     );
   }, [snapshot, supplyXlm, borrowUsdc]);
 
-  const MIN_INITIAL_HF7 = 10_500_000n;
+  const parsedMinHf7 = parseFixed7(minBorrowHfInput);
+  const minInitialHf7 =
+    parsedMinHf7 >= 10_500_000n && parsedMinHf7 <= 20_000_000n ? parsedMinHf7 : 12_500_000n;
   const RECOMMENDED_HF7 = 15_000_000n;
   const addCol7 = parseFixed7(supplyXlm);
   const parsedBorrow7 = parseFixed7(borrowUsdc);
   const oracleUnavailableForBorrow =
     parsedBorrow7 > 0n &&
     (!snapshot || snapshot.xlmPrice.pMin14 === null || snapshot.usdcPrice.pMax14 === null);
-  const borrowBelowMinHf = parsedBorrow7 > 0n && previewHf7 !== null && previewHf7 < MIN_INITIAL_HF7;
+  const borrowBelowMinHf = parsedBorrow7 > 0n && previewHf7 !== null && previewHf7 < minInitialHf7;
 
   const recommendedBorrow7 = useMemo(
     () => (snapshot ? computeMaxAdditionalBorrow7(snapshot, addCol7, RECOMMENDED_HF7) : null),
     [snapshot, addCol7],
   );
   const maxBorrow7 = useMemo(
-    () => (snapshot ? computeMaxAdditionalBorrow7(snapshot, addCol7, MIN_INITIAL_HF7) : null),
-    [snapshot, addCol7],
+    () => (snapshot ? computeMaxAdditionalBorrow7(snapshot, addCol7, minInitialHf7) : null),
+    [snapshot, addCol7, minInitialHf7],
   );
 
-  const applyPreset = (mode: "safe" | "trigger") => {
+  const applyPreset = (mode: "safe" | "buffer") => {
     if (!snapshot || snapshot.xlmPrice.pMin14 === null || snapshot.usdcPrice.pMax14 === null) return;
-    const priceNum = Number(snapshot.xlmPrice.pMin14) / 1e14;
-    const usdcPriceNum = Number(snapshot.usdcPrice.pMax14) / 1e14 || 1;
-    const cFactor = Number(snapshot.xlmReserve.cFactor7) / 1e7 || 0.9;
-    const lFactor = Number(snapshot.usdcReserve.lFactor7) / 1e7 || 0.95;
-    const xlmAmt = 2500;
-    const maxBorrowable = (xlmAmt * priceNum * cFactor * lFactor) / usdcPriceNum;
-    const targetBorrow = mode === "safe" ? maxBorrowable / 1.55 : maxBorrowable / 1.18;
-    setSupplyXlm(String(xlmAmt));
-    setBorrowUsdc(Math.max(10, Math.floor(targetBorrow)).toString());
+    const xlmAmt7 = 25_000_000_000n; // 2,500 XLM
+    const targetHf7 = mode === "safe" ? 15_500_000n : Math.max(13_000_000, Number(minInitialHf7)) === 13_000_000 ? 13_000_000n : minInitialHf7 + 500_000n;
+    const maxAdd = computeMaxAdditionalBorrow7(snapshot, xlmAmt7 - snapshot.collateralXlm7, BigInt(targetHf7));
+    setSupplyXlm("2500");
+    setBorrowUsdc(formatBorrowInput7(maxAdd));
   };
 
   const handleOpenPosition = () => {
@@ -148,9 +156,9 @@ export function BlendPositionPanel({
       setErrorMsg("Borrow blocked: Dual-oracle price feeds are currently unavailable. Wait for live Reflector/RedStone telemetry.");
       return;
     }
-    if (debt7 > 0n && previewHf7 !== null && previewHf7 < MIN_INITIAL_HF7) {
+    if (debt7 > 0n && previewHf7 !== null && previewHf7 < minInitialHf7) {
       setErrorMsg(
-        `Borrow blocked: Projected Safety Score (${formatFixed7(previewHf7, 2)}) under live Reflector/RedStone prices must be at least 1.05 to avoid Blend Testnet mock-oracle mismatches.`,
+        `Borrow blocked: Projected Safety Score (${formatFixed7(previewHf7, 2)}) under live Reflector/RedStone prices must be at least ${formatFixed7(minInitialHf7, 2)}.`,
       );
       return;
     }
@@ -161,11 +169,11 @@ export function BlendPositionPanel({
     if (debt7 > 0n) reqs.push({ address: cfg.tokens.blendUsdc, amount7: debt7, requestType: 4 });
 
     onRequestPreview({
-      title: "Open Protected Position (Blend TestnetV2)",
+      title: "Open Protected Position (Testnet demo pool)",
       contractId: cfg.blendV2.pool,
       method: "submit",
       summaryLines: [
-        `Supply ${supplyXlm} XLM collateral to Blend TestnetV2 & borrow ${borrowUsdc} Blend USDC`,
+        `Supply ${supplyXlm} XLM collateral to Testnet demo pool & borrow ${borrowUsdc} Blend USDC`,
         session.kind === "external"
           ? `Uses your non-custodial Personal Vault & moves needed ${supplyXlm} XLM from Wallet ${session.address.slice(0, 6)}...`
           : `Collateral & borrowed USDC remain inside your biometric Smart Account (${targetAddr.slice(0, 6)}...)`,
@@ -516,10 +524,10 @@ export function BlendPositionPanel({
             <div>
               <CardTitle className="flex items-center gap-2 text-sm font-semibold text-zinc-100">
                 <Landmark className="size-4 text-zinc-400" />
-                Live Blend Position Builder
+                Testnet demo pool Position Builder
               </CardTitle>
               <CardDescription className="mt-0.5 text-xs text-zinc-500">
-                Supply XLM collateral &amp; borrow USDC on TestnetV2
+                Demo environment only — Kyroos is a protection layer, not a lender
               </CardDescription>
             </div>
             <div className="flex gap-1.5">
@@ -536,10 +544,10 @@ export function BlendPositionPanel({
                 size="xs"
                 variant="outline"
                 className="border-zinc-800 bg-[#141416] text-zinc-300 hover:bg-zinc-800"
-                onClick={() => applyPreset("trigger")}
+                onClick={() => applyPreset("buffer")}
                 disabled={!snapshot}
               >
-                Trigger ~1.18
+                Buffer ~1.30
               </Button>
             </div>
           </div>
@@ -586,11 +594,23 @@ export function BlendPositionPanel({
                     className="h-auto border-zinc-800 bg-[#141416] px-2 py-1 text-[11px] text-zinc-300 hover:bg-zinc-800"
                     onClick={() => setBorrowUsdc(formatBorrowInput7(maxBorrow7 ?? 0n))}
                   >
-                    Max (At Most ~1.05 HF): {formatFixed7(maxBorrow7 ?? 0n, 2)} USDC
+                    Max (At Most ~{formatFixed7(minInitialHf7, 2)} HF): {formatFixed7(maxBorrow7 ?? 0n, 2)} USDC
                   </Button>
                 </div>
               )}
             </div>
+          </div>
+
+          <div className="flex items-center justify-between gap-3 rounded-lg border border-zinc-800 bg-[#141416] px-3 py-2 text-xs">
+            <Label htmlFor="min-borrow-hf-cap" className="text-[11px] text-zinc-400">
+              App Borrow Cap (min HF)
+            </Label>
+            <Input
+              id="min-borrow-hf-cap"
+              value={minBorrowHfInput}
+              onChange={(e) => setMinBorrowHfInput(e.target.value)}
+              className="h-7 w-20 border-zinc-800 bg-[#0e0e10] text-right font-mono text-xs text-zinc-100"
+            />
           </div>
 
           <div className="flex items-center justify-between rounded-lg border border-zinc-800 bg-[#141416] px-3 py-2.5 text-xs">
@@ -598,9 +618,9 @@ export function BlendPositionPanel({
             <Badge
               variant="outline"
               className={
-                previewHf7 !== null && previewHf7 < MIN_INITIAL_HF7
+                previewHf7 !== null && previewHf7 < minInitialHf7
                   ? "border-red-500/30 bg-red-500/10 text-red-400"
-                  : previewHf7 !== null && previewHf7 <= 11_500_000n
+                  : previewHf7 !== null && previewHf7 <= 13_000_000n
                     ? "border-amber-500/30 bg-amber-500/10 text-amber-400"
                     : "border-emerald-500/30 bg-emerald-500/10 text-emerald-400"
               }
@@ -626,9 +646,9 @@ export function BlendPositionPanel({
             <Alert className="border-red-500/40 bg-red-500/10 py-2.5 text-zinc-100">
               <ShieldAlert className="size-4 text-red-400" />
               <AlertDescription className="text-xs text-red-300">
-                Borrow blocked: Projected Safety Score ({formatFixed7(previewHf7, 2)}) is below 1.05 at live
-                Reflector/RedStone prices (prevents Testnet Blend mock-oracle divergence). Reduce Borrow USDC or add XLM
-                collateral.
+                Borrow blocked: Projected Safety Score ({formatFixed7(previewHf7, 2)}) is below the{" "}
+                {formatFixed7(minInitialHf7, 2)} app borrow cap at live Reflector/RedStone prices. Reduce Borrow USDC
+                or add XLM collateral.
               </AlertDescription>
             </Alert>
           )}

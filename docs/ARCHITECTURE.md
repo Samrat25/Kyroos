@@ -1,7 +1,7 @@
 # ARCHITECTURE.md — Kyroos Finance System Topology & ADRs
 
 ## 1. System Topology
-Kyroos Finance separates custody, policy authorization, price validation, and execution across four strict tiers:
+Kyroos Finance is a **protection layer, not a lender**. We do not run production lending pools, supply protocol USDC, or earn lender yield; Blend Testnet pools deployed by `scripts/deploy-demo-pool.mjs` are **Testnet demo pool** environments only, and Mainnet (`blendV2_1.fixedPool`) is monitored strictly via **read-only shadow mode** (`pnpm shadow:mainnet`). Custody, policy authorization, price validation, and execution are separated across four strict tiers:
 1. **Client & Trigger Tier:**
    - Static Web SPA / PWA (`apps/web`) using OpenZeppelin Smart Account `v0.8.0` WebAuthn P-256 passkeys to configure `KyroosPolicy` once.
    - Open Permissionless 5-Second Keeper (`apps/keeper`) monitoring Blend V2 positions and submitting `KyroosProtector::protect()` transactions.

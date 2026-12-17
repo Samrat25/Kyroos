@@ -2,7 +2,7 @@
 
 **Non-Custodial Automated Liquidation Protection for Stellar Blend V2** — powered by **OpenZeppelin Smart Accounts (`stellar-accounts = "=0.8.0"`)**, **Dual Fail-Closed SEP-40 Oracles (Reflector + RedStone)**, **Reserve-First USDC Repayment**, and **Mode B Iterative Unwind**.
 
-> **Status:** Stellar Testnet MVP (Web + Protocol + Open 5s Keeper + Deterministic Lab)  
+> **Scope:** Kyroos is a **non-custodial liquidation protection layer, not a lender** (`docs/BUSINESS_MODEL.md`). Any Blend pool deployed on Testnet via `scripts/deploy-demo-pool.mjs` is strictly a **Testnet demo pool** (demo environment only). Mainnet support (`pnpm shadow:mainnet`) is **strictly read-only shadow monitoring** against `blendV2_1.fixedPool` with zero deployment and zero transactions.  
 > **Non-Custodial:** User collateral and USDC reserves never leave the user's OpenZeppelin Smart Account. Reduces liquidation risk within configured dual-oracle & slippage bounds (safe shadow mode `KEEPER_EXECUTE=false` by default).  
 > **Wallets:** Supports **Varial (formerly Freighter)**, Lobstr, xBull, Hana, Albedo, Ledger & Browser WebAuthn Passkeys.
 
@@ -36,7 +36,7 @@
 
 ```text
 ├── AGENTS.md / CLAUDE.md          # Canonical engineering rules & invariants
-├── docs/                          # Modular specs (ARCHITECTURE, CONTRACTS, KEEPER, WEB, SECURITY, TESTNET_LAB, IMPLEMENTATION_PLAN)
+├── docs/                          # Modular specs (ARCHITECTURE, BUSINESS_MODEL, CONTRACTS, KEEPER, WEB, SECURITY, TESTNET_LAB)
 ├── contracts/                     # Rust Soroban workspace (soroban-sdk 28.0.0, stellar-accounts =0.8.0)
 ├── packages/
 │   ├── math-vectors/              # Shared golden test vectors (V1-V3, O1-O4) & pinned network IDs

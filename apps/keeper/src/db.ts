@@ -28,6 +28,21 @@ export interface KeeperEventRecord {
   createdAt: number;
 }
 
+export interface MainnetShadowLogRecord {
+  id?: number;
+  ledger: number;
+  poolId: string;
+  poolStatus: number | null;
+  oracleStatus: string;
+  account: string;
+  hf7: string;
+  wouldHaveDone: string;
+  stage1RepayUsdc7: string;
+  stage2SellXlm7: string;
+  reason: string;
+  createdAt: number;
+}
+
 export class KeeperDb {
   private readonly db: DatabaseSync;
 
@@ -67,6 +82,20 @@ export class KeeperDb {
         smart_account TEXT PRIMARY KEY,
         rule_id INTEGER,
         label TEXT NOT NULL DEFAULT '',
+        created_at INTEGER NOT NULL
+      );
+      CREATE TABLE IF NOT EXISTS mainnet_shadow_logs (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        ledger INTEGER NOT NULL,
+        pool_id TEXT NOT NULL,
+        pool_status INTEGER,
+        oracle_status TEXT NOT NULL,
+        account TEXT NOT NULL,
+        hf7 TEXT NOT NULL,
+        would_have_done TEXT NOT NULL,
+        stage1_repay_usdc7 TEXT NOT NULL,
+        stage2_sell_xlm7 TEXT NOT NULL,
+        reason TEXT NOT NULL,
         created_at INTEGER NOT NULL
       );
     `);
@@ -187,6 +216,49 @@ export class KeeperDb {
       ledger: Number(r.ledger),
       kind: String(r.kind),
       detail: String(r.detail),
+      createdAt: Number(r.created_at),
+    }));
+  }
+
+  recordMainnetShadow(rec: MainnetShadowLogRecord): void {
+    const stmt = this.db.prepare(`
+      INSERT INTO mainnet_shadow_logs (
+        ledger, pool_id, pool_status, oracle_status, account, hf7,
+        would_have_done, stage1_repay_usdc7, stage2_sell_xlm7, reason, created_at
+      )
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `);
+    stmt.run(
+      rec.ledger,
+      rec.poolId,
+      rec.poolStatus,
+      rec.oracleStatus,
+      rec.account,
+      rec.hf7,
+      rec.wouldHaveDone,
+      rec.stage1RepayUsdc7,
+      rec.stage2SellXlm7,
+      rec.reason,
+      rec.createdAt,
+    );
+  }
+
+  getMainnetShadowLogs(limit = 50): MainnetShadowLogRecord[] {
+    const rows = this.db
+      .prepare("SELECT * FROM mainnet_shadow_logs ORDER BY id DESC LIMIT ?")
+      .all(limit) as Array<Record<string, unknown>>;
+    return rows.map((r) => ({
+      id: Number(r.id),
+      ledger: Number(r.ledger),
+      poolId: String(r.pool_id),
+      poolStatus: r.pool_status === null || r.pool_status === undefined ? null : Number(r.pool_status),
+      oracleStatus: String(r.oracle_status),
+      account: String(r.account),
+      hf7: String(r.hf7),
+      wouldHaveDone: String(r.would_have_done),
+      stage1RepayUsdc7: String(r.stage1_repay_usdc7),
+      stage2SellXlm7: String(r.stage2_sell_xlm7),
+      reason: String(r.reason),
       createdAt: Number(r.created_at),
     }));
   }

@@ -56,8 +56,8 @@ export function HeroBanner({
           </h1>
 
           <p className="max-w-lg text-sm leading-relaxed text-zinc-400">
-            Automated USDC buffer repayment and bounded XLM collateral unwind inside your OpenZeppelin v0.8.0 smart
-            account, gated by Reflector and RedStone price feeds.
+            Non-custodial liquidation protection layer for Blend V2 borrowers — automated USDC buffer repayment and
+            bounded XLM unwind inside your OpenZeppelin v0.8.0 smart account, gated by Reflector and RedStone feeds.
           </p>
 
           <div className="flex flex-wrap items-center gap-2.5 pt-1">

@@ -82,7 +82,7 @@ export function RightRail({ snapshot, recentEvents, keeperOnline, keeperRoundMs 
       tone: "text-zinc-100",
     },
     {
-      label: "Blend Pool",
+      label: "Testnet demo pool",
       value: poolOnIce ? `On Ice (${snapshot?.poolStatus})` : "Active (0)",
       tone: poolOnIce ? "text-amber-400" : "text-emerald-400",
     },
