@@ -558,7 +558,10 @@ impl KyroosProtector {
             let _after_w =
                 pool_client.submit(&smart_account, &smart_account, &smart_account, &w_reqs);
 
-            let deadline = e.ledger().timestamp().saturating_add(120);
+            // Deterministic swap deadline prevents timestamp drift between Soroban auth simulation
+            // and ledger inclusion from altering swap_exact_in args (tx TTL is bounded by ledger expiry).
+            const DETERMINISTIC_SWAP_DEADLINE: u64 = 4_102_444_800;
+            let deadline: u64 = DETERMINISTIC_SWAP_DEADLINE;
             let swap_res = swap_client.try_swap_exact_in(
                 &smart_account,
                 &cfg.collateral_asset,

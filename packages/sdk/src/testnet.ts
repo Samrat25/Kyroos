@@ -523,20 +523,26 @@ async function fetchDiagnosticOraclePair(
   refDecimals: number | null,
   secDecimals: number | null,
   nowSecs: number,
+  primaryOracleId?: string,
+  secondaryOracleId?: string,
+  useStellarForPrimary = false,
 ): Promise<LiveOraclePair> {
   const otherArg = xdr.ScVal.scvVec([xdr.ScVal.scvSymbol("Other"), xdr.ScVal.scvSymbol(symbol)]);
   const stellarArg = encodeSep40StellarAsset(assetId);
+  const primaryArg = useStellarForPrimary ? stellarArg : otherArg;
+  const primaryId = primaryOracleId ?? cfg.oracles.reflectorExternalCexDex;
+  const secondaryId = secondaryOracleId ?? cfg.kyroos.redstoneSep40Adapter;
   const [refPricesRaw, secPricesRaw, refSpotRaw, secSpotRaw] = await Promise.all([
-    simulateRead(server, cfg.oracles.reflectorExternalCexDex, "prices", [
-      otherArg,
+    simulateRead(server, primaryId, "prices", [
+      primaryArg,
       nativeToScVal(6, { type: "u32" }),
     ]).catch(() => null),
-    simulateRead(server, cfg.kyroos.redstoneSep40Adapter, "prices", [
+    simulateRead(server, secondaryId, "prices", [
       stellarArg,
       nativeToScVal(6, { type: "u32" }),
     ]).catch(() => null),
-    simulateRead(server, cfg.oracles.reflectorExternalCexDex, "lastprice", [otherArg]).catch(() => null),
-    simulateRead(server, cfg.kyroos.redstoneSep40Adapter, "lastprice", [stellarArg]).catch(() => null),
+    simulateRead(server, primaryId, "lastprice", [primaryArg]).catch(() => null),
+    simulateRead(server, secondaryId, "lastprice", [stellarArg]).catch(() => null),
   ]);
 
   const refSpot = normalizeSep40Tick(refSpotRaw, refDecimals);
@@ -577,12 +583,23 @@ async function fetchDiagnosticOraclePair(
 export async function fetchLiveTestnetSnapshot(
   accountAddress: string | null = null,
   rpcUrlOverride?: string,
+  options?: { demoMode?: boolean },
 ): Promise<LiveTestnetSnapshot> {
   const cfg = getTestnetConfig();
   const rpcUrl = rpcUrlOverride ?? cfg.sorobanRpc;
   const server = new rpc.Server(rpcUrl);
   const ledgerSequence = await fetchLatestLedgerSeq(rpcUrl);
   const nowSecs = Math.floor(Date.now() / 1000);
+  const demoMode = options?.demoMode ?? false;
+
+  const guardId = demoMode && cfg.kyroos.demoDualOracleGuard ? cfg.kyroos.demoDualOracleGuard : cfg.kyroos.dualOracleGuard;
+  const poolId = demoMode && cfg.kyroos.demoPool ? cfg.kyroos.demoPool : cfg.blendV2.pool;
+  const debtTokenId = demoMode && cfg.tokens.kusdc ? cfg.tokens.kusdc : cfg.tokens.blendUsdc;
+  const primaryOracleId = demoMode && cfg.kyroos.demoOracleA ? cfg.kyroos.demoOracleA : cfg.oracles.reflectorExternalCexDex;
+  const secondaryOracleId = demoMode && cfg.kyroos.demoOracleB ? cfg.kyroos.demoOracleB : cfg.kyroos.redstoneSep40Adapter;
+  const policyId = demoMode && cfg.kyroos.demoKyroosPolicy ? cfg.kyroos.demoKyroosPolicy : cfg.kyroos.kyroosPolicy;
+  const protectorId = demoMode && cfg.kyroos.demoKyroosProtector ? cfg.kyroos.demoKyroosProtector : cfg.kyroos.kyroosProtector;
+  const poolOracleId = demoMode && cfg.kyroos.demoOracleA ? cfg.kyroos.demoOracleA : (cfg.kyroos.demoOracle || cfg.blendV2.mockOracle);
 
   const [
     guardCfgRaw,
@@ -597,29 +614,29 @@ export async function fetchLiveTestnetSnapshot(
     usdcResRaw,
     poolCfgRaw,
   ] = await Promise.all([
-    simulateRead(server, cfg.kyroos.dualOracleGuard, "get_config", []).catch(() => null),
-    simulateRead(server, cfg.kyroos.dualOracleGuard, "validate_price", [
+    simulateRead(server, guardId, "get_config", []).catch(() => null),
+    simulateRead(server, guardId, "validate_price", [
       encodeSep40StellarAsset(cfg.tokens.xlmSac),
     ]).catch((e: Error) => e),
-    simulateRead(server, cfg.kyroos.dualOracleGuard, "validate_price", [
-      encodeSep40StellarAsset(cfg.tokens.blendUsdc),
+    simulateRead(server, guardId, "validate_price", [
+      encodeSep40StellarAsset(debtTokenId),
     ]).catch((e: Error) => e),
-    simulateRead(server, cfg.oracles.reflectorExternalCexDex, "decimals", []).catch(() => null),
-    simulateRead(server, cfg.kyroos.redstoneSep40Adapter, "decimals", []).catch(() => null),
-    simulateRead(server, cfg.kyroos.demoOracle || cfg.blendV2.mockOracle, "decimals", []).catch(() => null),
-    simulateRead(server, cfg.kyroos.demoOracle || cfg.blendV2.mockOracle, "lastprice", [
+    simulateRead(server, primaryOracleId, "decimals", []).catch(() => null),
+    simulateRead(server, secondaryOracleId, "decimals", []).catch(() => null),
+    simulateRead(server, poolOracleId, "decimals", []).catch(() => null),
+    simulateRead(server, poolOracleId, "lastprice", [
       encodeSep40StellarAsset(cfg.tokens.xlmSac),
     ]).catch(() => null),
-    simulateRead(server, cfg.kyroos.demoOracle || cfg.blendV2.mockOracle, "lastprice", [
-      encodeSep40StellarAsset(cfg.tokens.blendUsdc),
+    simulateRead(server, poolOracleId, "lastprice", [
+      encodeSep40StellarAsset(debtTokenId),
     ]).catch(() => null),
-    simulateRead(server, cfg.blendV2.pool, "get_reserve", [
+    simulateRead(server, poolId, "get_reserve", [
       Address.fromString(cfg.tokens.xlmSac).toScVal(),
     ]),
-    simulateRead(server, cfg.blendV2.pool, "get_reserve", [
-      Address.fromString(cfg.tokens.blendUsdc).toScVal(),
+    simulateRead(server, poolId, "get_reserve", [
+      Address.fromString(debtTokenId).toScVal(),
     ]),
-    simulateRead(server, cfg.blendV2.pool, "get_config", []).catch(() => ({ status: 0 })),
+    simulateRead(server, poolId, "get_config", []).catch(() => ({ status: 0 })),
   ]);
 
   const refDecimals = refDecRaw !== null ? Number(refDecRaw) : null;
@@ -630,8 +647,8 @@ export async function fetchLiveTestnetSnapshot(
   );
 
   const [xlmDiag, usdcDiag] = await Promise.all([
-    fetchDiagnosticOraclePair(server, cfg, "XLM", cfg.tokens.xlmSac, refDecimals, secDecimals, nowSecs),
-    fetchDiagnosticOraclePair(server, cfg, "USDC", cfg.tokens.blendUsdc, refDecimals, secDecimals, nowSecs),
+    fetchDiagnosticOraclePair(server, cfg, "XLM", cfg.tokens.xlmSac, refDecimals, secDecimals, nowSecs, primaryOracleId, secondaryOracleId, demoMode),
+    fetchDiagnosticOraclePair(server, cfg, "USDC", debtTokenId, refDecimals, secDecimals, nowSecs, primaryOracleId, secondaryOracleId, demoMode),
   ]);
 
   let oracleStatus: OracleStatusKind = "OK";
@@ -683,7 +700,7 @@ export async function fetchLiveTestnetSnapshot(
       : null;
   const poolStatus = Number((poolCfgRaw as { status?: number })?.status ?? 0);
   const xlmReserve = parseReserve(cfg.tokens.xlmSac, xlmResRaw as Record<string, unknown>);
-  const usdcReserve = parseReserve(cfg.tokens.blendUsdc, usdcResRaw as Record<string, unknown>);
+  const usdcReserve = parseReserve(debtTokenId, usdcResRaw as Record<string, unknown>);
 
   let walletXlmBalance7 = 0n;
   let walletUsdcBalance7 = 0n;
@@ -698,10 +715,10 @@ export async function fetchLiveTestnetSnapshot(
     const addrVal = Address.fromString(accountAddress).toScVal();
     const [xlmBalRaw, usdcBalRaw, posRaw, ruleRaw] = await Promise.all([
       simulateRead(server, cfg.tokens.xlmSac, "balance", [addrVal]).catch(() => 0n),
-      simulateRead(server, cfg.tokens.blendUsdc, "balance", [addrVal]).catch(() => 0n),
-      simulateRead(server, cfg.blendV2.pool, "get_positions", [addrVal]).catch(() => null),
+      simulateRead(server, debtTokenId, "balance", [addrVal]).catch(() => 0n),
+      simulateRead(server, poolId, "get_positions", [addrVal]).catch(() => null),
       accountAddress.startsWith("C")
-        ? simulateRead(server, cfg.kyroos.kyroosProtector, "get_protector_rule", [addrVal]).catch(() => null)
+        ? simulateRead(server, protectorId, "get_protector_rule", [addrVal]).catch(() => null)
         : Promise.resolve(null),
     ]);
 
@@ -738,7 +755,7 @@ export async function fetchLiveTestnetSnapshot(
 
     if (typeof ruleRaw === "number") {
       protectorRuleId = ruleRaw;
-      const psRaw = (await simulateRead(server, cfg.kyroos.kyroosPolicy, "get_policy_state", [
+      const psRaw = (await simulateRead(server, policyId, "get_policy_state", [
         addrVal,
         xdr.ScVal.scvU32(protectorRuleId),
       ]).catch(() => null)) as { params?: Record<string, unknown>; runtime?: Record<string, unknown> } | null;

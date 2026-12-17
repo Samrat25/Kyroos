@@ -6,13 +6,14 @@
 
 ## 1. Release WASM Artifacts (`stellar contract build`)
 
-| Contract Crate | Binary | Size (bytes) | Verified WASM Hash (`sha256`) |
+| Contract Crate | Binary | Size (bytes) | Verified WASM Hash (`sha256`) | Notes |
+| --- | --- | ---: | --- | --- |
 | --- | --- | ---: | --- |
-| `redstone-sep40-adapter` | `target/wasm32v1-none/release/redstone_sep40_adapter.wasm` | 8,848 | `853ce82943e40a6080f2aa2a96695aae6cdeea6f20c60beb54b4c3ae9b7e0295` |
-| `dual-oracle-guard` | `target/wasm32v1-none/release/dual_oracle_guard.wasm` | 11,665 | `b53d80bca0d779f40c54ddf97743c884a3545d0faec83aec28a205604c40b536` |
-| `swap-adapter` | `target/wasm32v1-none/release/swap_adapter.wasm` | 10,015 | `1e33e98442cb56218d01b0b338715326e5e6bf411c65a63d4384030506e3e0dd` |
-| `kyroos-policy` | `target/wasm32v1-none/release/kyroos_policy.wasm` | 34,571 | `8d5ef618cfbd59738f07ba138411a9b369ce98afd9d60614d43fc9c86ea74e33` |
-| `kyroos-protector` | `target/wasm32v1-none/release/kyroos_protector.wasm` | 30,989 | `dba6b6a6b956ea736bb6429af7a94de07afa71cf2f2b2720a9d6774f00ff8767` |
+| `redstone-sep40-adapter` | `target/wasm32v1-none/release/redstone_sep40_adapter.wasm` | 8,848 | `853ce82943e40a6080f2aa2a96695aae6cdeea6f20c60beb54b4c3ae9b7e0295` | Unchanged |
+| `dual-oracle-guard` | `target/wasm32v1-none/release/dual_oracle_guard.wasm` | 11,665 | `b53d80bca0d779f40c54ddf97743c884a3545d0faec83aec28a205604c40b536` | Unchanged |
+| `swap-adapter` | `target/wasm32v1-none/release/swap_adapter.wasm` | 10,015 | `1e33e98442cb56218d01b0b338715326e5e6bf411c65a63d4384030506e3e0dd` | Unchanged |
+| `kyroos-policy` | `target/wasm32v1-none/release/kyroos_policy.wasm` | 34,571 | `8d5ef618cfbd59738f07ba138411a9b369ce98afd9d60614d43fc9c86ea74e33` | Unchanged |
+| `kyroos-protector` | `target/wasm32v1-none/release/kyroos_protector.wasm` | 30,870 | `b0703469469aad261693ad7718eb99f680b0fc4afa670e9ed6deb2a7d930a947` | *(updated from `dba6b6a6...` for deterministic multi-ledger swap deadline)* |
 
 ---
 
@@ -142,9 +143,52 @@ Deployed isolated pool `CCZCSAVBDFGVWHF577HINE5XC7SUUO5UA3ZNN5SRWVQLVWSIPZ7ZHG22
 | `DualOracleGuard` (real) | `CCHRNP3KGTZGB2VPRXXI6NJ2M2PVBDIYAYTL6J5DCE5D4JLHGPFFSXER` | [`461dd2bbb52433ce57dde1b22ede3625b76afde9232dea2b92a2f2311f2b7d40`](https://stellar.expert/explorer/testnet/tx/461dd2bbb52433ce57dde1b22ede3625b76afde9232dea2b92a2f2311f2b7d40) | Core real guard (Reflector CEX/DEX + RedStone SEP-40 Adapter) |
 | `SwapAdapter` (real) | `CBOVU5ALIS6MDILSQVOYQ2VHAE5VJANOGQ6CMT5VMF3RYDGWKPZXQGGF` | [`801df3d503f10fdf441b1a853c7b860bbdfe13f9d8b4170af465657e561279c9`](https://stellar.expert/explorer/testnet/tx/801df3d503f10fdf441b1a853c7b860bbdfe13f9d8b4170af465657e561279c9) | Core real swap adapter |
 | `KyroosPolicy` (real) | `CADNNOFQE7JD5FQIIUGPB22S4ASTUAAVAAN7BACT7K5JUBMQH57YFAGK` | [`352c0a908dc33eb01a8759d451f229511a44cca91bc8d26da9e7bbef97b67cc3`](https://stellar.expert/explorer/testnet/tx/352c0a908dc33eb01a8759d451f229511a44cca91bc8d26da9e7bbef97b67cc3) | Core real policy (`initial_pools = [CCSPLV..., CCEBVD...]`) |
-| `KyroosProtector` (real) | `CAP3XIOGXY7ZIWRZARXGTOXPS7YRDOEVUM4ISWKCRVQY4XJA5X6QG3YG` | [`1842f2379cf5313296afc21ede252ddd1172d9954f6c096d1dfc059b8f23a7f0`](https://stellar.expert/explorer/testnet/tx/1842f2379cf5313296afc21ede252ddd1172d9954f6c096d1dfc059b8f23a7f0) | Core real protector |
+| `KyroosProtector` (real) | `CDCMX4GZ377JP5NKZ75OSN6P3JWJYGEL5QSGB3KOSU56AIAFDPA3YIIM` | [`a4139247372200687df3d2ff0e46cb40fffd36e1172f3da74fb4377469aedf2d`](https://stellar.expert/explorer/testnet/tx/a4139247372200687df3d2ff0e46cb40fffd36e1172f3da74fb4377469aedf2d) | Core real protector (`kyroos_protector.wasm` upload [`1ef85713...`](https://stellar.expert/explorer/testnet/tx/1ef85713b2976aaf1a04989c2e3a81f82910fd74595524a8f39af477ccc033e7)) |
 | `SwapAdapter` (demo) | `CCTSGAMJOYUSBQY22SFV6WU2UWF2HPVQFQBX7MHAVGID7ZWSIUQGC2LU` | [`64ca4cc3ed64dcd4b3d85b643e2fa463a1d2eb2c34a30cab16cfd29b8f70e652`](https://stellar.expert/explorer/testnet/tx/64ca4cc3ed64dcd4b3d85b643e2fa463a1d2eb2c34a30cab16cfd29b8f70e652) | Demo stack swap adapter (reads `DemoDualOracleGuard`) |
 | `KyroosPolicy` (demo) | `CBN2SORHZVUCL4VSBPIRHDBUV2TJH7LGRBCXRZOWIX52GM4MT63VQ7QC` | [`68339a4ffdfc30106c0f6913f44dc67c10fafdd2afd61ed94d1d9dcd92c97374`](https://stellar.expert/explorer/testnet/tx/68339a4ffdfc30106c0f6913f44dc67c10fafdd2afd61ed94d1d9dcd92c97374) | Demo stack policy (`initial_pools = [CCSPLV...]`) |
-| `KyroosProtector` (demo) | `CCCDBVARNEERLTGJAU6YVAX35WFSNVWXOF65GTOXKEHZMMH7PIK7P7L2` | [`98cbf78bbb011e500542fad409eb51551ef5ce2f8cb7cd198b7af5ce9f37becf`](https://stellar.expert/explorer/testnet/tx/98cbf78bbb011e500542fad409eb51551ef5ce2f8cb7cd198b7af5ce9f37becf) | Demo stack protector (reads `DemoDualOracleGuard`) |
+| `KyroosProtector` (demo) | `CA5HK2GSMDHCH6KDUYGHHH464RVMIL56AM7IOEOHMYKOZRW3QJKMOHF3` | [`7dfac45614559f569a9695b88105b1fa813a81e4ae4a85215dffe3035eb3b833`](https://stellar.expert/explorer/testnet/tx/7dfac45614559f569a9695b88105b1fa813a81e4ae4a85215dffe3035eb3b833) | Demo stack protector (reads `DemoDualOracleGuard`) |
 
-- **E2E execution status:** Held pending explicit owner approval.
+- **E2E execution status:** Executed cleanly below against `KyroosDemoPool` (`CCSPLVYGT57Y7BCNXXXBG4TRPXS73DC4AMUKNXGYT62KWSBWUWLRLCAG`).
+
+---
+
+## 6. Demo pool E2E (Blend-compatible mock pool, controlled prices)
+
+> **Scope & Infrastructure Notice:** Strictly Stellar Testnet demo infrastructure (`KyroosDemoPool`, `KusdcToken`, `DemoOracleA`, `DemoOracleB`, `DemoDualOracleGuard` = `"demo guard, controlled prices"`). For this live E2E run only, the keeper daemon ran temporarily with `KEEPER_EXECUTE=true KEEPER_DEMO_MODE=true KEEPER_DEMO_CRASH_PAUSED=true`, then was immediately stopped and restarted in its safe default **`KEEPER_EXECUTE=false`** mode.
+
+### 6a. Soroswap `XLM/kUSDC` Stage 2 Swap Size & Price-Impact Simulation (`scripts/demo-crash-driver.mjs --simulate-swaps`)
+- **Liquidity deepening TXs:** Minted `607.2349 kUSDC` ([`fdde2bd3ac1b7a4dc63a1073659a7e615aace9c38cf903e57ef77bdc16cd87cc`](https://stellar.expert/explorer/testnet/tx/fdde2bd3ac1b7a4dc63a1073659a7e615aace9c38cf903e57ef77bdc16cd87cc)) and added `5,000 XLM` LP to `CCWRXWGGEXWIWNJDFV4FDIUQLCM3RKBPOQNLXBOZFC3VRON5R2YPX72P` ([`4db6463344b1a6b32150148be4013a68a537b69c5734be6b5cd91bbd8e6907eb`](https://stellar.expert/explorer/testnet/tx/4db6463344b1a6b32150148be4013a68a537b69c5734be6b5cd91bbd8e6907eb)).
+- **Post-reset pair state:** `7,040.55 XLM / 847.9474 kUSDC` (`AMM marginal spot = $0.120438/XLM`, `DemoDualOracleGuard p_min = $0.120391/XLM`).
+
+| Swap Size (`XLM`) | Simulated Out (`kUSDC`) | Effective Price | AMM Price Impact | Cost vs Oracle Guard | Fits `200 bps` Cap | Fits `500 bps` Cap |
+| ---: | ---: | ---: | ---: | ---: | --- | --- |
+| `25` | `2.9913` | `$0.119653` | `65 bps` | `61 bps` | Yes | Yes |
+| `50` | `5.9616` | `$0.119232` | `100 bps` | `96 bps` | Yes | Yes |
+| `100` | `11.8400` | `$0.118400` | `169 bps` | `165 bps` | Yes | Yes |
+| `200` | `23.3539` | `$0.116769` | `305 bps` | `301 bps` | No | Yes |
+| `400` | `45.4558` | `$0.113639` | `564 bps` | `561 bps` | No | No |
+| `800` | `86.2861` | `$0.107858` | `1,045 bps` | `1,041 bps` | No | No |
+| `1,600` | `156.6333` | `$0.097896` | `1,872 bps` | `1,869 bps` | No | No |
+
+### 6b. End-to-End Lifecycle, Health Factors & Transaction Hashes
+- **Smart Account (`v0.8.0`):** `CDJLSP7ESAEX5IZ3YKJP4CK2QW5UGSE7C4XCZGQUFN2UMSS2Z625XPLE` (deployed `tx`: [`9cdee19ffa76072bec70b9b8c3973b26f74e6d316b0986a0e66e918a0dd7dccc`](https://stellar.expert/explorer/testnet/tx/9cdee19ffa76072bec70b9b8c3973b26f74e6d316b0986a0e66e918a0dd7dccc); `context_rule_id = 1`, `trigger_hf = 1.15`, `target_hf = 1.30`, `max_cost_bps = 350`, `cooldown = 15 ledgers`).
+
+| Lifecycle Step | TX Hash / Explorer Link | Measured State / Amounts |
+| --- | --- | --- |
+| `KusdcToken::faucet(17.00 kUSDC)` | [`3767cd1fef53b19194d79868cb825867e4846d1963c9ac095e783091ce04ba1f`](https://stellar.expert/explorer/testnet/tx/3767cd1fef53b19194d79868cb825867e4846d1963c9ac095e783091ce04ba1f) | Reserve buffer seeded `17.00 kUSDC` (`170,000,000` stroops) |
+| `KyroosDemoPool::submit` (`1,200 XLM` + `86 kUSDC`) | [`cbe50639957c6b5115c9e712b39ba3ee0700a548184f01a8e52b3c7534184727`](https://stellar.expert/explorer/testnet/tx/cbe50639957c6b5115c9e712b39ba3ee0700a548184f01a8e52b3c7534184727) | `HF = 1.1969115` at `$0.120391/XLM` |
+| `DemoKyroosProtector::activate_policy` | [`80cec76fc8d7593d0ef4b87e9006d672b3c4300e551a1c285319555f41e0c0b3`](https://stellar.expert/explorer/testnet/tx/80cec76fc8d7593d0ef4b87e9006d672b3c4300e551a1c285319555f41e0c0b3) | Installed 5 zero-signer `CallContract` rules atomically (`ruleId = 1`) |
+| Gradual crash Phase A (`$0.12039 -> $0.11000`, 3 steps + settle) | Settle A [`084bd95d...`](https://stellar.expert/explorer/testnet/tx/084bd95da3eb122942fd7acc84b8e3e581e9fd20450db4a6901cb319175d3d8c), Settle B [`1109a1c6...`](https://stellar.expert/explorer/testnet/tx/1109a1c66626cd9c061f12fb31ea1c28fee51d32039db38bbbef2b8913d9d065), AMM [`6333b767...`](https://stellar.expert/explorer/testnet/tx/6333b767a0b0ff984cb24ee654c4276a54cd5900216179cef8ada59ce076d08f) | Both demo oracles + AMM stepped monotonically down; guard `p_min_14 = 11,000,000,000,000` |
+| **Stage 1 Reserve-First `protect()`** *(autonomous keeper, ledger 6302012)* | [`4201afbb4b95d431bc24f2fc222ffac66d2af2f1aaab6be0095b5222726a8fd6`](https://stellar.expert/explorer/testnet/tx/4201afbb4b95d431bc24f2fc222ffac66d2af2f1aaab6be0095b5222726a8fd6) | `hf_before = 1.0936046` -> **`hf_after = 1.3000000`**; repaid **`13.6538462 kUSDC`** from reserve; **`0 XLM`** sold |
+| Gradual crash Phase B (`$0.11000 -> $0.09500`, 4 steps + settle) | Settle A [`28c62d96...`](https://stellar.expert/explorer/testnet/tx/28c62d96e2151afdbed42314fd5bd13a6be5971437e288a2fd26549135f9d0fb), Settle B [`622b740c...`](https://stellar.expert/explorer/testnet/tx/622b740c695008cedeeaa33ce6f0ef966798b4449a8dfc8cdfd7608aaf6c7e83), AMM [`e6fffac6...`](https://stellar.expert/explorer/testnet/tx/e6fffac66f3f6d452bad7defd7eb0dd994e3b7bec14ba648bc4e54d0bf0babb1) | Guard `p_min_14 = 9,500,000,000,000`; AMM spot `$0.09499/XLM` |
+| **Stage 2 Mode B Swap+Repay `protect()`** *(autonomous keeper, ledger 6302032)* | [`22fb5a129248a51e8b7ddedda97884ef9acf748ed6d647f90bb9ba58e0bd8a48`](https://stellar.expert/explorer/testnet/tx/22fb5a129248a51e8b7ddedda97884ef9acf748ed6d647f90bb9ba58e0bd8a48) | `hf_before = 1.1227272` -> **`hf_after = 1.2941280`**; remaining reserve repaid **`3.3461538 kUSDC`** + swapped **`153.5465169 XLM`** -> repaid **`14.2667591 kUSDC`** *(Round 2 refused thin-pool slippage safely, ending `1,046.4534831 XLM` / `54.7332409 kUSDC` debt)* |
+| **Sudden Drop `-35%` Shock (`DemoOracleB -> $0.06175`)** | [`82c127ba029891b3edd3a776706242bb68e8e066f98bb3032e0eafabc0dd2634`](https://stellar.expert/explorer/testnet/tx/82c127ba029891b3edd3a776706242bb68e8e066f98bb3032e0eafabc0dd2634) | `DemoDualOracleGuard::validate_price` halted with **`HostError: Error(Contract, #1105)`** (`5,384 bps` spread); keeper transitioned vault to **`PAUSED_ORACLE_HALT`** (ledger `6302064`) with `0` transactions |
+| Post-E2E Reset (`DemoOracleA/B` + `XLM/kUSDC` AMM) | OracleA [`7d9ec92d...`](https://stellar.expert/explorer/testnet/tx/7d9ec92d216dac46ab5621baea2e7706a647fa65d3d19f542681a0e75ce1e62f), OracleB [`d38a836a...`](https://stellar.expert/explorer/testnet/tx/d38a836afeb18b773a76b1e7a5f5537c4e8876daddda76a4b47596cd59410278), AMM [`a3c6a1c5...`](https://stellar.expert/explorer/testnet/tx/a3c6a1c5aa5a2e714ab53d0afb908117c204b4c0f7e50e12260bdefbed15af96) | Restored live spot (`$0.120391/XLM` guard, `$0.120438/XLM` AMM) |
+
+### 6c. Live Testnet `simulateTransaction` vs Rust Test-Host Resource Usage
+| Path | Test-Host CPU Insns (`lab-mocks`) | Live Testnet `simulateTransaction` CPU Insns | Read Entries | Write Entries | Read Bytes | Write Bytes | `minResourceFee` (stroops) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| **Stage 1 Reserve-First** | `3,414,090` | **`45,158,289`** | `25` | `8` | `0` | `1,984` | `3,051,192` |
+| **Stage 2 Mode B Swap+Repay** | `16,932,986` | **`82,962,470`** | `34` | `16` | `0` | `4,544` | `3,005,721` |
+
+*Note: Stage 2 reached `82,962,470` CPU instructions in live Soroban RPC simulation (under the `100,000,000` per-tx test-host assertion in `lab-mocks`), primarily from nested `SmartAccount::__check_auth` + `KyroosPolicy::enforce` + `SwapAdapter::swap_exact_in` + `SoroswapRouter` + Round 2 thin-pool probe & rollback.*

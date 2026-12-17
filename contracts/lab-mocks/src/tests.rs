@@ -407,6 +407,12 @@ fn real_auth_stage1_reserve_first_zero_signer_policy_succeeds() {
     };
 
     e.set_auths(&[auth_entry]);
+    // Advance ledger timestamp by 15s between auth signing/simulation and execution:
+    // proves Stage 2 SorobanAuthorizedInvocation does not drift on ledger close.
+    e.ledger().with_mut(|l| {
+        l.sequence_number += 3;
+        l.timestamp += 15;
+    });
     let client = KyroosProtectorClient::new(e, &f.protector);
     let res = client.protect(&f.smart_account, &protect_params);
 
@@ -1127,7 +1133,7 @@ fn real_auth_stage2_mode_b_swap_and_repay_zero_signer_policy_succeeds() {
     e.set_auths(&[]);
     let sell_amt: i128 = 120_000_000_000;
     let min_out: i128 = 16_228_800_000;
-    let deadline: u64 = e.ledger().timestamp() + 120;
+    let deadline: u64 = 4_102_444_800;
     let amt_in_fee = sell_amt * 9_970;
     let repay_amt: i128 =
         (amt_in_fee * 138_000_000_000_000) / (1_000_000_000_000_000 * 10_000 + amt_in_fee);
@@ -1430,4 +1436,240 @@ fn measure_protect_soroban_cpu_memory_and_footprint() {
 
     assert!(cpu_stage1 < 100_000_000, "Stage 1 exceeded 100M CPU limit");
     assert!(cpu_stage2 < 100_000_000, "Stage 2 exceeded 100M CPU limit");
+}
+
+#[test]
+fn protect_stage1_and_stage2_against_kyroos_demo_pool_succeeds() {
+    use kusdc_token::{KusdcToken, KusdcTokenClient};
+    use kyroos_demo_oracle::{KyroosDemoOracle, KyroosDemoOracleClient};
+    use kyroos_demo_pool::{KyroosDemoPool, KyroosDemoPoolClient};
+    use soroban_sdk::token::StellarAssetClient;
+
+    let e = Env::default();
+    e.mock_all_auths();
+    e.cost_estimate().budget().reset_unlimited();
+    e.ledger().with_mut(|l| {
+        l.sequence_number = 1000;
+        l.timestamp = 1_750_000_000;
+    });
+
+    let admin = Address::generate(&e);
+    let lender = Address::generate(&e);
+    let borrow_sink = Address::generate(&e);
+
+    let xlm_sac = e.register_stellar_asset_contract_v2(admin.clone());
+    let xlm = xlm_sac.address();
+    let kusdc = e.register(
+        KusdcToken,
+        (
+            admin.clone(),
+            String::from_str(&e, "Kyroos Demo USD"),
+            String::from_str(&e, "kUSDC"),
+            7u32,
+        ),
+    );
+
+    let demo_oracle_a = e.register(
+        KyroosDemoOracle,
+        (admin.clone(), xlm.clone(), kusdc.clone()),
+    );
+    let demo_oracle_b = e.register(
+        KyroosDemoOracle,
+        (admin.clone(), xlm.clone(), kusdc.clone()),
+    );
+
+    let oracle_a_client = KyroosDemoOracleClient::new(&e, &demo_oracle_a);
+    let oracle_b_client = KyroosDemoOracleClient::new(&e, &demo_oracle_b);
+    // Start safe at $0.20 XLM / $1.00 kUSDC with 6 staggered ticks on both demo oracles
+    oracle_a_client.seed_ticks(&2_000_000, &10_000_000, &6);
+    oracle_b_client.seed_ticks(&2_000_000, &10_000_000, &6);
+
+    let demo_guard = e.register(
+        DualOracleGuard,
+        (
+            demo_oracle_a.clone(),
+            demo_oracle_b.clone(),
+            21_600u64,
+            300i128,
+            6u32,
+            Map::<Address, Asset>::new(&e),
+        ),
+    );
+
+    let demo_pool = e.register(
+        KyroosDemoPool,
+        (
+            admin.clone(),
+            demo_oracle_a.clone(),
+            xlm.clone(),
+            kusdc.clone(),
+        ),
+    );
+    let amm = e.register(
+        MockAmm,
+        (
+            xlm.clone(),
+            kusdc.clone(),
+            10_000_000_000_000i128,
+            2_000_000_000_000i128,
+            30i128,
+        ),
+    );
+    let swap_adapter = e.register(
+        SwapAdapter,
+        (
+            SwapBackend::SoroswapRouterDirect,
+            amm.clone(),
+            demo_guard.clone(),
+            200i128,
+        ),
+    );
+    let policy = e.register(
+        KyroosPolicy,
+        (
+            demo_guard.clone(),
+            admin.clone(),
+            Vec::from_array(&e, [demo_pool.clone()]),
+            Vec::from_array(&e, [swap_adapter.clone()]),
+        ),
+    );
+    let protector = e.register(KyroosProtector, (policy.clone(), demo_guard.clone()));
+    let smart_account = e.register(TestSmartAccount, ());
+
+    // Fund XLM + kUSDC balances cleanly
+    let xlm_admin = StellarAssetClient::new(&e, &xlm);
+    xlm_admin.mint(&smart_account, &2_000_000_000_000); // 200,000 XLM
+    xlm_admin.mint(&amm, &10_000_000_000_000);
+
+    let kusdc_client = KusdcTokenClient::new(&e, &kusdc);
+    kusdc_client.mint(&lender, &500_000_000_000); // $50,000 pool liquidity
+    kusdc_client.mint(&amm, &5_000_000_000_000);
+    // Reserve buffer obtained via KusdcToken::faucet ($1,000 = 10_000_000_000 stroops)
+    kusdc_client.faucet(&smart_account, &10_000_000_000);
+
+    // Seed KyroosDemoPool kUSDC lending liquidity
+    let demo_pool_client = KyroosDemoPoolClient::new(&e, &demo_pool);
+    demo_pool_client.submit(
+        &lender,
+        &lender,
+        &lender,
+        &Vec::from_array(
+            &e,
+            [Request {
+                address: kusdc.clone(),
+                amount: 500_000_000_000,
+                request_type: RequestType::Supply as u32,
+            }],
+        ),
+    );
+
+    // User supplies 160,000 XLM collateral and borrows 14,000 kUSDC at $0.20/XLM
+    demo_pool_client.submit(
+        &smart_account,
+        &smart_account,
+        &smart_account,
+        &Vec::from_array(
+            &e,
+            [
+                Request {
+                    address: xlm.clone(),
+                    amount: 1_600_000_000_000,
+                    request_type: RequestType::SupplyCollateral as u32,
+                },
+                Request {
+                    address: kusdc.clone(),
+                    amount: 140_000_000_000,
+                    request_type: RequestType::Borrow as u32,
+                },
+            ],
+        ),
+    );
+    // Spend borrowed proceeds so only the $1,000 faucet reserve stays in SmartAccount
+    TokenClient::new(&e, &kusdc).transfer(&smart_account, &borrow_sink, &140_000_000_000);
+
+    // Arm Kavach protection policy via activate_policy
+    let protector_client = KyroosProtectorClient::new(&e, &protector);
+    let rule_protector = protector_client.activate_policy(
+        &smart_account,
+        &kyroos_protector::KyroosAccountParams {
+            protector: protector.clone(),
+            blend_pool: demo_pool.clone(),
+            swap_adapter: swap_adapter.clone(),
+            collateral_asset: xlm.clone(),
+            debt_asset: kusdc.clone(),
+            trigger_hf_7: 11_500_000,
+            target_hf_7: 13_000_000,
+            max_cost_bps: 200,
+            max_repay_per_action: 50_000_000_000,
+            daily_cap: 100_000_000_000,
+            cooldown_ledgers: 12,
+        },
+    );
+
+    // Gradual crash on BOTH demo oracles (16 steps total -> trims top 2 outliers -> exact $0.138 TWAP)
+    let steps = [
+        1_750_000i128,
+        1_550_000,
+        1_380_000,
+        1_380_000,
+        1_380_000,
+        1_380_000,
+        1_380_000,
+        1_380_000,
+        1_380_000,
+        1_380_000,
+        1_380_000,
+        1_380_000,
+        1_380_000,
+        1_380_000,
+        1_380_000,
+        1_380_000,
+    ];
+    for p in steps {
+        e.ledger().with_mut(|l| {
+            l.sequence_number += 60;
+            l.timestamp += 300;
+        });
+        oracle_a_client.set_prices(&p, &10_000_000);
+        oracle_b_client.set_prices(&p, &10_000_000);
+    }
+    // Reflect crashed price in MockAmm reserves ($0.138/XLM, deep enough for <200 bps Stage 2 unwind)
+    crate::MockAmmClient::new(&e, &amm).set_reserves(&100_000_000_000_000, &13_800_000_000_000);
+
+    let cpu_before = e.cost_estimate().budget().cpu_instruction_cost();
+    let mem_before = e.cost_estimate().budget().memory_bytes_cost();
+
+    // Execute protect() against KyroosDemoPool: Stage 1 (Reserve-First) + Stage 2 (Mode B Swap)
+    let res = protector_client.protect(
+        &smart_account,
+        &ProtectParams {
+            action_id: BytesN::from_array(&e, &[44u8; 32]),
+            context_rule_id: rule_protector,
+            max_rounds: 5,
+            est_cost_bps: 50,
+            stage1_hint_7: 0,
+            stage2_sell_hint_7: 0,
+        },
+    );
+    let cpu_delta = e.cost_estimate().budget().cpu_instruction_cost() - cpu_before;
+    let mem_delta = e.cost_estimate().budget().memory_bytes_cost() - mem_before;
+    std::println!("[DEMO-POOL-PROTECT] cpu_delta={cpu_delta} mem_delta={mem_delta} res={res:?}");
+    assert!(
+        cpu_delta < 100_000_000,
+        "DemoPool protect exceeded 100M CPU limit"
+    );
+
+    assert!(res.hf_before_7 < 11_500_000);
+    assert_eq!(res.stage1_repaid, 10_000_000_000); // $1,000 reserve fully used first
+    assert!(res.stage2_swapped_col > 0);
+    assert!(res.stage2_repaid > 0);
+    assert!(res.hf_after_7 >= 12_999_990);
+    assert!(!res.partial);
+
+    let final_pos = demo_pool_client.get_positions(&smart_account);
+    assert_eq!(
+        final_pos.collateral.get(0).unwrap(),
+        1_600_000_000_000 - res.stage2_swapped_col
+    );
+    assert!(final_pos.liabilities.get(1).unwrap() < 140_000_000_000);
 }

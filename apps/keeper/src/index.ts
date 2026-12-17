@@ -42,6 +42,7 @@ async function main() {
   const backupRpc =
     process.env.STELLAR_RPC_BACKUP_URL ?? process.env.SOROBAN_RPC_SECONDARY ?? primaryRpc;
   const dryRun = process.env.KEEPER_EXECUTE !== "true";
+  const demoMode = process.env.KEEPER_DEMO_MODE === "true";
   const keeperKeypair = loadKeeperKeypair();
 
   const db = new KeeperDb(dbPath);
@@ -169,15 +170,18 @@ async function main() {
 
   const boundPort = await feedServer.listen(port, host);
   console.log(
-    `[kyroos-keeper] MODE=${status.mode} (${dryRun ? "dry-run shadow default; set KEEPER_EXECUTE=true to submit tx" : "LIVE execution enabled"}) | SQLite WAL (${dbPath}) | http://127.0.0.1:${boundPort}`,
+    `[kyroos-keeper] MODE=${status.mode} DEMO_MODE=${demoMode} (${dryRun ? "dry-run shadow default; set KEEPER_EXECUTE=true to submit tx" : "LIVE execution enabled"}) | SQLite WAL (${dbPath}) | http://127.0.0.1:${boundPort}`,
   );
 
   let lastLoggedLedger = 0;
   let lastDiscoveryLedger = Number(db.getMeta("last_discovery_ledger") ?? "0") || 0;
   let lastDiscoveryCursor = db.getMeta("last_discovery_cursor");
   let ttlCheckCounter = 0;
+  let pollInFlight = false;
 
   const pollOnce = async () => {
+    if (pollInFlight) return;
+    pollInFlight = true;
     const t0 = Date.now();
     try {
       const { provider, latestLedger } = await rpcPool.pinForRound();
@@ -206,11 +210,23 @@ async function main() {
 
       let baseSnap: LiveTestnetSnapshot | null = null;
       try {
-        baseSnap = await fetchLiveTestnetSnapshot(null, provider.url);
-        const ok = baseSnap.xlmPrice.pRef14 !== null && baseSnap.xlmPrice.pSec14 !== null;
+        baseSnap = await fetchLiveTestnetSnapshot(null, provider.url, { demoMode });
+        const ok =
+          baseSnap.oracleStatus === "OK" &&
+          baseSnap.xlmPrice.pRef14 !== null &&
+          baseSnap.xlmPrice.pSec14 !== null;
+        // If on-chain DualOracleGuard halted due to spot divergence while TWAP lags, expose spot pair so keeper halts cleanly
+        const pRefForEval =
+          baseSnap.oracleStatus === "HALT_DIVERGENCE" && baseSnap.xlmPrice.pRefSpot14 !== null
+            ? baseSnap.xlmPrice.pRefSpot14
+            : baseSnap.xlmPrice.pRef14;
+        const pSecForEval =
+          baseSnap.oracleStatus === "HALT_DIVERGENCE" && baseSnap.xlmPrice.pSecSpot14 !== null
+            ? baseSnap.xlmPrice.pSecSpot14
+            : baseSnap.xlmPrice.pSec14;
         lastOracle = {
-          xlmReflector14: baseSnap.xlmPrice.pRef14,
-          xlmRedstone14: baseSnap.xlmPrice.pSec14,
+          xlmReflector14: pRefForEval,
+          xlmRedstone14: pSecForEval,
           usdcReflector14: baseSnap.usdcPrice.pRef14,
           usdcRedstone14: baseSnap.usdcPrice.pSec14,
           reflectorTsSecs: baseSnap.xlmPrice.tsRef !== null ? Number(baseSnap.xlmPrice.tsRef) : null,
@@ -220,7 +236,7 @@ async function main() {
         };
       } catch {
         try {
-          lastOracle = await fetchLiveTestnetOraclePrices(provider.url);
+          lastOracle = await fetchLiveTestnetOraclePrices(provider.url, demoMode);
         } catch {
           lastOracle = {
             xlmRedstone14: null,
@@ -278,7 +294,7 @@ async function main() {
 
       for (const acct of watched) {
         try {
-          const snap = await fetchLiveTestnetSnapshot(acct.smartAccount, provider.url);
+          const snap = await fetchLiveTestnetSnapshot(acct.smartAccount, provider.url, { demoMode });
           if (snap.protectorRuleId !== null) {
             db.upsertWatchedAccount(acct.smartAccount, snap.protectorRuleId, acct.label);
             ruleByAccount.set(acct.smartAccount, snap.protectorRuleId);
@@ -379,9 +395,29 @@ async function main() {
               contextRuleId: ruleId,
               actionIdHex: dec.actionId,
               dryRun,
+              demoTrack: demoMode,
             });
             if (execRes.executed && execRes.txHash) {
-              const refusedFlag = Boolean((execRes.result as { refused?: boolean } | undefined)?.refused);
+              const pRes = execRes.result as
+                | {
+                    refused?: boolean;
+                    hf_before_7?: unknown;
+                    hf_after_7?: unknown;
+                    stage1_repaid?: unknown;
+                    stage2_swapped_col?: unknown;
+                    stage2_repaid?: unknown;
+                  }
+                | undefined;
+              const refusedFlag = Boolean(pRes?.refused);
+              const resJson = JSON.stringify({
+                txHash: execRes.txHash,
+                hf_before_7: pRes?.hf_before_7 !== undefined ? String(pRes.hf_before_7) : null,
+                hf_after_7: pRes?.hf_after_7 !== undefined ? String(pRes.hf_after_7) : null,
+                stage1_repaid: pRes?.stage1_repaid !== undefined ? String(pRes.stage1_repaid) : null,
+                stage2_swapped_col: pRes?.stage2_swapped_col !== undefined ? String(pRes.stage2_swapped_col) : null,
+                stage2_repaid: pRes?.stage2_repaid !== undefined ? String(pRes.stage2_repaid) : null,
+                resources: execRes.resources ?? null,
+              });
               db.markAction(dec.actionId, "CONFIRMED", execRes.txHash);
               const evt = {
                 actionId: dec.actionId,
@@ -389,10 +425,11 @@ async function main() {
                 ledger: execRes.ledger ?? latestLedger,
                 kind: refusedFlag ? "REFUSED_THIN_POOL" : "PROTECT_EXECUTED",
                 detail: refusedFlag
-                  ? `Refused Stage 2 swap due to thin pool / slippage cap (collaterals intact): tx=${execRes.txHash}`
-                  : `Executed KyroosProtector::protect() on Testnet: tx=${execRes.txHash}`,
+                  ? `Refused Stage 2 swap due to thin pool / slippage cap (collaterals intact): ${resJson}`
+                  : `Executed KyroosProtector::protect() on Testnet: ${resJson}`,
                 createdAt: Date.now(),
               };
+              console.log(`[kyroos-keeper] ${evt.kind}: ${evt.detail}`);
               db.appendEvent(evt);
               feedServer.broadcast(evt);
             } else {
@@ -402,12 +439,18 @@ async function main() {
         }
       }
 
-      if (ttlCheckCounter % 120 === 0) {
+      const shouldRunTtl = ttlCheckCounter % 120 === 0;
+      ttlCheckCounter += 1;
+      if (shouldRunTtl) {
         const ttlReport = await runContractTtlJob({
           rpcUrl: provider.url,
           latestLedger,
           keeperKeypair,
           dryRun,
+          watchedAccounts: db.getWatchedAccounts().map((a) => ({
+            smartAccount: a.smartAccount,
+            ruleId: a.ruleId,
+          })),
         }).catch(() => []);
         const needing = ttlReport.filter((r) => r.needsExtend);
         if (needing.length > 0) {
@@ -416,7 +459,6 @@ async function main() {
           );
         }
       }
-      ttlCheckCounter += 1;
 
       if (latestLedger !== lastLoggedLedger) {
         lastLoggedLedger = latestLedger;
@@ -434,6 +476,7 @@ async function main() {
     } catch (err) {
       console.error("[kyroos-keeper] round RPC error:", err instanceof Error ? err.message : err);
     } finally {
+      pollInFlight = false;
       status.lastRoundMs = Date.now() - t0;
     }
   };

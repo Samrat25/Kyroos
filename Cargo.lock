@@ -1171,7 +1171,10 @@ version = "0.1.0"
 dependencies = [
  "dual-oracle-guard",
  "ed25519-dalek",
+ "kusdc-token",
  "kyroos-common",
+ "kyroos-demo-oracle",
+ "kyroos-demo-pool",
  "kyroos-policy",
  "kyroos-protector",
  "p256",

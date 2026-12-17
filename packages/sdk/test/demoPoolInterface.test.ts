@@ -4,13 +4,10 @@ import { resolve } from "node:path";
 import test from "node:test";
 import { contract, xdr } from "@stellar/stellar-sdk";
 
-function decodeWasmContractSpec(wasmPath: string): {
+function extractFunctionsAndStructs(spec: contract.Spec): {
   functions: Map<string, { inputs: Array<{ name: string; type: string }>; outputs: string[] }>;
   structs: Map<string, Array<{ name: string; type: string }>>;
 } {
-  const bytes = readFileSync(wasmPath);
-  const spec = contract.Spec.fromWasm(bytes);
-
   const functions = new Map<string, { inputs: Array<{ name: string; type: string }>; outputs: string[] }>();
   const structs = new Map<string, Array<{ name: string; type: string }>>();
 
@@ -41,96 +38,30 @@ function decodeWasmContractSpec(wasmPath: string): {
   return { functions, structs };
 }
 
-test("kyroos_demo_pool.wasm functions and UDT types match Blend V2 pool interface called by KyroosProtector", () => {
-  const wasmPath = resolve(import.meta.dirname, "../../../target/wasm32v1-none/release/kyroos_demo_pool.wasm");
-  const spec = decodeWasmContractSpec(wasmPath);
+test("kyroos_demo_pool.wasm functions and UDT types match live CCEBVD Blend pool interface", () => {
+  const demoWasmPath = resolve(import.meta.dirname, "../../../target/wasm32v1-none/release/kyroos_demo_pool.wasm");
+  const realSpecPath = resolve(import.meta.dirname, "./fixtures/ccebvd_contractspecv0.bin");
 
-  // Verify every function signature called by KyroosProtector / BlendPoolClient against CCEBVD... Blend ABI
-  assert.deepEqual(spec.functions.get("get_config"), {
-    inputs: [],
-    outputs: ["UDT:PoolConfig"],
-  });
-  assert.deepEqual(spec.functions.get("get_reserve_list"), {
-    inputs: [],
-    outputs: ["Vec<address>"],
-  });
-  assert.deepEqual(spec.functions.get("get_reserve"), {
-    inputs: [{ name: "asset", type: "address" }],
-    outputs: ["UDT:Reserve"],
-  });
-  assert.deepEqual(spec.functions.get("get_positions"), {
-    inputs: [{ name: "address", type: "address" }],
-    outputs: ["UDT:Positions"],
-  });
-  assert.deepEqual(spec.functions.get("submit"), {
-    inputs: [
-      { name: "from", type: "address" },
-      { name: "spender", type: "address" },
-      { name: "to", type: "address" },
-      { name: "requests", type: "Vec<UDT:Request>" },
-    ],
-    outputs: ["UDT:Positions"],
-  });
-  assert.deepEqual(spec.functions.get("flash_loan"), {
-    inputs: [
-      { name: "from", type: "address" },
-      { name: "flash_loan", type: "UDT:FlashLoan" },
-      { name: "requests", type: "Vec<UDT:Request>" },
-    ],
-    outputs: ["UDT:Positions"],
-  });
+  const demoSpec = extractFunctionsAndStructs(contract.Spec.fromWasm(readFileSync(demoWasmPath)));
+  const realSpec = extractFunctionsAndStructs(new contract.Spec(readFileSync(realSpecPath)));
 
-  // Verify exact Blend V2 struct field names & types (CCEBVDYM32YNYCVNRXQKDFFPISJJCV557CDZEIRBEE4NCV4KHPQ44HGF)
-  assert.deepEqual(spec.structs.get("PoolConfig"), [
-    { name: "bstop_rate", type: "u32" },
-    { name: "max_positions", type: "u32" },
-    { name: "min_collateral", type: "i128" },
-    { name: "oracle", type: "address" },
-    { name: "status", type: "u32" },
-  ]);
-  assert.deepEqual(spec.structs.get("Positions"), [
-    { name: "collateral", type: "Map<u32,i128>" },
-    { name: "liabilities", type: "Map<u32,i128>" },
-    { name: "supply", type: "Map<u32,i128>" },
-  ]);
-  assert.deepEqual(spec.structs.get("Request"), [
-    { name: "address", type: "address" },
-    { name: "amount", type: "i128" },
-    { name: "request_type", type: "u32" },
-  ]);
-  assert.deepEqual(spec.structs.get("Reserve"), [
-    { name: "asset", type: "address" },
-    { name: "config", type: "UDT:ReserveConfig" },
-    { name: "data", type: "UDT:ReserveData" },
-    { name: "scalar", type: "i128" },
-  ]);
-  assert.deepEqual(spec.structs.get("ReserveConfig"), [
-    { name: "c_factor", type: "u32" },
-    { name: "decimals", type: "u32" },
-    { name: "enabled", type: "bool" },
-    { name: "index", type: "u32" },
-    { name: "l_factor", type: "u32" },
-    { name: "max_util", type: "u32" },
-    { name: "r_base", type: "u32" },
-    { name: "r_one", type: "u32" },
-    { name: "r_three", type: "u32" },
-    { name: "r_two", type: "u32" },
-    { name: "reactivity", type: "u32" },
-    { name: "supply_cap", type: "i128" },
-    { name: "util", type: "u32" },
-  ]);
-  assert.deepEqual(spec.structs.get("ReserveData"), [
-    { name: "b_rate", type: "i128" },
-    { name: "b_supply", type: "i128" },
-    { name: "backstop_credit", type: "i128" },
-    { name: "d_rate", type: "i128" },
-    { name: "d_supply", type: "i128" },
-    { name: "ir_mod", type: "i128" },
-    { name: "last_time", type: "u64" },
-  ]);
-  assert.deepEqual(spec.structs.get("FlashLoan"), [
-    { name: "amount", type: "i128" },
-    { name: "asset", type: "address" },
-    { name: "contract", type: "address" },
-  ]);
+  // Every function called by KyroosProtector / BlendPoolClient must match real CCEBVD... Blend pool bit-for-bit
+  for (const fnName of ["get_config", "get_reserve_list", "get_reserve", "get_positions", "submit", "flash_loan"]) {
+    assert.ok(realSpec.functions.has(fnName), `Real CCEBVD spec missing ${fnName}`);
+    assert.deepEqual(
+      demoSpec.functions.get(fnName),
+      realSpec.functions.get(fnName),
+      `Function signature mismatch for ${fnName} vs real CCEBVD Blend pool`,
+    );
+  }
+
+  // Every UDT struct exchanged between KyroosProtector and Blend pool must match real CCEBVD... bit-for-bit
+  for (const udtName of ["PoolConfig", "Positions", "Request", "Reserve", "ReserveConfig", "ReserveData", "FlashLoan"]) {
+    assert.ok(realSpec.structs.has(udtName), `Real CCEBVD spec missing UDT ${udtName}`);
+    assert.deepEqual(
+      demoSpec.structs.get(udtName),
+      realSpec.structs.get(udtName),
+      `UDT struct mismatch for ${udtName} vs real CCEBVD Blend pool`,
+    );
+  }
 });

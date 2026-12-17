@@ -75,20 +75,28 @@ function parseSep40Read(
   }
 }
 
-export async function fetchLiveTestnetOraclePrices(rpcUrl: string): Promise<LiveOracleRead> {
+export async function fetchLiveTestnetOraclePrices(rpcUrl: string, demoMode = false): Promise<LiveOracleRead> {
   const server = new rpc.Server(rpcUrl);
-  const redstoneSep40Id = networks.testnet.kyroos.redstoneSep40Adapter;
-  const reflectorId = networks.testnet.oracles.reflectorExternalCexDex;
+  const primaryId =
+    demoMode && networks.testnet.kyroos.demoOracleA
+      ? networks.testnet.kyroos.demoOracleA
+      : networks.testnet.oracles.reflectorExternalCexDex;
+  const secondaryId =
+    demoMode && networks.testnet.kyroos.demoOracleB
+      ? networks.testnet.kyroos.demoOracleB
+      : networks.testnet.kyroos.redstoneSep40Adapter;
   const xlmSac = networks.testnet.tokens.xlmSac;
-  const blendUsdc = networks.testnet.tokens.blendUsdc;
+  const debtTokenId = demoMode && networks.testnet.tokens.kusdc ? networks.testnet.tokens.kusdc : networks.testnet.tokens.blendUsdc;
+  const primaryXlmArg = demoMode ? encodeStellarAsset(xlmSac) : encodeOtherAsset("XLM");
+  const primaryUsdcArg = demoMode ? encodeStellarAsset(debtTokenId) : encodeOtherAsset("USDC");
 
   const [rsDecRaw, refDecRaw, rsXlmRaw, rsUsdcRaw, refXlmRaw, refUsdcRaw] = await Promise.all([
-    simulateRead(server, redstoneSep40Id, "decimals", []).catch(() => null),
-    simulateRead(server, reflectorId, "decimals", []).catch(() => null),
-    simulateRead(server, redstoneSep40Id, "lastprice", [encodeStellarAsset(xlmSac)]).catch(() => null),
-    simulateRead(server, redstoneSep40Id, "lastprice", [encodeStellarAsset(blendUsdc)]).catch(() => null),
-    simulateRead(server, reflectorId, "lastprice", [encodeOtherAsset("XLM")]).catch(() => null),
-    simulateRead(server, reflectorId, "lastprice", [encodeOtherAsset("USDC")]).catch(() => null),
+    simulateRead(server, secondaryId, "decimals", []).catch(() => null),
+    simulateRead(server, primaryId, "decimals", []).catch(() => null),
+    simulateRead(server, secondaryId, "lastprice", [encodeStellarAsset(xlmSac)]).catch(() => null),
+    simulateRead(server, secondaryId, "lastprice", [encodeStellarAsset(debtTokenId)]).catch(() => null),
+    simulateRead(server, primaryId, "lastprice", [primaryXlmArg]).catch(() => null),
+    simulateRead(server, primaryId, "lastprice", [primaryUsdcArg]).catch(() => null),
   ]);
 
   const rsDecimals = rsDecRaw !== null ? Number(rsDecRaw) : null;

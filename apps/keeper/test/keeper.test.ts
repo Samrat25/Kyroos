@@ -6,7 +6,11 @@ import { KeeperFeedServer } from "../src/server.ts";
 import { scValToNative, xdr, Keypair } from "@stellar/stellar-sdk";
 import { discoverInstalledSmartAccounts } from "../src/executor.ts";
 import { TelegramAlerter } from "../src/alerts.ts";
-import { runContractTtlJob } from "../src/ttlJob.ts";
+import {
+  buildContractDataLedgerKey,
+  collectConfiguredPersistentTargets,
+  runContractTtlJob,
+} from "../src/ttlJob.ts";
 import {
   buildDeterministicActionId,
   computeStaggeredTrigger7,
@@ -355,4 +359,47 @@ test("TelegramAlerter sends alerts with deduplication and TTL job computes dry-r
   assert.equal(ttlRes[0]?.action, "DRY_RUN_WOULD_EXTEND");
   assert.equal(ttlRes[0]?.needsExtend, true);
   assert.equal(ttlRes[1]?.action, "OK");
+
+  // Persistent entries test: Reserve, Balance, AccountParams, RuleBound, Runtime, AccountRule
+  const sampleSa = "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD2KM";
+  const persistentTargets = collectConfiguredPersistentTargets([
+    { smartAccount: sampleSa, ruleId: 2 },
+  ]);
+  assert.ok(persistentTargets.some((t) => t.keyTag === "Reserve(XLM)" && t.storageKind === "persistent"));
+  assert.ok(persistentTargets.some((t) => t.keyTag?.startsWith("AccountParams(") && t.storageKind === "persistent"));
+  assert.ok(persistentTargets.some((t) => t.keyTag?.startsWith("RuleBound(") && t.storageKind === "persistent"));
+  assert.ok(persistentTargets.some((t) => t.keyTag?.startsWith("AccountRule(") && t.storageKind === "persistent"));
+  assert.ok(persistentTargets.some((t) => t.keyTag?.startsWith("Positions(") && t.storageKind === "persistent"));
+
+  // Verify XDR LedgerKey builds for persistent entries
+  const firstKey = buildContractDataLedgerKey(
+    persistentTargets[0]!.contractId,
+    "persistent",
+    persistentTargets[0]!.persistentKey,
+  );
+  assert.equal(firstKey.switch().name, "contractData");
+
+  const extendedTags: string[] = [];
+  const persRes = await runContractTtlJob({
+    rpcUrl: "https://mock.rpc",
+    latestLedger: 1_000_000,
+    keeperKeypair: Keypair.random(),
+    dryRun: false,
+    thresholdLedgers: 100_000,
+    extendToLedgers: 518_400,
+    contracts: persistentTargets.slice(0, 3),
+    rpcAdapter: {
+      getInstanceTtl: async () => null,
+      getPersistentTtl: async (_id, _k, tag) => (tag === "Reserve(XLM)" ? 1_020_000 : 1_500_000),
+      extendTtl: async (_id, _ext, kind, tag) => {
+        extendedTags.push(`${kind}:${tag}`);
+        return "tx_pers_extended";
+      },
+    },
+  });
+  assert.equal(persRes[0]?.storageKind, "persistent");
+  assert.equal(persRes[0]?.action, "EXTENDED");
+  assert.equal(persRes[0]?.txHash, "tx_pers_extended");
+  assert.deepEqual(extendedTags, ["persistent:Reserve(XLM)"]);
+  assert.equal(persRes[1]?.action, "OK");
 });

@@ -44,6 +44,15 @@ export function loadKeeperKeypair(): Keypair | null {
   }
 }
 
+export interface ProtectSorobanResources {
+  cpuInstructions: number;
+  readEntries: number;
+  writeEntries: number;
+  readBytes: number;
+  writeBytes: number;
+  minResourceFee: string;
+}
+
 export interface ProtectExecutionResult {
   simulated: boolean;
   executed: boolean;
@@ -51,6 +60,7 @@ export interface ProtectExecutionResult {
   ledger?: number;
   error?: string;
   result?: unknown;
+  resources?: ProtectSorobanResources;
 }
 
 /**
@@ -66,8 +76,26 @@ export async function simulateAndExecuteProtect(opts: {
   maxRounds?: number;
   estCostBps?: bigint;
   dryRun?: boolean;
+  demoTrack?: boolean;
+  protectorContractId?: string;
+  poolContractId?: string;
+  swapAdapterContractId?: string;
+  debtTokenContractId?: string;
 }): Promise<ProtectExecutionResult> {
   const cfg = getTestnetConfig();
+  const useDemo = opts.demoTrack ?? false;
+  const protectorId =
+    opts.protectorContractId ??
+    (useDemo && cfg.kyroos.demoKyroosProtector ? cfg.kyroos.demoKyroosProtector : cfg.kyroos.kyroosProtector);
+  const poolId =
+    opts.poolContractId ?? (useDemo && cfg.kyroos.demoPool ? cfg.kyroos.demoPool : cfg.blendV2.pool);
+  const swapAdapterId =
+    opts.swapAdapterContractId ??
+    (useDemo && cfg.kyroos.demoSwapAdapter ? cfg.kyroos.demoSwapAdapter : cfg.kyroos.swapAdapter);
+  const debtTokenId =
+    opts.debtTokenContractId ??
+    (useDemo && cfg.tokens.kusdc ? cfg.tokens.kusdc : cfg.tokens.blendUsdc);
+
   const server = new rpc.Server(opts.rpcUrl);
   const actionBytes = new Uint8Array(
     createHash("sha256").update(opts.actionIdHex).digest(),
@@ -86,7 +114,7 @@ export async function simulateAndExecuteProtect(opts: {
     const sourceAcc = opts.keeperKeypair
       ? await server.getAccount(sourcePub)
       : new Account(SIM_NULL_ACCOUNT, "0");
-    const op = new Contract(cfg.kyroos.kyroosProtector).call(
+    const op = new Contract(protectorId).call(
       "protect",
       Address.fromString(opts.smartAccount).toScVal(),
       protectArg,
@@ -113,7 +141,7 @@ export async function simulateAndExecuteProtect(opts: {
     const fn = inv.function();
     if (fn.switch().name === "sorobanAuthorizedFunctionTypeContractFn") {
       const cf = fn.contractFn();
-      if (Address.fromScAddress(cf.contractAddress()).toString() === cfg.blendV2.pool && cf.functionName().toString() === "submit") {
+      if (Address.fromScAddress(cf.contractAddress()).toString() === poolId && cf.functionName().toString() === "submit") {
         const reqs = scValToNative(cf.args()[3]!) as Array<{ request_type: number; amount: bigint | number | string }>;
         for (const r of reqs) {
           if (r.request_type === 5 && stage1Hint7 === 0n) stage1Hint7 = BigInt(r.amount);
@@ -137,11 +165,11 @@ export async function simulateAndExecuteProtect(opts: {
   }
 
   const ruleByContract = new Map<string, number>([
-    [cfg.kyroos.kyroosProtector, opts.contextRuleId],
-    [cfg.blendV2.pool, opts.contextRuleId + 1],
-    [cfg.kyroos.swapAdapter, opts.contextRuleId + 2],
+    [protectorId, opts.contextRuleId],
+    [poolId, opts.contextRuleId + 1],
+    [swapAdapterId, opts.contextRuleId + 2],
     [cfg.tokens.xlmSac, opts.contextRuleId + 3],
-    [cfg.tokens.blendUsdc, opts.contextRuleId + 4],
+    [debtTokenId, opts.contextRuleId + 4],
   ]);
 
   // Zero-signer CallContract auth entry injection for smart_account sub-invocations
@@ -204,9 +232,21 @@ export async function simulateAndExecuteProtect(opts: {
     return { simulated: false, executed: false, error: errText };
   }
 
+  const simTxData = finalSim.transactionData.build();
+  const simRes = simTxData.resources();
+  const simFoot = simRes.footprint();
+  const resources: ProtectSorobanResources = {
+    cpuInstructions: simRes.instructions(),
+    readEntries: simFoot.readOnly().length,
+    writeEntries: simFoot.readWrite().length,
+    readBytes: simRes.diskReadBytes(),
+    writeBytes: simRes.writeBytes(),
+    minResourceFee: finalSim.minResourceFee ?? "0",
+  };
+
   const retval = finalSim.result?.retval ? scValToNative(finalSim.result.retval) : undefined;
   if (opts.dryRun || !opts.keeperKeypair) {
-    return { simulated: true, executed: false, result: retval };
+    return { simulated: true, executed: false, result: retval, resources };
   }
 
   const prepared = await server.prepareTransaction(txWithAuth);
@@ -218,6 +258,7 @@ export async function simulateAndExecuteProtect(opts: {
     txHash: res.hash,
     ledger: res.ledger,
     result: res.returnValue ?? retval,
+    resources,
   };
 }
 

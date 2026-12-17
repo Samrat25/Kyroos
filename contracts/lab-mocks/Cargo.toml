@@ -21,3 +21,6 @@ dual-oracle-guard = { path = "../dual-oracle-guard" }
 redstone-sep40-adapter = { path = "../redstone-sep40-adapter" }
 swap-adapter = { path = "../swap-adapter" }
 kyroos-protector = { path = "../kyroos-protector" }
+kyroos-demo-oracle = { path = "../kyroos-demo-oracle" }
+kusdc-token = { path = "../kusdc-token" }
+kyroos-demo-pool = { path = "../kyroos-demo-pool" }
