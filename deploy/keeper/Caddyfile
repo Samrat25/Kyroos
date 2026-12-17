@@ -1,0 +1,17 @@
+{
+	# Public TLS terminator for the keeper. Set KEEPER_DOMAIN in .env.production.
+}
+
+{$KEEPER_DOMAIN:localhost} {
+	encode gzip
+
+	# SSE (/api/stream) must not be buffered.
+	reverse_proxy keeper:8787 {
+		flush_interval -1
+	}
+
+	log {
+		output stdout
+		format console
+	}
+}
