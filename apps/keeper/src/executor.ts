@@ -100,6 +100,8 @@ export async function simulateAndExecuteProtect(opts: {
   const actionBytes = new Uint8Array(
     createHash("sha256").update(opts.actionIdHex).digest(),
   );
+  // Compute one deterministic swap deadline up front so sim1, sim2, and execution share identical args
+  const swapDeadline = BigInt(Math.floor(Date.now() / 1000) + 300);
 
   const sourcePub = opts.keeperKeypair?.publicKey() ?? SIM_NULL_ACCOUNT;
   const buildProtectTx = async (stage1Hint7: bigint, stage2SellHint7: bigint) => {
@@ -110,6 +112,7 @@ export async function simulateAndExecuteProtect(opts: {
       estCostBps: opts.estCostBps ?? 50n,
       stage1Hint7,
       stage2SellHint7,
+      swapDeadline,
     });
     const sourceAcc = opts.keeperKeypair
       ? await server.getAccount(sourcePub)

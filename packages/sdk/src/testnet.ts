@@ -117,6 +117,7 @@ export interface ProtectParamsInput {
   estCostBps: bigint;
   stage1Hint7?: bigint;
   stage2SellHint7?: bigint;
+  swapDeadline?: bigint;
 }
 
 export interface BlendRequestInput {
@@ -193,6 +194,7 @@ export function encodeProtectParams(p: ProtectParamsInput): xdr.ScVal {
   if (p.actionId32.length !== 32) {
     throw new Error("actionId32 must be 32 bytes");
   }
+  const swapDeadline = p.swapDeadline ?? BigInt(Math.floor(Date.now() / 1000) + 300);
   return sortedScvMap([
     { key: xdr.ScVal.scvSymbol("action_id"), val: xdr.ScVal.scvBytes(p.actionId32) },
     { key: xdr.ScVal.scvSymbol("context_rule_id"), val: xdr.ScVal.scvU32(p.contextRuleId) },
@@ -200,6 +202,7 @@ export function encodeProtectParams(p: ProtectParamsInput): xdr.ScVal {
     { key: xdr.ScVal.scvSymbol("max_rounds"), val: xdr.ScVal.scvU32(p.maxRounds) },
     { key: xdr.ScVal.scvSymbol("stage1_hint_7"), val: nativeToScVal(p.stage1Hint7 ?? 0n, { type: "i128" }) },
     { key: xdr.ScVal.scvSymbol("stage2_sell_hint_7"), val: nativeToScVal(p.stage2SellHint7 ?? 0n, { type: "i128" }) },
+    { key: xdr.ScVal.scvSymbol("swap_deadline"), val: xdr.ScVal.scvU64(xdr.Uint64.fromString(swapDeadline.toString())) },
   ]);
 }
 

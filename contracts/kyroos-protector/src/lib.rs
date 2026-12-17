@@ -27,7 +27,12 @@ pub enum ProtectorError {
     DuplicateActionId = 1207,
     NotInitialized = 1208,
     RuleNotBound = 1209,
+    SwapDeadlineExpired = 1210,
+    SwapDeadlineTooFar = 1211,
 }
+
+/// Maximum allowed keeper-supplied swap deadline horizon (10 minutes ahead of ledger timestamp).
+pub const MAX_SWAP_DEADLINE_WINDOW_SECS: u64 = 600;
 
 #[contracttype]
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -82,6 +87,7 @@ pub struct ProtectParams {
     pub est_cost_bps: i128,
     pub stage1_hint_7: i128,
     pub stage2_sell_hint_7: i128,
+    pub swap_deadline: u64,
 }
 
 #[contracttype]
@@ -343,6 +349,16 @@ impl KyroosProtector {
             return Err(ProtectorError::RuleNotBound);
         }
 
+        // Enforce keeper-provided swap_deadline on-chain because zero-signer CallContract auth
+        // lets any permissionless submitter pick signature_expiration_ledger without user signing.
+        let now_secs = e.ledger().timestamp();
+        if params.swap_deadline < now_secs {
+            return Err(ProtectorError::SwapDeadlineExpired);
+        }
+        if params.swap_deadline > now_secs.saturating_add(MAX_SWAP_DEADLINE_WINDOW_SECS) {
+            return Err(ProtectorError::SwapDeadlineTooFar);
+        }
+
         let action_key = ProtectorKey::UsedAction(smart_account.clone(), params.action_id.clone());
         if e.storage().persistent().has(&action_key) {
             return Err(ProtectorError::DuplicateActionId);
@@ -558,17 +574,13 @@ impl KyroosProtector {
             let _after_w =
                 pool_client.submit(&smart_account, &smart_account, &smart_account, &w_reqs);
 
-            // Deterministic swap deadline prevents timestamp drift between Soroban auth simulation
-            // and ledger inclusion from altering swap_exact_in args (tx TTL is bounded by ledger expiry).
-            const DETERMINISTIC_SWAP_DEADLINE: u64 = 4_102_444_800;
-            let deadline: u64 = DETERMINISTIC_SWAP_DEADLINE;
             let swap_res = swap_client.try_swap_exact_in(
                 &smart_account,
                 &cfg.collateral_asset,
                 &cfg.debt_asset,
                 &bounded_sell,
                 &min_out,
-                &deadline,
+                &params.swap_deadline,
             );
 
             let swapped_out = match swap_res {
@@ -953,6 +965,7 @@ mod tests {
             est_cost_bps: 50,
             stage1_hint_7: 0,
             stage2_sell_hint_7: 0,
+            swap_deadline: e.ledger().timestamp() + 300,
         };
         let client = KyroosProtectorClient::new(&e, &prot_addr);
 
@@ -1006,6 +1019,7 @@ mod tests {
             est_cost_bps: 50,
             stage1_hint_7: 0,
             stage2_sell_hint_7: 0,
+            swap_deadline: e.ledger().timestamp() + 300,
         };
         let client = KyroosProtectorClient::new(&e, &prot_addr);
 
@@ -1066,9 +1080,85 @@ mod tests {
             est_cost_bps: 50,
             stage1_hint_7: 0,
             stage2_sell_hint_7: 0,
+            swap_deadline: e.ledger().timestamp() + 300,
         };
         set_protect_auth(&e, &sa, &prot_addr, &p, 1);
         let res = KyroosProtectorClient::new(&e, &prot_addr).try_protect(&sa, &p);
         assert_eq!(res, Err(Ok(ProtectorError::UnsupportedAsset)));
+    }
+
+    #[test]
+    fn protect_enforces_swap_deadline_expired_too_far_and_valid() {
+        use soroban_sdk::testutils::Ledger as _;
+
+        let e = Env::default();
+        e.ledger().with_mut(|l| {
+            l.sequence_number = 1000;
+            l.timestamp = 1_750_000_000;
+        });
+        let sa = e.register(TestAuthAccount, ());
+        let policy = Address::generate(&e);
+        let oracle = Address::generate(&e);
+        let prot_addr = e.register(KyroosProtector, (policy, oracle));
+        e.as_contract(&prot_addr, || {
+            e.storage()
+                .persistent()
+                .set(&ProtectorKey::AccountRule(sa.clone()), &4u32);
+        });
+        let client = KyroosProtectorClient::new(&e, &prot_addr);
+
+        // 1. Expired deadline (< now) -> SwapDeadlineExpired (#1210)
+        let expired = ProtectParams {
+            action_id: BytesN::from_array(&e, &[11u8; 32]),
+            context_rule_id: 4,
+            max_rounds: 3,
+            est_cost_bps: 50,
+            stage1_hint_7: 0,
+            stage2_sell_hint_7: 0,
+            swap_deadline: 1_749_999_999,
+        };
+        set_protect_auth(&e, &sa, &prot_addr, &expired, 1);
+        assert_eq!(
+            client.try_protect(&sa, &expired),
+            Err(Ok(ProtectorError::SwapDeadlineExpired))
+        );
+
+        // 2. Too far ahead (> now + 600s) -> SwapDeadlineTooFar (#1211)
+        let too_far = ProtectParams {
+            action_id: BytesN::from_array(&e, &[12u8; 32]),
+            context_rule_id: 4,
+            max_rounds: 3,
+            est_cost_bps: 50,
+            stage1_hint_7: 0,
+            stage2_sell_hint_7: 0,
+            swap_deadline: 1_750_000_601,
+        };
+        set_protect_auth(&e, &sa, &prot_addr, &too_far, 2);
+        assert_eq!(
+            client.try_protect(&sa, &too_far),
+            Err(Ok(ProtectorError::SwapDeadlineTooFar))
+        );
+
+        // 3. Valid deadline (now + 300s) clears deadline guard cleanly (reaches UsedAction check)
+        e.as_contract(&prot_addr, || {
+            e.storage().persistent().set(
+                &ProtectorKey::UsedAction(sa.clone(), BytesN::from_array(&e, &[13u8; 32])),
+                &true,
+            );
+        });
+        let valid = ProtectParams {
+            action_id: BytesN::from_array(&e, &[13u8; 32]),
+            context_rule_id: 4,
+            max_rounds: 3,
+            est_cost_bps: 50,
+            stage1_hint_7: 0,
+            stage2_sell_hint_7: 0,
+            swap_deadline: 1_750_000_300,
+        };
+        set_protect_auth(&e, &sa, &prot_addr, &valid, 3);
+        assert_eq!(
+            client.try_protect(&sa, &valid),
+            Err(Ok(ProtectorError::DuplicateActionId))
+        );
     }
 }

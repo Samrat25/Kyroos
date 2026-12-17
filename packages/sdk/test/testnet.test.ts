@@ -62,8 +62,9 @@ test("encodeProtectParams, encodeBlendRequests, and encodeAuthPayloadV08 seriali
     contextRuleId: 1,
     maxRounds: 5,
     estCostBps: 50n,
+    swapDeadline: 1_750_000_300n,
   });
-  assert.equal(p.map().length, 6);
+  assert.equal(p.map().length, 7);
 
   const reqs = encodeBlendRequests([
     { address: getTestnetConfig().tokens.xlmSac, amount7: 10_000_000_000n, requestType: 2 },

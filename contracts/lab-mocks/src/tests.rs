@@ -349,6 +349,7 @@ fn real_auth_stage1_reserve_first_zero_signer_policy_succeeds() {
         est_cost_bps: 50,
         stage1_hint_7: 0,
         stage2_sell_hint_7: 0,
+        swap_deadline: e.ledger().timestamp() + 300,
     };
 
     // Build expected auth tree for Stage 1 Reserve-First Repay:
@@ -461,6 +462,7 @@ fn regression_blend_on_ice_status3_mode_b_succeeds_while_flash_loan_reverts() {
             est_cost_bps: 50,
             stage1_hint_7: 0,
             stage2_sell_hint_7: 0,
+            swap_deadline: e.ledger().timestamp() + 300,
         },
     );
     assert!(res.stage1_repaid == 10_000_000_000);
@@ -629,6 +631,7 @@ fn regression_duplicate_action_id_and_cooldown_blocked() {
             est_cost_bps: 50,
             stage1_hint_7: 0,
             stage2_sell_hint_7: 0,
+            swap_deadline: e.ledger().timestamp() + 300,
         },
     );
 
@@ -642,6 +645,7 @@ fn regression_duplicate_action_id_and_cooldown_blocked() {
             est_cost_bps: 50,
             stage1_hint_7: 0,
             stage2_sell_hint_7: 0,
+            swap_deadline: e.ledger().timestamp() + 300,
         },
     );
     assert!(dup.is_err());
@@ -656,6 +660,7 @@ fn regression_duplicate_action_id_and_cooldown_blocked() {
             est_cost_bps: 50,
             stage1_hint_7: 0,
             stage2_sell_hint_7: 0,
+            swap_deadline: e.ledger().timestamp() + 300,
         },
     );
     assert!(cool.is_err());
@@ -981,6 +986,7 @@ fn k02_thin_pool_refusal_keeps_balances_and_persists_event() {
             est_cost_bps: 50,
             stage1_hint_7: 0,
             stage2_sell_hint_7: 0,
+            swap_deadline: e.ledger().timestamp() + 300,
         },
     );
     let protect_events = e.events().all();
@@ -1040,6 +1046,7 @@ fn k02_forced_round2_swap_failure_rolls_back_withdrawn_collateral() {
             est_cost_bps: 50,
             stage1_hint_7: 0,
             stage2_sell_hint_7: 0,
+            swap_deadline: e.ledger().timestamp() + 300,
         },
     );
     let protect_events = e.events().all();
@@ -1133,7 +1140,7 @@ fn real_auth_stage2_mode_b_swap_and_repay_zero_signer_policy_succeeds() {
     e.set_auths(&[]);
     let sell_amt: i128 = 120_000_000_000;
     let min_out: i128 = 16_228_800_000;
-    let deadline: u64 = 4_102_444_800;
+    let deadline: u64 = e.ledger().timestamp() + 300;
     let amt_in_fee = sell_amt * 9_970;
     let repay_amt: i128 =
         (amt_in_fee * 138_000_000_000_000) / (1_000_000_000_000_000 * 10_000 + amt_in_fee);
@@ -1145,6 +1152,7 @@ fn real_auth_stage2_mode_b_swap_and_repay_zero_signer_policy_succeeds() {
         est_cost_bps: 50,
         stage1_hint_7: 0,
         stage2_sell_hint_7: sell_amt,
+        swap_deadline: deadline,
     };
 
     let mut w_reqs = Vec::new(e);
@@ -1319,6 +1327,7 @@ fn security_ttl_extended_for_params_rule_and_protector_after_protect() {
             est_cost_bps: 50,
             stage1_hint_7: 0,
             stage2_sell_hint_7: 0,
+            swap_deadline: e.ledger().timestamp() + 300,
         },
     );
 
@@ -1386,6 +1395,7 @@ fn measure_protect_soroban_cpu_memory_and_footprint() {
             est_cost_bps: 50,
             stage1_hint_7: 0,
             stage2_sell_hint_7: 0,
+            swap_deadline: f1.e.ledger().timestamp() + 300,
         },
     );
     let cpu_stage1 = f1.e.cost_estimate().budget().cpu_instruction_cost() - cpu_before_1;
@@ -1419,6 +1429,7 @@ fn measure_protect_soroban_cpu_memory_and_footprint() {
             est_cost_bps: 50,
             stage1_hint_7: 0,
             stage2_sell_hint_7: 0,
+            swap_deadline: f2.e.ledger().timestamp() + 300,
         },
     );
     let cpu_stage2 = f2.e.cost_estimate().budget().cpu_instruction_cost() - cpu_before_2;
@@ -1649,6 +1660,7 @@ fn protect_stage1_and_stage2_against_kyroos_demo_pool_succeeds() {
             est_cost_bps: 50,
             stage1_hint_7: 0,
             stage2_sell_hint_7: 0,
+            swap_deadline: e.ledger().timestamp() + 300,
         },
     );
     let cpu_delta = e.cost_estimate().budget().cpu_instruction_cost() - cpu_before;
@@ -1672,4 +1684,54 @@ fn protect_stage1_and_stage2_against_kyroos_demo_pool_succeeds() {
         1_600_000_000_000 - res.stage2_swapped_col
     );
     assert!(final_pos.liabilities.get(1).unwrap() < 140_000_000_000);
+}
+
+#[test]
+fn real_auth_zero_signer_distant_expiration_ledger_accepted_by_sa_while_swap_deadline_enforced() {
+    use kyroos_protector::ProtectorError;
+
+    let f = setup_fixture();
+    let e = &f.e;
+    e.set_auths(&[]);
+
+    let now = e.ledger().timestamp();
+    let aid_far = BytesN::from_array(e, &[77u8; 32]);
+    let p_too_far = ProtectParams {
+        action_id: aid_far,
+        context_rule_id: f.rule_protector,
+        max_rounds: 3,
+        est_cost_bps: 50,
+        stage1_hint_7: 0,
+        stage2_sell_hint_7: 0,
+        swap_deadline: now + 900, // > MAX_SWAP_DEADLINE_WINDOW_SECS (600)
+    };
+    let inv = fn_inv(
+        &f.protector,
+        "protect",
+        std::vec![to_scval(e, &f.smart_account), to_scval(e, &p_too_far)],
+        std::vec![],
+    );
+    let payload = AuthPayload {
+        signers: Map::new(e), // ZERO signers: caller chooses signature_expiration_ledger freely
+        context_rule_ids: Vec::from_array(e, [f.rule_protector]),
+    };
+    // Prove SmartAccount zero-signer auth accepts an arbitrary distant signature_expiration_ledger
+    // (+500_000 ledgers / ~29 days within Soroban max_live_until_ledger), so protect() must enforce
+    // params.swap_deadline on-chain instead.
+    let distant_exp = e.ledger().sequence() + 500_000;
+    let auth_entry = SorobanAuthorizationEntry {
+        credentials: SorobanCredentials::Address(SorobanAddressCredentials {
+            address: (&f.smart_account).into(),
+            nonce: 9001,
+            signature_expiration_ledger: distant_exp,
+            signature: to_scval(e, payload),
+        }),
+        root_invocation: inv,
+    };
+    e.set_auths(&[auth_entry]);
+    let client = KyroosProtectorClient::new(e, &f.protector);
+    assert_eq!(
+        client.try_protect(&f.smart_account, &p_too_far),
+        Err(Ok(ProtectorError::SwapDeadlineTooFar))
+    );
 }
