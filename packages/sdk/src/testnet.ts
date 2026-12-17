@@ -22,6 +22,7 @@ import {
   SCALAR_7,
   checkOracleBand,
   computeHealthFactor7,
+  downscalePrice14To,
   mulDivCeil,
   mulDivFloor,
   normalizePrice,
@@ -77,6 +78,7 @@ export interface TestnetConfig {
     kyroosPolicy: string;
     kyroosProtector: string;
     keeperPublicKey: string;
+    demoOracle?: string;
   };
 }
 
@@ -594,11 +596,11 @@ export async function fetchLiveTestnetSnapshot(
     ]).catch((e: Error) => e),
     simulateRead(server, cfg.oracles.reflectorExternalCexDex, "decimals", []).catch(() => null),
     simulateRead(server, cfg.kyroos.redstoneSep40Adapter, "decimals", []).catch(() => null),
-    simulateRead(server, cfg.blendV2.mockOracle, "decimals", []).catch(() => null),
-    simulateRead(server, cfg.blendV2.mockOracle, "lastprice", [
+    simulateRead(server, cfg.kyroos.demoOracle || cfg.blendV2.mockOracle, "decimals", []).catch(() => null),
+    simulateRead(server, cfg.kyroos.demoOracle || cfg.blendV2.mockOracle, "lastprice", [
       encodeSep40StellarAsset(cfg.tokens.xlmSac),
     ]).catch(() => null),
-    simulateRead(server, cfg.blendV2.mockOracle, "lastprice", [
+    simulateRead(server, cfg.kyroos.demoOracle || cfg.blendV2.mockOracle, "lastprice", [
       encodeSep40StellarAsset(cfg.tokens.blendUsdc),
     ]).catch(() => null),
     simulateRead(server, cfg.blendV2.pool, "get_reserve", [
@@ -782,84 +784,101 @@ export async function fetchLiveTestnetSnapshot(
   };
 }
 
-export async function syncTestnetBlendMockOracle(input: {
-  signerKeypair: Keypair;
-  xlmPrice14: bigint;
-  usdcPrice14: bigint;
-  rpcUrlOverride?: string;
-}): Promise<{ txHash: string; updatedCount: number }> {
+/**
+ * Syncs Kyroos's own Testnet demo oracle (`contracts/kyroos-demo-oracle`) to DualOracleGuard
+ * `validate_price` (`p_min_14`, downscaled 14 -> targetDecimals via `downscalePrice14To`).
+ * Fails closed: if DualOracleGuard returns an error, no price write transaction is sent.
+ * Refuses to write to the shared Blend mockOracle (`CAZOKR...`).
+ */
+export async function syncTestnetDemoOracle(
+  input: {
+    signerKeypair: Keypair;
+    demoOracleId?: string;
+    rpcUrlOverride?: string;
+  },
+  deps?: {
+    readGuardValidate?: (assetId: string) => Promise<{ p_min_14?: bigint | string | number } | null>;
+    readDecimals?: (oracleId: string) => Promise<number>;
+    submitSetPrices?: (oracleId: string, xlm7: bigint, usdc7: bigint) => Promise<string>;
+  },
+): Promise<{ txHash: string; xlmPrice7: bigint; usdcPrice7: bigint }> {
   const cfg = getTestnetConfig();
+  const demoOracleId = input.demoOracleId ?? cfg.kyroos.demoOracle;
+  if (!demoOracleId) {
+    throw new Error("Missing Testnet demo oracle contract ID (kyroos.demoOracle)");
+  }
+  if (demoOracleId === cfg.blendV2.mockOracle) {
+    throw new Error(`Refusing to write to shared Blend mockOracle (${cfg.blendV2.mockOracle})`);
+  }
+
   const rpcUrl = input.rpcUrlOverride ?? cfg.sorobanRpc;
-  const server = new rpc.Server(rpcUrl);
+  const server = deps?.readGuardValidate && deps?.readDecimals && deps?.submitSetPrices ? null : new rpc.Server(rpcUrl);
 
-  const [decRaw, assetsRaw] = await Promise.all([
-    simulateRead(server, cfg.blendV2.mockOracle, "decimals", []),
-    simulateRead(server, cfg.blendV2.mockOracle, "assets", []),
+  const readValidate =
+    deps?.readGuardValidate ??
+    (async (assetId: string) =>
+      (await simulateRead(server!, cfg.kyroos.dualOracleGuard, "validate_price", [
+        encodeSep40StellarAsset(assetId),
+      ])) as { p_min_14?: bigint | string | number } | null);
+
+  const readDecimals =
+    deps?.readDecimals ??
+    (async (oracleId: string) => Number((await simulateRead(server!, oracleId, "decimals", [])) ?? 7));
+
+  // Fail closed: read DualOracleGuard validate_price directly; if either errors, do not write.
+  const [xlmRaw, usdcRaw, targetDecimals] = await Promise.all([
+    readValidate(cfg.tokens.xlmSac),
+    readValidate(cfg.tokens.blendUsdc),
+    readDecimals(demoOracleId),
   ]);
-  const mockDecimals = Number(decRaw ?? 7);
-  const assets = Array.isArray(assetsRaw) ? assetsRaw : [];
-  if (assets.length === 0) {
-    throw new Error("Blend mockOracle returned empty assets list");
+
+  const xlmMin14 = BigInt(xlmRaw?.p_min_14 ?? 0);
+  const usdcMin14 = BigInt(usdcRaw?.p_min_14 ?? 0);
+  if (xlmMin14 <= 0n || usdcMin14 <= 0n) {
+    throw new Error("DualOracleGuard returned non-positive p_min_14; halted demo oracle sync");
   }
 
-  const downscale = (p14: bigint): bigint => {
-    if (mockDecimals === 14) return p14;
-    if (mockDecimals < 14) return p14 / 10n ** BigInt(14 - mockDecimals);
-    return p14 * 10n ** BigInt(mockDecimals - 14);
-  };
+  const xlmPrice7 = downscalePrice14To(xlmMin14, targetDecimals);
+  const usdcPrice7 = downscalePrice14To(usdcMin14, targetDecimals);
 
-  const prices: bigint[] = [];
-  for (const a of assets) {
-    const assetVec = Array.isArray(a) ? a : [];
-    const tag = String(assetVec[0] ?? "");
-    const addr = String(assetVec[1] ?? "");
-    if (tag === "Stellar" && addr === cfg.tokens.xlmSac) {
-      prices.push(downscale(input.xlmPrice14));
-    } else if (tag === "Stellar" && addr === cfg.tokens.blendUsdc) {
-      prices.push(downscale(input.usdcPrice14));
-    } else if (tag === "Stellar" && addr) {
-      const existing = await simulateRead(server, cfg.blendV2.mockOracle, "lastprice", [
-        encodeSep40StellarAsset(addr),
-      ]).catch(() => null);
-      const rawP = BigInt((existing as { price?: bigint | string | number } | null)?.price ?? 0n);
-      prices.push(rawP);
-    } else {
-      prices.push(0n);
-    }
+  if (deps?.submitSetPrices) {
+    const txHash = await deps.submitSetPrices(demoOracleId, xlmPrice7, usdcPrice7);
+    return { txHash, xlmPrice7, usdcPrice7 };
   }
 
-  const contract = new Contract(cfg.blendV2.mockOracle);
-  const account = await server.getAccount(input.signerKeypair.publicKey());
+  const contract = new Contract(demoOracleId);
+  const account = await server!.getAccount(input.signerKeypair.publicKey());
   const built = new TransactionBuilder(account, {
     fee: String(Number(BASE_FEE) * 100),
     networkPassphrase: cfg.networkPassphrase,
   })
     .addOperation(
       contract.call(
-        "set_price_stable",
-        xdr.ScVal.scvVec(prices.map((p) => nativeToScVal(p, { type: "i128" }))),
+        "set_prices",
+        nativeToScVal(xlmPrice7, { type: "i128" }),
+        nativeToScVal(usdcPrice7, { type: "i128" }),
       ),
     )
     .setTimeout(30)
     .build();
-  const prepared = await server.prepareTransaction(built);
+  const prepared = await server!.prepareTransaction(built);
   prepared.sign(input.signerKeypair);
-  const sendRes = await server.sendTransaction(prepared);
+  const sendRes = await server!.sendTransaction(prepared);
   if (sendRes.status === "ERROR") {
-    throw new Error(`mockOracle.set_price_stable rejected: ${sendRes.status}`);
+    throw new Error(`kyroos-demo-oracle.set_prices rejected: ${sendRes.status}`);
   }
   const txHash = sendRes.hash;
   for (let i = 0; i < 15; i += 1) {
-    const polled = await server.getTransaction(txHash);
+    const polled = await server!.getTransaction(txHash);
     if (polled.status === "SUCCESS") {
-      return { txHash, updatedCount: prices.length };
+      return { txHash, xlmPrice7, usdcPrice7 };
     }
     if (polled.status === "FAILED") {
-      throw new Error(`mockOracle.set_price_stable failed: ${txHash}`);
+      throw new Error(`kyroos-demo-oracle.set_prices failed: ${txHash}`);
     }
     await new Promise((r) => setTimeout(r, 1000));
   }
-  return { txHash, updatedCount: prices.length };
+  return { txHash, xlmPrice7, usdcPrice7 };
 }
 
 export async function fundViaFriendbot(address: string): Promise<string> {

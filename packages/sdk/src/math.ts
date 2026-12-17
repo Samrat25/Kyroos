@@ -163,6 +163,23 @@ export function normalizeTimestamp(ts: bigint | number | string): number {
   return value > 10_000_000_000n ? Number(value / 1000n) : Number(value);
 }
 
+/** Downscales a 14-decimal SEP-40 price (e.g. DualOracleGuard `p_min_14`) to `targetDecimals` (default 7). */
+export function downscalePrice14To(p14: bigint | number | string, targetDecimals = 7): bigint {
+  if (!Number.isInteger(targetDecimals) || targetDecimals < 0 || targetDecimals > 14) {
+    throw new RangeError(`downscalePrice14To invalid decimals: ${targetDecimals}`);
+  }
+  const value = BigInt(p14);
+  if (value <= 0n) {
+    throw new RangeError("downscalePrice14To requires positive 14-decimal price");
+  }
+  if (targetDecimals === 14) return value;
+  const scaled = value / 10n ** BigInt(14 - targetDecimals);
+  if (scaled <= 0n) {
+    throw new RangeError("downscalePrice14To scaled to zero");
+  }
+  return scaled;
+}
+
 export function checkOracleBand(pA: bigint, pB: bigint, maxDevBps: bigint): boolean {
   if (pA <= 0n || pB <= 0n || maxDevBps < 0n) return false;
   const diff = pA >= pB ? pA - pB : pB - pA;

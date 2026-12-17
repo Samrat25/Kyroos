@@ -109,6 +109,11 @@ async function getLedgerNowSecs() {
 async function inspectAsset(server, nowSecs, symbol, assetId) {
   console.log(`\n==================== ${symbol} (${assetId}) ====================`);
 
+  const poolOracleId = cfg.kyroos.demoOracle || cfg.blendV2.mockOracle;
+  const poolOracleLabel = cfg.kyroos.demoOracle
+    ? "Testnet demo oracle (Kyroos-controlled)"
+    : "Blend MockOracle (shared)";
+
   const [
     refDec,
     refLastOther,
@@ -136,9 +141,9 @@ async function inspectAsset(server, nowSecs, symbol, assetId) {
     simRead(server, cfg.kyroos.redstoneSep40Adapter, "lastprice", [encodeStellarAsset(assetId)]),
     simRead(server, cfg.kyroos.redstoneSep40Adapter, "prices", [encodeStellarAsset(assetId), nativeToScVal(6, { type: "u32" })]),
     simRead(server, cfg.kyroos.dualOracleGuard, "validate_price", [encodeStellarAsset(assetId)]),
-    simRead(server, cfg.blendV2.mockOracle, "decimals", []),
-    simRead(server, cfg.blendV2.mockOracle, "lastprice", [encodeStellarAsset(assetId)]),
-    simRead(server, cfg.blendV2.mockOracle, "lastprice", [encodeOtherAsset(symbol)]),
+    simRead(server, poolOracleId, "decimals", []),
+    simRead(server, poolOracleId, "lastprice", [encodeStellarAsset(assetId)]),
+    simRead(server, poolOracleId, "lastprice", [encodeOtherAsset(symbol)]),
   ]);
 
   const reflectorDecimals = refDec.ok && refDec.value != null ? Number(refDec.value) : null;
@@ -242,13 +247,18 @@ async function inspectAsset(server, nowSecs, symbol, assetId) {
     const ts = normalizeTimestampSecs(blendRes.timestamp);
     const b14 = blendDecimals !== null ? normalizePrice14(raw, blendDecimals) : null;
     console.log(
-      `[Blend MockOracle lastprice(${blendRes.keyType})] raw=${raw} decimals=${blendDecimals} ts=${ts}s (age=${nowSecs - ts}s) -> 14dec=${b14} (${b14 ? formatUsd14(b14) : "n/a"})`,
+      `[${poolOracleLabel} lastprice(${blendRes.keyType})] raw=${raw} decimals=${blendDecimals} ts=${ts}s (age=${nowSecs - ts}s) -> 14dec=${b14} (${b14 ? formatUsd14(b14) : "n/a"})`,
     );
+    if (b14 && guardValidate.ok && guardValidate.value?.p_min_14) {
+      console.log(
+        `[Spread ${poolOracleLabel} vs DualOracleGuard p_min_14] ${spreadBps(b14, BigInt(guardValidate.value.p_min_14))} bps`,
+      );
+    }
     if (b14 && rsRaw14) {
-      console.log(`[Spread Blend MockOracle vs RedStone] ${spreadBps(b14, rsRaw14)} bps`);
+      console.log(`[Spread ${poolOracleLabel} vs RedStone] ${spreadBps(b14, rsRaw14)} bps`);
     }
   } else {
-    console.log(`[Blend MockOracle] UNAVAILABLE (${blendMockLastStellar.error || "null"})`);
+    console.log(`[${poolOracleLabel}] UNAVAILABLE (${blendMockLastStellar.error || "null"})`);
   }
 }
 
@@ -261,7 +271,10 @@ async function main() {
   console.log(`Reflector CEX/DEX: ${cfg.oracles.reflectorExternalCexDex}`);
   console.log(`RedStone MultiFeed: ${cfg.oracles.redstoneMultiFeedAdapter}`);
   console.log(`RedStone SEP-40 Adapter: ${cfg.kyroos.redstoneSep40Adapter}`);
-  console.log(`Blend MockOracle: ${cfg.blendV2.mockOracle}`);
+  if (cfg.kyroos.demoOracle) {
+    console.log(`Testnet demo oracle (Kyroos-controlled): ${cfg.kyroos.demoOracle}`);
+  }
+  console.log(`Blend MockOracle (shared): ${cfg.blendV2.mockOracle}`);
 
   const server = new rpc.Server(RPC_URL);
   const guardCfg = await simRead(server, cfg.kyroos.dualOracleGuard, "get_config", []);

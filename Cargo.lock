@@ -1125,6 +1125,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "kyroos-demo-oracle"
+version = "0.1.0"
+dependencies = [
+ "kyroos-common",
+ "soroban-sdk",
+]
+
+[[package]]
 name = "kyroos-policy"
 version = "0.1.0"
 dependencies = [

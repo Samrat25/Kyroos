@@ -92,9 +92,23 @@ export function ContractRegistry() {
         id: cfg.blendV2.pool,
         role: "Testnet demo pool",
         tier: "Demo Only",
-        note: "Isolated Blend V2 Testnet demo pool (demo environment only — Kyroos is a protection layer, not a lender).",
+        note: "Isolated Blend V2 Testnet demo pool (demo infrastructure only — Kyroos is a protection layer, not a lender).",
         icon: Landmark,
       },
+      ...(cfg.kyroos.demoOracle
+        ? [
+            {
+              label: "TESTNET DEMO ORACLE",
+              ticker: "DEMO",
+              category: "oracle" as const,
+              id: cfg.kyroos.demoOracle,
+              role: "Testnet demo oracle (Kyroos-controlled)",
+              tier: "Demo Only",
+              note: "Testnet demo oracle (Kyroos-controlled, 7 decimals) synced from DualOracleGuard validate_price when healthy; demo infrastructure, not a product.",
+              icon: Radio,
+            },
+          ]
+        : []),
       {
         label: "REFLECTOR SEP-40",
         ticker: "ORACLE",

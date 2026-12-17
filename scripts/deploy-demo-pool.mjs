@@ -3,7 +3,7 @@ import { randomBytes } from "node:crypto";
 import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createRequire } from "node:module";
-import { fetchLiveTestnetSnapshot, syncTestnetBlendMockOracle } from "../packages/sdk/dist/index.js";
+import { syncTestnetDemoOracle } from "../packages/sdk/dist/index.js";
 
 /**
  * Kyroos Finance — Blend Testnet Demo Pool Setup (DEMO ENVIRONMENT ONLY)
@@ -120,6 +120,8 @@ async function main() {
   const env = loadEnv();
   const deployMode = process.argv.includes("--deploy");
   const syncOnly = process.argv.includes("--sync-only") || !deployMode;
+  const oracleFlagIdx = process.argv.indexOf("--oracle");
+  const oracleArg = oracleFlagIdx >= 0 ? process.argv[oracleFlagIdx + 1] : undefined;
 
   if (!env.DEPLOYER_SECRET) {
     throw new Error("Missing DEPLOYER_SECRET in .env / environment (Testnet demo admin required)");
@@ -130,9 +132,16 @@ async function main() {
   const server = new rpc.Server(rpcUrl);
   const adminKp = Keypair.fromSecret(env.DEPLOYER_SECRET);
   let targetPoolId = t.blendV2.pool;
+  let demoOracleId = oracleArg || env.DEMO_ORACLE_ID || t.kyroos.demoOracle;
 
   if (deployMode) {
-    console.log("[demo-pool] Deploying isolated Testnet demo pool via Blend PoolFactory...");
+    if (!demoOracleId) {
+      throw new Error("Provide --oracle <DEMO_ORACLE_ID> or set kyroos.demoOracle before --deploy (shared mockOracle is disallowed)");
+    }
+    if (demoOracleId === t.blendV2.mockOracle) {
+      throw new Error(`Refusing to bind shared Blend mockOracle (${t.blendV2.mockOracle}) to a new demo pool`);
+    }
+    console.log(`[demo-pool] Deploying isolated Testnet demo pool via Blend PoolFactory using demoOracle=${demoOracleId}...`);
     const factory = new Contract(t.blendV2.factory);
     const salt = randomBytes(32);
     const deployTx = await sendTx(
@@ -143,7 +152,7 @@ async function main() {
         new Address(adminKp.publicKey()).toScVal(),
         xdr.ScVal.scvString("Kyroos Testnet Demo Pool"),
         xdr.ScVal.scvBytes(salt),
-        new Address(t.blendV2.mockOracle).toScVal(),
+        new Address(demoOracleId).toScVal(),
         xdr.ScVal.scvU32(2_000_000),
         xdr.ScVal.scvU32(4),
         nativeToScVal(50_000_000n, { type: "i128" }),
@@ -154,11 +163,11 @@ async function main() {
     console.log(`[demo-pool] Deployed Testnet demo pool: ${targetPoolId} (tx=${deployTx.hash})`);
 
     const pool = new Contract(targetPoolId);
-    console.log("[demo-pool] Configuring XLM + USDC reserves...");
+    console.log("[demo-pool] Configuring XLM (c=0.75, l=0.85) + USDC (c=0.90, l=0.95) reserves...");
     const qXlm = await sendTx(
       server,
       adminKp,
-      pool.call("queue_set_reserve", new Address(t.tokens.xlmSac).toScVal(), buildReserveMetadata(0, 7_500_000, 9_500_000)),
+      pool.call("queue_set_reserve", new Address(t.tokens.xlmSac).toScVal(), buildReserveMetadata(0, 7_500_000, 8_500_000)),
     );
     console.log(`[demo-pool] queue_set_reserve(XLM) tx=${qXlm.hash}`);
     const sXlm = await sendTx(server, adminKp, pool.call("set_reserve", new Address(t.tokens.xlmSac).toScVal()));
@@ -175,24 +184,20 @@ async function main() {
     const st = await sendTx(server, adminKp, pool.call("set_status", xdr.ScVal.scvU32(0)));
     console.log(`[demo-pool] set_status(0) tx=${st.hash}`);
 
+    t.kyroos.demoOracle = demoOracleId;
     t.blendV2.pool = targetPoolId;
     writeFileSync(NETWORKS_PATH, `${JSON.stringify(networks, null, 2)}\n`, "utf8");
-    console.log("[demo-pool] Recorded Testnet demo pool ID in packages/math-vectors/networks.json");
+    console.log("[demo-pool] Pool is ACTIVE; recorded demoOracle + pool ID in packages/math-vectors/networks.json");
   }
 
   if (syncOnly || deployMode) {
-    console.log("[demo-pool] Syncing Testnet demo oracle to live DualOracleGuard prices...");
-    const live = await fetchLiveTestnetSnapshot(null, rpcUrl);
-    if (!live.xlmPrice.pMin14 || !live.usdcPrice.pMax14) {
-      throw new Error("Cannot sync mockOracle: live Reflector/RedStone prices are unavailable");
-    }
-    const synced = await syncTestnetBlendMockOracle({
+    console.log("[demo-pool] Syncing Testnet demo oracle (Kyroos-controlled) to DualOracleGuard validate_price (p_min_14)...");
+    const synced = await syncTestnetDemoOracle({
       signerKeypair: adminKp,
-      xlmPrice14: live.xlmPrice.pMin14,
-      usdcPrice14: live.usdcPrice.pMax14,
+      demoOracleId,
       rpcUrlOverride: rpcUrl,
     });
-    console.log("[demo-pool] Oracle sync result:", synced);
+    console.log("[demo-pool] Demo oracle sync result:", synced);
   }
 
   const usdcSeedRaw = env.DEMO_POOL_USDC_SEED ? BigInt(env.DEMO_POOL_USDC_SEED) : 0n;

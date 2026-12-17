@@ -103,7 +103,7 @@ export function PriceBar({
 
         <div className="flex items-center justify-between rounded-lg border border-zinc-800 bg-[#141416] px-3 py-2 text-xs">
           <span className="text-zinc-400">
-            {blendPoolOracleSynced ? "Testnet pool oracle (synced)" : "Blend pool oracle (Testnet mock)"}
+            Testnet demo oracle (Kyroos-controlled) ({blendPoolOracleSynced ? "synced" : "unsynced"})
           </span>
           <strong className={`tabular-nums ${blendPoolOracleSynced ? "text-emerald-400" : "text-amber-400"}`}>
             {s.blendDisplay}

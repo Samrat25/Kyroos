@@ -67,7 +67,7 @@ export function RightRail({ snapshot, recentEvents, keeperOnline, keeperRoundMs 
       tone: snapshot?.xlmPrice.pSec14 ? "text-zinc-100" : "text-red-400",
     },
     {
-      label: snapshot?.blendPoolOracleSynced ? "Testnet pool oracle (synced)" : "Blend Pool Oracle",
+      label: "Testnet demo oracle (Kyroos-controlled)",
       value: snapshot?.blendPoolOracleXlm14
         ? `$${(Number(snapshot.blendPoolOracleXlm14) / 1e14).toFixed(4)}`
         : "Unavailable",

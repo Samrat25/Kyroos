@@ -5,6 +5,7 @@ import {
   buildScheduleVdaCsv,
   computePositionThresholds,
   deriveKyroosAccountSalt,
+  downscalePrice14To,
   encodeAuthPayloadV08,
   encodeBlendRequests,
   encodeKyroosAccountParams,
@@ -18,6 +19,7 @@ import {
   predictCustomContractId,
   resolveOracleStatusFromPair,
   simulateProtectPermissionlessClient,
+  syncTestnetDemoOracle,
   buildDepositAssetToSmartAccountXdr,
   buildRestoreFootprintXdr,
 } from "../dist/index.js";
@@ -198,4 +200,60 @@ test("missing oracle source returns UNAVAILABLE status and never OK", () => {
     resolveOracleStatusFromPair({ pRef14: 11_800_000_000_000n, pSec14: 11_800_000_000_000n }),
     "OK",
   );
+});
+
+test("downscalePrice14To converts DualOracleGuard 14-decimal p_min_14 to 7 decimals accurately", () => {
+  assert.equal(downscalePrice14To(11_723_511_000_000n, 7), 1_172_351n);
+  assert.equal(downscalePrice14To(99_979_546_482_038n, 7), 9_997_954n);
+  assert.throws(() => downscalePrice14To(0n, 7));
+  assert.throws(() => downscalePrice14To(100n, 7));
+  assert.throws(() => downscalePrice14To(11_723_511_000_000n, 15));
+});
+
+test("syncTestnetDemoOracle refuses shared mockOracle and halts cleanly when DualOracleGuard fails", async () => {
+  const cfg = getTestnetConfig();
+  const kp = Keypair.random();
+
+  await assert.rejects(
+    syncTestnetDemoOracle({ signerKeypair: kp, demoOracleId: cfg.blendV2.mockOracle }),
+    /Refusing to write to shared Blend mockOracle/,
+  );
+
+  let wrotePrice = false;
+  await assert.rejects(
+    syncTestnetDemoOracle(
+      { signerKeypair: kp, demoOracleId: cfg.kyroos.dualOracleGuard },
+      {
+        readGuardValidate: async () => {
+          throw new Error("Error(Contract, #1105)");
+        },
+        readDecimals: async () => 7,
+        submitSetPrices: async () => {
+          wrotePrice = true;
+          return "tx-should-not-run";
+        },
+      },
+    ),
+    /#1105/,
+  );
+  assert.equal(wrotePrice, false);
+
+  const synced = await syncTestnetDemoOracle(
+    { signerKeypair: kp, demoOracleId: cfg.kyroos.dualOracleGuard },
+    {
+      readGuardValidate: async (assetId) =>
+        assetId === cfg.tokens.xlmSac
+          ? { p_min_14: 11_723_511_000_000n }
+          : { p_min_14: 99_979_546_482_038n },
+      readDecimals: async () => 7,
+      submitSetPrices: async (_id, xlm7, usdc7) => {
+        wrotePrice = true;
+        assert.equal(xlm7, 1_172_351n);
+        assert.equal(usdc7, 9_997_954n);
+        return "mock-tx-hash";
+      },
+    },
+  );
+  assert.equal(wrotePrice, true);
+  assert.equal(synced.txHash, "mock-tx-hash");
 });

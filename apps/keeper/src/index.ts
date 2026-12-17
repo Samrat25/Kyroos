@@ -2,7 +2,7 @@ import { pathToFileURL } from "node:url";
 import {
   fetchLiveTestnetSnapshot,
   getTestnetConfig,
-  syncTestnetBlendMockOracle,
+  syncTestnetDemoOracle,
   type LiveTestnetSnapshot,
 } from "@kyroos/sdk";
 import { KeeperDb } from "./db.js";
@@ -201,27 +201,26 @@ async function main() {
         }
       }
 
-      if (
-        process.env.KEEPER_SYNC_MOCK_ORACLE === "true" &&
-        keeperKeypair &&
-        baseSnap?.oracleStatus === "OK" &&
-        !baseSnap.blendPoolOracleSynced &&
-        baseSnap.xlmPrice.pMin14 !== null &&
-        baseSnap.usdcPrice.pMin14 !== null
-      ) {
-        try {
-          const syncRes = await syncTestnetBlendMockOracle({
-            signerKeypair: keeperKeypair,
-            xlmPrice14: baseSnap.xlmPrice.pMin14,
-            usdcPrice14: baseSnap.usdcPrice.pMin14,
-            rpcUrlOverride: provider.url,
-          });
-          console.log(`[kyroos-keeper] Testnet Blend mockOracle synced to p_min tx=${syncRes.txHash}`);
-        } catch (syncErr) {
+      if (process.env.KEEPER_SYNC_DEMO_ORACLE === "true" && keeperKeypair) {
+        if (baseSnap?.oracleStatus !== "OK") {
           console.warn(
-            "[kyroos-keeper] mockOracle sync skipped:",
-            syncErr instanceof Error ? syncErr.message : String(syncErr),
+            `[kyroos-keeper] Testnet demo oracle sync HALTED (guard status=${baseSnap?.oracleStatus ?? "UNAVAILABLE"}; refusing to write price)`,
           );
+        } else if (!baseSnap.blendPoolOracleSynced) {
+          try {
+            const syncRes = await syncTestnetDemoOracle({
+              signerKeypair: keeperKeypair,
+              rpcUrlOverride: provider.url,
+            });
+            console.log(
+              `[kyroos-keeper] Testnet demo oracle (Kyroos-controlled) synced xlm7=${syncRes.xlmPrice7} usdc7=${syncRes.usdcPrice7} tx=${syncRes.txHash}`,
+            );
+          } catch (syncErr) {
+            console.warn(
+              "[kyroos-keeper] Testnet demo oracle sync halted:",
+              syncErr instanceof Error ? syncErr.message : String(syncErr),
+            );
+          }
         }
       }
 
