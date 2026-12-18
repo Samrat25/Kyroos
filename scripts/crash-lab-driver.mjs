@@ -1,7 +1,8 @@
-import { existsSync, readFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { assertTestnetOnly, loadMergedEnv } from "./_testnet-safety.mjs";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const ROOT = resolve(__dirname, "..");
@@ -21,27 +22,6 @@ const {
 } = require("@stellar/stellar-sdk");
 
 const NETWORKS_PATH = resolve(ROOT, "packages/math-vectors/networks.json");
-const ENV_PATH = resolve(ROOT, ".env");
-
-function loadEnv() {
-  const out = { ...process.env };
-  if (existsSync(ENV_PATH)) {
-    for (const line of readFileSync(ENV_PATH, "utf8").split(/\r?\n/)) {
-      const t = line.trim();
-      if (!t || t.startsWith("#")) continue;
-      const eq = t.indexOf("=");
-      if (eq > 0) {
-        const k = t.slice(0, eq).trim();
-        let v = t.slice(eq + 1).trim();
-        if ((v.startsWith('"') && v.endsWith('"')) || (v.startsWith("'") && v.endsWith("'"))) {
-          v = v.slice(1, -1);
-        }
-        if (!out[k]) out[k] = v;
-      }
-    }
-  }
-  return out;
-}
 
 function sep40StellarAsset(addr) {
   return xdr.ScVal.scvVec([xdr.ScVal.scvSymbol("Stellar"), new Address(addr).toScVal()]);
@@ -67,7 +47,14 @@ async function simRead(server, contractId, method, args = [], sourcePub) {
     } catch (err) {
       lastErr = err;
       const msg = err instanceof Error ? err.message : String(err);
-      if (attempt < 4 && (msg.includes("fetch failed") || msg.includes("ECONNRESET") || msg.includes("ETIMEDOUT") || msg.includes("502") || msg.includes("503"))) {
+      if (
+        attempt < 4 &&
+        (msg.includes("fetch failed") ||
+          msg.includes("ECONNRESET") ||
+          msg.includes("ETIMEDOUT") ||
+          msg.includes("502") ||
+          msg.includes("503"))
+      ) {
         await new Promise((r) => setTimeout(r, 1500 * attempt));
         continue;
       }
@@ -140,7 +127,7 @@ async function simulateSwaps(server, cfg) {
   try {
     const vp = await simRead(
       server,
-      cfg.kyroos.demoDualOracleGuard,
+      cfg.kyroos.simulationDualOracleGuard,
       "validate_price",
       [sep40StellarAsset(cfg.tokens.xlmSac)],
       cfg.kyroos.keeperPublicKey || "GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF",
@@ -148,21 +135,20 @@ async function simulateSwaps(server, cfg) {
     guardPMin14 = BigInt(vp.p_min_14);
     guardPriceUsd = Number(guardPMin14) / 1e14;
   } catch (err) {
-    console.warn(`[warn] DemoDualOracleGuard currently unavailable/halted: ${err.message}`);
+    console.warn(`[warn] SimulationDualOracleGuard currently unavailable/halted: ${err.message}`);
   }
 
   console.log("=== Soroswap XLM/kUSDC Pair State ===");
   console.log(`Pair: ${amm.pairId}`);
-  console.log(`Reserves: ${(Number(amm.resXlm7) / 1e7).toFixed(2)} XLM / ${(Number(amm.resKusdc7) / 1e7).toFixed(4)} kUSDC`);
+  console.log(
+    `Reserves: ${(Number(amm.resXlm7) / 1e7).toFixed(2)} XLM / ${(Number(amm.resKusdc7) / 1e7).toFixed(4)} kUSDC`,
+  );
   console.log(`AMM Marginal Spot: $${amm.spotUsd.toFixed(6)} / XLM`);
   if (guardPriceUsd !== null) {
-    console.log(`DemoDualOracleGuard p_min: $${guardPriceUsd.toFixed(6)} / XLM (raw14=${guardPMin14})`);
+    console.log(`SimulationDualOracleGuard p_min: $${guardPriceUsd.toFixed(6)} / XLM (raw14=${guardPMin14})`);
   }
 
-  const path = [
-    Address.fromString(cfg.tokens.xlmSac).toScVal(),
-    Address.fromString(cfg.tokens.kusdc).toScVal(),
-  ];
+  const path = [Address.fromString(cfg.tokens.xlmSac).toScVal(), Address.fromString(cfg.tokens.kusdc).toScVal()];
   const sizes = [25, 50, 100, 200, 400, 800, 1600];
   const rows = [];
   for (const xlmAmt of sizes) {
@@ -171,136 +157,113 @@ async function simulateSwaps(server, cfg) {
       server,
       cfg.soroswap.router,
       "router_get_amounts_out",
-      [nativeToScVal(inStroops, { type: "i128" }), nativeToScVal(path, { type: "vec" })],
+      [nativeToScVal(inStroops, { type: "i128" }), xdr.ScVal.scvVec(path)],
       cfg.kyroos.keeperPublicKey || "GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF",
     );
-    const outStroops = BigInt(out[1]);
-    const effPrice = Number(outStroops) / Number(inStroops);
-    const ammImpactBps = Math.round(((amm.spotUsd - effPrice) / amm.spotUsd) * 10_000);
-    const oracleCostBps =
-      guardPriceUsd && guardPriceUsd > 0
-        ? Math.round(((guardPriceUsd - effPrice) / guardPriceUsd) * 10_000)
-        : null;
+    const out7 = BigInt(out[1]);
+    const effUsd = Number(out7) / Number(inStroops);
+    const vsSpotBps = Math.round(((amm.spotUsd - effUsd) / amm.spotUsd) * 10_000);
+    const vsGuardBps = guardPriceUsd ? Math.round(((guardPriceUsd - effUsd) / guardPriceUsd) * 10_000) : null;
     rows.push({
       xlmIn: xlmAmt,
-      kusdcOut: (Number(outStroops) / 1e7).toFixed(4),
-      effPriceUsd: effPrice.toFixed(6),
-      ammImpactBps,
-      oracleCostBps,
-      fits200Bps: (oracleCostBps ?? ammImpactBps) <= 200,
-      fits500Bps: (oracleCostBps ?? ammImpactBps) <= 500,
+      kusdcOut: (Number(out7) / 1e7).toFixed(4),
+      effectiveUsd: `$${effUsd.toFixed(5)}`,
+      ammImpactBps: vsSpotBps,
+      guardSpreadBps: vsGuardBps,
     });
   }
   console.table(rows);
   return { amm, guardPriceUsd, rows };
 }
 
-async function seedLiquidity(server, deployer, cfg, xlmAmount) {
+async function seedLiquidity(server, deployer, cfg, addXlm) {
   const amm = await readAmmState(server, cfg);
-  const addXlm7 = BigInt(Math.round(xlmAmount * 1e7));
-  const addKusdc7 = (addXlm7 * amm.resKusdc7) / amm.resXlm7;
-  console.log(`Minting ${(Number(addKusdc7) / 1e7).toFixed(4)} kUSDC & adding ${xlmAmount} XLM LP to ${amm.pairId}...`);
-  const mintTx = await sendCall(server, deployer, cfg.tokens.kusdc, "mint", [
-    new Address(deployer.publicKey()).toScVal(),
-    nativeToScVal(addKusdc7 + 10_000_000n, { type: "i128" }),
-  ]);
-  const deadline = BigInt(Math.floor(Date.now() / 1000) + 1200);
-  const addTx = await sendCall(server, deployer, cfg.soroswap.router, "add_liquidity", [
-    new Address(cfg.tokens.xlmSac).toScVal(),
-    new Address(cfg.tokens.kusdc).toScVal(),
+  const addXlm7 = BigInt(Math.round(addXlm * 1e7));
+  const addKusdc7 = (addXlm7 * amm.resKusdc7) / amm.resXlm7 + 1_000_000n;
+  const deadline = BigInt(Math.floor(Date.now() / 1000) + 600);
+  const res = await sendCall(server, deployer, cfg.soroswap.router, "add_liquidity", [
+    Address.fromString(cfg.tokens.xlmSac).toScVal(),
+    Address.fromString(cfg.tokens.kusdc).toScVal(),
     nativeToScVal(addXlm7, { type: "i128" }),
     nativeToScVal(addKusdc7, { type: "i128" }),
-    nativeToScVal((addXlm7 * 98n) / 100n, { type: "i128" }),
-    nativeToScVal((addKusdc7 * 98n) / 100n, { type: "i128" }),
-    new Address(deployer.publicKey()).toScVal(),
+    nativeToScVal((addXlm7 * 95n) / 100n, { type: "i128" }),
+    nativeToScVal((addKusdc7 * 95n) / 100n, { type: "i128" }),
+    Address.fromString(deployer.publicKey()).toScVal(),
     nativeToScVal(deadline, { type: "u64" }),
   ]);
-  console.log(`Seeded LP: mintTx=${mintTx.hash}, addLiquidityTx=${addTx.hash}`);
-  return { mintTx: mintTx.hash, addLiquidityTx: addTx.hash };
+  console.log(`[seed] Added ${addXlm} XLM liquidity to pair (tx=${res.hash})`);
+  return await simulateSwaps(server, cfg);
 }
 
 async function swapAmmToTargetPrice(server, deployer, cfg, targetUsd) {
   const amm = await readAmmState(server, cfg);
-  const k = Number(amm.resXlm7) * Number(amm.resKusdc7);
-  const feeMult = 0.997;
+  const Rx = Number(amm.resXlm7) / 1e7;
+  const Ry = Number(amm.resKusdc7) / 1e7;
+  const k = Rx * Ry;
+  const deadline = BigInt(Math.floor(Date.now() / 1000) + 600);
 
-  if (targetUsd < amm.spotUsd * 0.995) {
-    // Sell XLM -> kUSDC to lower XLM/kUSDC AMM spot price
-    const targetResXlm = Math.sqrt(k / targetUsd);
-    const deltaXlm7 = BigInt(Math.ceil((targetResXlm - Number(amm.resXlm7)) / feeMult));
-    if (deltaXlm7 <= 0n) return null;
-    const deadline = BigInt(Math.floor(Date.now() / 1000) + 1200);
-    const path = nativeToScVal(
-      [Address.fromString(cfg.tokens.xlmSac).toScVal(), Address.fromString(cfg.tokens.kusdc).toScVal()],
-      { type: "vec" },
-    );
-    const tx = await sendCall(server, deployer, cfg.soroswap.router, "swap_exact_tokens_for_tokens", [
-      nativeToScVal(deltaXlm7, { type: "i128" }),
-      nativeToScVal(1n, { type: "i128" }),
-      path,
-      new Address(deployer.publicKey()).toScVal(),
-      nativeToScVal(deadline, { type: "u64" }),
-    ]);
-    const after = await readAmmState(server, cfg);
-    console.log(
-      `[amm] Sold ${(Number(deltaXlm7) / 1e7).toFixed(2)} XLM -> kUSDC | AMM spot $${amm.spotUsd.toFixed(5)} -> $${after.spotUsd.toFixed(5)} | tx=${tx.hash}`,
-    );
-    return tx.hash;
+  if (Math.abs(amm.spotUsd - targetUsd) / targetUsd < 0.008) {
+    return null;
   }
 
-  if (targetUsd > amm.spotUsd * 1.005) {
-    // Sell kUSDC -> XLM to raise XLM/kUSDC AMM spot price
-    const targetResKusdc = Math.sqrt(k * targetUsd);
-    const deltaKusdc7 = BigInt(Math.ceil((targetResKusdc - Number(amm.resKusdc7)) / feeMult));
-    if (deltaKusdc7 <= 0n) return null;
-    await sendCall(server, deployer, cfg.tokens.kusdc, "mint", [
-      new Address(deployer.publicKey()).toScVal(),
-      nativeToScVal(deltaKusdc7 + 10_000_000n, { type: "i128" }),
-    ]);
-    const deadline = BigInt(Math.floor(Date.now() / 1000) + 1200);
-    const path = nativeToScVal(
-      [Address.fromString(cfg.tokens.kusdc).toScVal(), Address.fromString(cfg.tokens.xlmSac).toScVal()],
-      { type: "vec" },
-    );
+  if (targetUsd < amm.spotUsd) {
+    const newRx = Math.sqrt(k / targetUsd);
+    const dx = Math.max(1, Math.min((newRx - Rx) / 0.997, 8000));
+    const dx7 = BigInt(Math.round(dx * 1e7));
     const tx = await sendCall(server, deployer, cfg.soroswap.router, "swap_exact_tokens_for_tokens", [
-      nativeToScVal(deltaKusdc7, { type: "i128" }),
+      nativeToScVal(dx7, { type: "i128" }),
       nativeToScVal(1n, { type: "i128" }),
-      path,
-      new Address(deployer.publicKey()).toScVal(),
+      xdr.ScVal.scvVec([
+        Address.fromString(cfg.tokens.xlmSac).toScVal(),
+        Address.fromString(cfg.tokens.kusdc).toScVal(),
+      ]),
+      Address.fromString(deployer.publicKey()).toScVal(),
       nativeToScVal(deadline, { type: "u64" }),
     ]);
-    const after = await readAmmState(server, cfg);
-    console.log(
-      `[amm] Sold ${(Number(deltaKusdc7) / 1e7).toFixed(4)} kUSDC -> XLM | AMM spot $${amm.spotUsd.toFixed(5)} -> $${after.spotUsd.toFixed(5)} | tx=${tx.hash}`,
-    );
+    return tx.hash;
+  } else {
+    const newRy = Math.sqrt(k * targetUsd);
+    const dy = Math.max(0.5, Math.min((newRy - Ry) / 0.997, 1000));
+    const dy7 = BigInt(Math.round(dy * 1e7));
+    const tx = await sendCall(server, deployer, cfg.soroswap.router, "swap_exact_tokens_for_tokens", [
+      nativeToScVal(dy7, { type: "i128" }),
+      nativeToScVal(1n, { type: "i128" }),
+      xdr.ScVal.scvVec([
+        Address.fromString(cfg.tokens.kusdc).toScVal(),
+        Address.fromString(cfg.tokens.xlmSac).toScVal(),
+      ]),
+      Address.fromString(deployer.publicKey()).toScVal(),
+      nativeToScVal(deadline, { type: "u64" }),
+    ]);
     return tx.hash;
   }
-
-  console.log(`[amm] Spot $${amm.spotUsd.toFixed(5)} already within 0.5% of target $${targetUsd.toFixed(5)}`);
-  return null;
 }
 
 async function runGradualCrash(server, deployer, cfg, targetUsd, steps = 4) {
   const lpA = await simRead(
     server,
-    cfg.kyroos.demoOracleA,
+    cfg.kyroos.simulationOracleA,
     "lastprice",
     [sep40StellarAsset(cfg.tokens.xlmSac)],
     deployer.publicKey(),
   );
   const startUsd = Number(lpA.price) / 1e7;
-  console.log(`[gradual] Stepping DemoOracleA + DemoOracleB + XLM/kUSDC AMM from $${startUsd.toFixed(5)} -> $${targetUsd.toFixed(5)} over ${steps} steps...`);
-  console.log("[gradual] Note: Ensure KEEPER_SYNC_DEMO_ORACLE is false/paused so keeper sync does not overwrite crash prices.");
+  console.log(
+    `[gradual] Stepping SimOracleA + SimOracleB + XLM/kUSDC AMM from $${startUsd.toFixed(5)} -> $${targetUsd.toFixed(5)} over ${steps} steps...`,
+  );
+  console.log(
+    "[gradual] Note: Ensure KEEPER_SYNC_SIMULATION_ORACLE is false/paused so keeper sync does not overwrite crash prices.",
+  );
 
   const txs = [];
   for (let i = 1; i <= steps; i++) {
     const pUsd = startUsd + ((targetUsd - startUsd) * i) / steps;
     const p7 = BigInt(Math.round(pUsd * 1e7));
-    const txA = await sendCall(server, deployer, cfg.kyroos.demoOracleA, "set_prices", [
+    const txA = await sendCall(server, deployer, cfg.kyroos.simulationOracleA, "set_prices", [
       nativeToScVal(p7, { type: "i128" }),
       nativeToScVal(10_000_000n, { type: "i128" }),
     ]);
-    const txB = await sendCall(server, deployer, cfg.kyroos.demoOracleB, "set_prices", [
+    const txB = await sendCall(server, deployer, cfg.kyroos.simulationOracleB, "set_prices", [
       nativeToScVal(p7, { type: "i128" }),
       nativeToScVal(10_000_000n, { type: "i128" }),
     ]);
@@ -309,33 +272,34 @@ async function runGradualCrash(server, deployer, cfg, targetUsd, steps = 4) {
     console.log(`[gradual] step ${i}/${steps} $${pUsd.toFixed(5)} -> oracleA=${txA.hash} oracleB=${txB.hash}`);
   }
 
-  // Settle trimmed 6-tick TWAP on DemoOracleA & DemoOracleB at targetUsd so guard TWAP aligns with AMM spot
   const final7 = BigInt(Math.round(targetUsd * 1e7));
-  const settleA = await sendCall(server, deployer, cfg.kyroos.demoOracleA, "seed_ticks", [
+  const settleA = await sendCall(server, deployer, cfg.kyroos.simulationOracleA, "seed_ticks", [
     nativeToScVal(final7, { type: "i128" }),
     nativeToScVal(10_000_000n, { type: "i128" }),
     xdr.ScVal.scvU32(6),
   ]);
-  const settleB = await sendCall(server, deployer, cfg.kyroos.demoOracleB, "seed_ticks", [
+  const settleB = await sendCall(server, deployer, cfg.kyroos.simulationOracleB, "seed_ticks", [
     nativeToScVal(final7, { type: "i128" }),
     nativeToScVal(10_000_000n, { type: "i128" }),
     xdr.ScVal.scvU32(6),
   ]);
   const vp = await simRead(
     server,
-    cfg.kyroos.demoDualOracleGuard,
+    cfg.kyroos.simulationDualOracleGuard,
     "validate_price",
     [sep40StellarAsset(cfg.tokens.xlmSac)],
     deployer.publicKey(),
   );
-  console.log(`[gradual] Settled 6-tick TWAP: oracleA=${settleA.hash}, oracleB=${settleB.hash}, guard_p_min_14=${vp.p_min_14}`);
+  console.log(
+    `[gradual] Settled 6-tick TWAP: oracleA=${settleA.hash}, oracleB=${settleB.hash}, guard_p_min_14=${vp.p_min_14}`,
+  );
   return { txs, settleA: settleA.hash, settleB: settleB.hash, guard: vp };
 }
 
 async function runSuddenCrash(server, deployer, cfg, dropPct = 0.35) {
   const lpA = await simRead(
     server,
-    cfg.kyroos.demoOracleA,
+    cfg.kyroos.simulationOracleA,
     "lastprice",
     [sep40StellarAsset(cfg.tokens.xlmSac)],
     deployer.publicKey(),
@@ -343,8 +307,7 @@ async function runSuddenCrash(server, deployer, cfg, dropPct = 0.35) {
   const baseUsd = Number(lpA.price) / 1e7;
   const shockedUsd = baseUsd * (1 - dropPct);
   const shocked7 = BigInt(Math.round(shockedUsd * 1e7));
-  // Shock ONLY DemoOracleB (spot drops suddenly while DemoOracleA TWAP lags) -> forces #1105 OracleDivergence
-  const txB = await sendCall(server, deployer, cfg.kyroos.demoOracleB, "set_prices", [
+  const txB = await sendCall(server, deployer, cfg.kyroos.simulationOracleB, "set_prices", [
     nativeToScVal(shocked7, { type: "i128" }),
     nativeToScVal(10_000_000n, { type: "i128" }),
   ]);
@@ -352,7 +315,7 @@ async function runSuddenCrash(server, deployer, cfg, dropPct = 0.35) {
   try {
     await simRead(
       server,
-      cfg.kyroos.demoDualOracleGuard,
+      cfg.kyroos.simulationDualOracleGuard,
       "validate_price",
       [sep40StellarAsset(cfg.tokens.xlmSac)],
       deployer.publicKey(),
@@ -360,15 +323,15 @@ async function runSuddenCrash(server, deployer, cfg, dropPct = 0.35) {
   } catch (err) {
     haltedError = err.message;
   }
-  console.log(`[sudden] DemoOracleA=$${baseUsd.toFixed(5)} vs DemoOracleB=$${shockedUsd.toFixed(5)} (tx=${txB.hash})`);
-  console.log(`[sudden] DemoDualOracleGuard response: ${haltedError}`);
+  console.log(`[sudden] SimOracleA=$${baseUsd.toFixed(5)} vs SimOracleB=$${shockedUsd.toFixed(5)} (tx=${txB.hash})`);
+  console.log(`[sudden] SimulationDualOracleGuard response: ${haltedError}`);
   if (!haltedError || !haltedError.includes("#1105")) {
-    throw new Error(`Expected DemoDualOracleGuard #1105 OracleDivergence, got: ${haltedError}`);
+    throw new Error(`Expected SimulationDualOracleGuard #1105 OracleDivergence, got: ${haltedError}`);
   }
   return { txB: txB.hash, baseUsd, shockedUsd, haltedError };
 }
 
-async function resetDemo(server, deployer, cfg, resetUsd) {
+async function resetSimulation(server, deployer, cfg, resetUsd) {
   let targetUsd = resetUsd;
   if (!targetUsd) {
     const vp = await simRead(
@@ -381,18 +344,20 @@ async function resetDemo(server, deployer, cfg, resetUsd) {
     targetUsd = Number(BigInt(vp.p_min_14)) / 1e14;
   }
   const p7 = BigInt(Math.round(targetUsd * 1e7));
-  const txA = await sendCall(server, deployer, cfg.kyroos.demoOracleA, "seed_ticks", [
+  const txA = await sendCall(server, deployer, cfg.kyroos.simulationOracleA, "seed_ticks", [
     nativeToScVal(p7, { type: "i128" }),
     nativeToScVal(10_000_000n, { type: "i128" }),
     xdr.ScVal.scvU32(6),
   ]);
-  const txB = await sendCall(server, deployer, cfg.kyroos.demoOracleB, "seed_ticks", [
+  const txB = await sendCall(server, deployer, cfg.kyroos.simulationOracleB, "seed_ticks", [
     nativeToScVal(p7, { type: "i128" }),
     nativeToScVal(10_000_000n, { type: "i128" }),
     xdr.ScVal.scvU32(6),
   ]);
   const txSwap = await swapAmmToTargetPrice(server, deployer, cfg, targetUsd);
-  console.log(`[reset] Restored DemoOracleA=${txA.hash}, DemoOracleB=${txB.hash} to $${targetUsd.toFixed(5)}, ammSwap=${txSwap}`);
+  console.log(
+    `[reset] Restored SimOracleA=${txA.hash}, SimOracleB=${txB.hash} to $${targetUsd.toFixed(5)}, ammSwap=${txSwap}`,
+  );
   return { txA: txA.hash, txB: txB.hash, txSwap, targetUsd };
 }
 
@@ -403,9 +368,10 @@ function getArg(flag, fallback = null) {
 }
 
 async function main() {
-  const env = loadEnv();
+  const env = loadMergedEnv(ROOT);
   const networks = JSON.parse(readFileSync(NETWORKS_PATH, "utf8"));
   const cfg = networks.testnet;
+  assertTestnetOnly({ networkPassphrase: cfg.networkPassphrase, rpcUrl: cfg.sorobanRpc, env });
   const server = new rpc.Server(cfg.sorobanRpc);
 
   if (process.argv.includes("--simulate-swaps")) {
@@ -414,7 +380,7 @@ async function main() {
   }
 
   if (!env.DEPLOYER_SECRET) {
-    throw new Error("DEPLOYER_SECRET is required in .env for signing demo oracle/AMM writes");
+    throw new Error("DEPLOYER_SECRET is required in .env for signing simulation oracle/AMM writes");
   }
   const deployer = Keypair.fromSecret(env.DEPLOYER_SECRET);
 
@@ -426,7 +392,7 @@ async function main() {
 
   if (process.argv.includes("--reset")) {
     const px = getArg("--price-xlm");
-    await resetDemo(server, deployer, cfg, px ? Number(px) : null);
+    await resetSimulation(server, deployer, cfg, px ? Number(px) : null);
     return;
   }
 
@@ -444,14 +410,14 @@ async function main() {
   }
 
   console.log("Usage:");
-  console.log("  node scripts/demo-crash-driver.mjs --simulate-swaps");
-  console.log("  node scripts/demo-crash-driver.mjs --seed-liquidity <xlmAmount>");
-  console.log("  node scripts/demo-crash-driver.mjs --mode gradual --target-xlm <priceUsd> [--steps 4]");
-  console.log("  node scripts/demo-crash-driver.mjs --mode sudden [--drop-pct 0.35]");
-  console.log("  node scripts/demo-crash-driver.mjs --reset [--price-xlm <priceUsd>]");
+  console.log("  node scripts/crash-lab-driver.mjs --simulate-swaps");
+  console.log("  node scripts/crash-lab-driver.mjs --seed-liquidity <xlmAmount>");
+  console.log("  node scripts/crash-lab-driver.mjs --mode gradual --target-xlm <priceUsd> [--steps 4]");
+  console.log("  node scripts/crash-lab-driver.mjs --mode sudden [--drop-pct 0.35]");
+  console.log("  node scripts/crash-lab-driver.mjs --reset [--price-xlm <priceUsd>]");
 }
 
 main().catch((err) => {
-  console.error("[demo-crash-driver] FAILED:", err);
+  console.error("[crash-lab-driver] FAILED:", err);
   process.exit(1);
 });

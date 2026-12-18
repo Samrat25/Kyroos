@@ -1,4 +1,4 @@
-# DEPLOYMENT.md — 24/7 Testnet Deployment & Hybrid Demo Runbook
+# DEPLOYMENT.md — 24/7 Testnet Deployment & Hybrid Session Runbook
 
 ## 1. Decision: where the keeper lives
 
@@ -108,7 +108,7 @@ If the UI says "keeper offline", the cause is almost always a stale build baked 
   `/api/protect` endpoint is bounded by on-chain policy caps/cooldown. **Never put a Mainnet secret
   in this deployment.**
 
-## 6. Hybrid MVP demo script (≤2 minutes, simulator + real rescue)
+## 6. Hybrid MVP presentation flow (≤2 minutes, simulator + real rescue)
 
 Preflight the night before: keeper deployed with `KEEPER_EXECUTE=true` and funded; web rebuilt with
 the production `VITE_KEEPER_URL`; a passkey vault funded; a Blend position created and borrowed to

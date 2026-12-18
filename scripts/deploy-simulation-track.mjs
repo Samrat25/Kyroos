@@ -159,11 +159,11 @@ async function main() {
   const kusdc7 = usdc14 / 10_000_000n;
   console.log(`Live Reflector price snapshot -> XLM=${xlm7} ($${Number(xlm7) / 1e7}), USDC=${kusdc7} ($${Number(kusdc7) / 1e7})`);
 
-  // 1. Deploy kUSDC token + mint liquidity for Soroswap & Demo Pool
+  // 1. Deploy kUSDC token + mint liquidity for Soroswap & Simulation Pool
   const kusdcUp = await uploadWasm(server, deployer, "kusdc_token.wasm");
   const kusdcDeploy = await deployCustom(server, deployer, "KusdcToken (kUSDC)", kusdcUp.wasmHashBuf, [
     new Address(deployer.publicKey()).toScVal(),
-    xdr.ScVal.scvString("Kyroos Demo USD"),
+    xdr.ScVal.scvString("Kyroos Simulation USD"),
     xdr.ScVal.scvString("kUSDC"),
     xdr.ScVal.scvU32(7),
   ]);
@@ -213,21 +213,21 @@ async function main() {
   txLog.soroswapSeedXlmKusdc = addLiqTx.hash;
   console.log(`[soroswap] add_liquidity(2000 XLM, ${(Number(seedKusdc7) / 1e7).toFixed(4)} kUSDC) tx=${addLiqTx.hash}`);
 
-  // 3. Deploy two controlled demo oracles + second DualOracleGuard ("demo guard, controlled prices")
+  // 3. Deploy two controlled simulation oracles + second DualOracleGuard ("simulation guard, controlled prices")
   const oracleUp = await uploadWasm(server, deployer, "kyroos_demo_oracle.wasm");
-  txLog.demoOracleUpload = oracleUp.txHash;
-  const oracleA = await deployCustom(server, deployer, "DemoOracleA", oracleUp.wasmHashBuf, [
+  txLog.simulationOracleUpload = oracleUp.txHash;
+  const oracleA = await deployCustom(server, deployer, "simulationOracleA", oracleUp.wasmHashBuf, [
     new Address(deployer.publicKey()).toScVal(),
     new Address(t.tokens.xlmSac).toScVal(),
     new Address(kusdcDeploy.contractId).toScVal(),
   ]);
-  const oracleB = await deployCustom(server, deployer, "DemoOracleB", oracleUp.wasmHashBuf, [
+  const oracleB = await deployCustom(server, deployer, "simulationOracleB", oracleUp.wasmHashBuf, [
     new Address(deployer.publicKey()).toScVal(),
     new Address(t.tokens.xlmSac).toScVal(),
     new Address(kusdcDeploy.contractId).toScVal(),
   ]);
-  txLog.demoOracleADeploy = oracleA.txHash;
-  txLog.demoOracleBDeploy = oracleB.txHash;
+  txLog.simulationOracleADeploy = oracleA.txHash;
+  txLog.simulationOracleBDeploy = oracleB.txHash;
 
   const seedATx = await sendOp(
     server,
@@ -249,15 +249,15 @@ async function main() {
       xdr.ScVal.scvU32(6),
     ),
   );
-  txLog.demoOracleASeed = seedATx.hash;
-  txLog.demoOracleBSeed = seedBTx.hash;
-  console.log(`[oracle] Seeded 6 ticks on DemoOracleA (tx=${seedATx.hash}) & DemoOracleB (tx=${seedBTx.hash})`);
+  txLog.simulationOracleASeed = seedATx.hash;
+  txLog.simulationOracleBSeed = seedBTx.hash;
+  console.log(`[oracle] Seeded 6 ticks on simulationOracleA (tx=${seedATx.hash}) & simulationOracleB (tx=${seedBTx.hash})`);
 
-  // Same dual_oracle_guard.wasm uploaded once, instantiated twice (Real Guard + Demo Guard)
+  // Same dual_oracle_guard.wasm uploaded once, instantiated twice (Real Guard + simulation guard)
   const guardUp = await uploadWasm(server, deployer, "dual_oracle_guard.wasm");
   txLog.dualOracleGuardUpload = guardUp.txHash;
 
-  const demoGuard = await deployCustom(server, deployer, "DemoDualOracleGuard (demo guard, controlled prices)", guardUp.wasmHashBuf, [
+  const simGuard = await deployCustom(server, deployer, "simulationDualOracleGuard (simulation guard, controlled prices)", guardUp.wasmHashBuf, [
     new Address(oracleA.contractId).toScVal(),
     new Address(oracleB.contractId).toScVal(),
     xdr.ScVal.scvU64(xdr.Uint64.fromString("21600")),
@@ -265,21 +265,21 @@ async function main() {
     xdr.ScVal.scvU32(6),
     sortedScvMap([]),
   ]);
-  txLog.demoDualOracleGuard = demoGuard.txHash;
+  txLog.simulationDualOracleGuard = simGuard.txHash;
 
-  const demoGuardCheck = await simRead(server, demoGuard.contractId, "validate_price", [sep40StellarAsset(t.tokens.xlmSac)]);
-  console.log("[verify] DemoDualOracleGuard XLM:", demoGuardCheck);
+  const simGuardCheck = await simRead(server, simGuard.contractId, "validate_price", [sep40StellarAsset(t.tokens.xlmSac)]);
+  console.log("[verify] simulationDualOracleGuard XLM:", simGuardCheck);
 
-  // 4. Deploy Blend-compatible KyroosDemoPool + seed 50,000 kUSDC supply
+  // 4. Deploy Blend-compatible kyroosSimulationPool + seed 50,000 kUSDC supply
   const poolUp = await uploadWasm(server, deployer, "kyroos_demo_pool.wasm");
-  txLog.kyroosDemoPoolUpload = poolUp.txHash;
-  const demoPool = await deployCustom(server, deployer, "KyroosDemoPool", poolUp.wasmHashBuf, [
+  txLog.kyroosSimulationPoolUpload = poolUp.txHash;
+  const simulationPool = await deployCustom(server, deployer, "kyroosSimulationPool", poolUp.wasmHashBuf, [
     new Address(deployer.publicKey()).toScVal(),
     new Address(oracleA.contractId).toScVal(),
     new Address(t.tokens.xlmSac).toScVal(),
     new Address(kusdcDeploy.contractId).toScVal(),
   ]);
-  txLog.kyroosDemoPool = demoPool.txHash;
+  txLog.kyroosSimulationPool = simulationPool.txHash;
 
   const supplyReq = xdr.ScVal.scvVec([
     xdr.ScVal.scvMap([
@@ -291,7 +291,7 @@ async function main() {
   const poolSeedTx = await sendOp(
     server,
     deployer,
-    new Contract(demoPool.contractId).call(
+    new Contract(simulationPool.contractId).call(
       "submit",
       new Address(deployer.publicKey()).toScVal(),
       new Address(deployer.publicKey()).toScVal(),
@@ -299,10 +299,10 @@ async function main() {
       supplyReq,
     ),
   );
-  txLog.kyroosDemoPoolSeed = poolSeedTx.hash;
-  console.log(`[pool] Seeded 50,000 kUSDC supply into KyroosDemoPool (tx=${poolSeedTx.hash})`);
+  txLog.kyroosSimulationPoolSeed = poolSeedTx.hash;
+  console.log(`[pool] Seeded 50,000 kUSDC supply into kyroosSimulationPool (tx=${poolSeedTx.hash})`);
 
-  // 5. Redeploy the 5 core contracts (Real Guard on Reflector + RedStone, with kUSDC & KyroosDemoPool allowlisted)
+  // 5. Redeploy the 5 core contracts (Real Guard on Reflector + RedStone, with kUSDC & kyroosSimulationPool allowlisted)
   const rsUp = await uploadWasm(server, deployer, "redstone_sep40_adapter.wasm");
   const rsFeeds = sortedScvMap([
     { key: new Address(t.tokens.xlmSac).toScVal(), val: xdr.ScVal.scvString("XLM") },
@@ -347,7 +347,7 @@ async function main() {
   const realPolicy = await deployCustom(server, deployer, "KyroosPolicy (real guard)", policyUp.wasmHashBuf, [
     new Address(realGuard.contractId).toScVal(),
     new Address(deployer.publicKey()).toScVal(),
-    xdr.ScVal.scvVec([new Address(demoPool.contractId).toScVal(), new Address(t.blendV2.pool).toScVal()]),
+    xdr.ScVal.scvVec([new Address(simulationPool.contractId).toScVal(), new Address(t.blendV2.pool).toScVal()]),
     xdr.ScVal.scvVec([new Address(realSwap.contractId).toScVal()]),
   ]);
 
@@ -357,22 +357,22 @@ async function main() {
     new Address(realGuard.contractId).toScVal(),
   ]);
 
-  // 6. Demo execution stack backed by DemoDualOracleGuard ("demo guard, controlled prices")
-  const demoSwap = await deployCustom(server, deployer, "SwapAdapter (demo guard)", swapUp.wasmHashBuf, [
+  // 6. Simulation execution stack backed by simulationDualOracleGuard ("simulation guard, controlled prices")
+  const simSwap = await deployCustom(server, deployer, "SwapAdapter (simulation guard)", swapUp.wasmHashBuf, [
     xdr.ScVal.scvU32(0),
     new Address(t.soroswap.router).toScVal(),
-    new Address(demoGuard.contractId).toScVal(),
+    new Address(simGuard.contractId).toScVal(),
     nativeToScVal(500n, { type: "i128" }),
   ]);
-  const demoPolicy = await deployCustom(server, deployer, "KyroosPolicy (demo guard)", policyUp.wasmHashBuf, [
-    new Address(demoGuard.contractId).toScVal(),
+  const simPolicy = await deployCustom(server, deployer, "KyroosPolicy (simulation guard)", policyUp.wasmHashBuf, [
+    new Address(simGuard.contractId).toScVal(),
     new Address(deployer.publicKey()).toScVal(),
-    xdr.ScVal.scvVec([new Address(demoPool.contractId).toScVal()]),
-    xdr.ScVal.scvVec([new Address(demoSwap.contractId).toScVal()]),
+    xdr.ScVal.scvVec([new Address(simulationPool.contractId).toScVal()]),
+    xdr.ScVal.scvVec([new Address(simSwap.contractId).toScVal()]),
   ]);
-  const demoProtector = await deployCustom(server, deployer, "KyroosProtector (demo guard)", protUp.wasmHashBuf, [
-    new Address(demoPolicy.contractId).toScVal(),
-    new Address(demoGuard.contractId).toScVal(),
+  const simProtector = await deployCustom(server, deployer, "KyroosProtector (simulation guard)", protUp.wasmHashBuf, [
+    new Address(simPolicy.contractId).toScVal(),
+    new Address(simGuard.contractId).toScVal(),
   ]);
 
   // Verify real guard on XLM + kUSDC
@@ -390,13 +390,13 @@ async function main() {
     swapAdapter: realSwap.contractId,
     kyroosPolicy: realPolicy.contractId,
     kyroosProtector: realProtector.contractId,
-    demoOracleA: oracleA.contractId,
-    demoOracleB: oracleB.contractId,
-    demoDualOracleGuard: demoGuard.contractId,
-    demoPool: demoPool.contractId,
-    demoSwapAdapter: demoSwap.contractId,
-    demoKyroosPolicy: demoPolicy.contractId,
-    demoKyroosProtector: demoProtector.contractId,
+    simulationOracleA: oracleA.contractId,
+    simulationOracleB: oracleB.contractId,
+    simulationDualOracleGuard: simGuard.contractId,
+    simulationPool: simulationPool.contractId,
+    simulationSwapAdapter: simSwap.contractId,
+    simulationKyroosPolicy: simPolicy.contractId,
+    simulationKyroosProtector: simProtector.contractId,
     keeperPublicKey: keeperPub,
     deployedAt: new Date().toISOString(),
     txHashes: {
@@ -406,9 +406,9 @@ async function main() {
       swapAdapter: realSwap.txHash,
       kyroosPolicy: realPolicy.txHash,
       kyroosProtector: realProtector.txHash,
-      demoSwapAdapter: demoSwap.txHash,
-      demoKyroosPolicy: demoPolicy.txHash,
-      demoKyroosProtector: demoProtector.txHash,
+      simulationSwapAdapter: simSwap.txHash,
+      simulationKyroosPolicy: simPolicy.txHash,
+      simulationKyroosProtector: simProtector.txHash,
     },
   };
   writeFileSync(NETWORKS_PATH, `${JSON.stringify(networks, null, 2)}\n`, "utf8");
@@ -416,6 +416,6 @@ async function main() {
 }
 
 main().catch((err) => {
-  console.error("[deploy-demo-track] FAILED:", err);
+  console.error("[deploy-simulation-track] FAILED:", err);
   process.exit(1);
 });

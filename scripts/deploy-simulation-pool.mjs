@@ -3,20 +3,20 @@ import { randomBytes } from "node:crypto";
 import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createRequire } from "node:module";
-import { syncTestnetDemoOracle } from "../packages/sdk/dist/index.js";
+import { syncTestnetSimulationOracle } from "../packages/sdk/dist/index.js";
 
 /**
- * Kyroos Finance — Blend Testnet Demo Pool Setup (DEMO ENVIRONMENT ONLY)
+ * Kyroos Finance Ã¢â‚¬â€ Blend Testnet simulation pool Setup (SIMULATION ENVIRONMENT ONLY)
  *
  * Kyroos is a non-custodial protection layer, NOT a lender or liquidity provider.
- * This script deploys/maintains an isolated Blend V2 demo pool on Stellar Testnet
+ * This script deploys/maintains an isolated Blend V2 simulation pool on Stellar Testnet
  * via Blend's PoolFactory purely for live Testnet demonstrations:
- *   - Deploys a demo pool via `networks.testnet.blendV2.factory` (XLM + USDC reserves)
+ *   - Deploys a simulation pool via `networks.testnet.blendV2.factory` (XLM + USDC reserves)
  *   - Syncs `networks.testnet.blendV2.mockOracle` with live DualOracleGuard prices
- *   - Seeds demo USDC liquidity from `.env` (`DEPLOYER_SECRET`, `DEMO_POOL_USDC_SEED`)
+ *   - Seeds simulation USDC liquidity from `.env` (`DEPLOYER_SECRET`, `SIMULATION_POOL_USDC_SEED`)
  *
  * Usage:
- *   node scripts/deploy-demo-pool.mjs [--deploy | --sync-only]
+ *   node scripts/deploy-simulation-pool.mjs [--deploy | --sync-only]
  */
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
@@ -124,7 +124,7 @@ async function main() {
   const oracleArg = oracleFlagIdx >= 0 ? process.argv[oracleFlagIdx + 1] : undefined;
 
   if (!env.DEPLOYER_SECRET) {
-    throw new Error("Missing DEPLOYER_SECRET in .env / environment (Testnet demo admin required)");
+    throw new Error("Missing DEPLOYER_SECRET in .env / environment (Testnet simulation admin required)");
   }
   const networks = JSON.parse(readFileSync(NETWORKS_PATH, "utf8"));
   const t = networks.testnet;
@@ -132,16 +132,16 @@ async function main() {
   const server = new rpc.Server(rpcUrl);
   const adminKp = Keypair.fromSecret(env.DEPLOYER_SECRET);
   let targetPoolId = t.blendV2.pool;
-  let demoOracleId = oracleArg || env.DEMO_ORACLE_ID || t.kyroos.demoOracle;
+  let simulationOracleId = oracleArg || env.SIMULATION_ORACLE_ID || t.kyroos.simulationOracleA;
 
   if (deployMode) {
-    if (!demoOracleId) {
-      throw new Error("Provide --oracle <DEMO_ORACLE_ID> or set kyroos.demoOracle before --deploy (shared mockOracle is disallowed)");
+    if (!simulationOracleId) {
+      throw new Error("Provide --oracle <SIMULATION_ORACLE_ID> or set kyroos.simulationOracleA before --deploy (shared mockOracle is disallowed)");
     }
-    if (demoOracleId === t.blendV2.mockOracle) {
-      throw new Error(`Refusing to bind shared Blend mockOracle (${t.blendV2.mockOracle}) to a new demo pool`);
+    if (simulationOracleId === t.blendV2.mockOracle) {
+      throw new Error(`Refusing to bind shared Blend mockOracle (${t.blendV2.mockOracle}) to a new simulation pool`);
     }
-    console.log(`[demo-pool] Deploying isolated Testnet demo pool via Blend PoolFactory using demoOracle=${demoOracleId}...`);
+    console.log(`[simulation-pool] Deploying isolated Testnet simulation pool via Blend PoolFactory using simulationOracle=${simulationOracleId}...`);
     const factory = new Contract(t.blendV2.factory);
     const salt = randomBytes(32);
     const deployTx = await sendTx(
@@ -150,9 +150,9 @@ async function main() {
       factory.call(
         "deploy",
         new Address(adminKp.publicKey()).toScVal(),
-        xdr.ScVal.scvString("Kyroos Testnet Demo Pool"),
+        xdr.ScVal.scvString("Kyroos Testnet Simulation Pool"),
         xdr.ScVal.scvBytes(salt),
-        new Address(demoOracleId).toScVal(),
+        new Address(simulationOracleId).toScVal(),
         xdr.ScVal.scvU32(2_000_000),
         xdr.ScVal.scvU32(4),
         nativeToScVal(50_000_000n, { type: "i128" }),
@@ -160,47 +160,47 @@ async function main() {
     );
     const poolAddrVal = deployTx.res.returnValue;
     targetPoolId = String(scValToNative(poolAddrVal));
-    console.log(`[demo-pool] Deployed Testnet demo pool: ${targetPoolId} (tx=${deployTx.hash})`);
+    console.log(`[simulation-pool] Deployed Testnet simulation pool: ${targetPoolId} (tx=${deployTx.hash})`);
 
     const pool = new Contract(targetPoolId);
-    console.log("[demo-pool] Configuring XLM (c=0.75, l=0.85) + USDC (c=0.90, l=0.95) reserves...");
+    console.log("[simulation-pool] Configuring XLM (c=0.75, l=0.85) + USDC (c=0.90, l=0.95) reserves...");
     const qXlm = await sendTx(
       server,
       adminKp,
       pool.call("queue_set_reserve", new Address(t.tokens.xlmSac).toScVal(), buildReserveMetadata(0, 7_500_000, 8_500_000)),
     );
-    console.log(`[demo-pool] queue_set_reserve(XLM) tx=${qXlm.hash}`);
+    console.log(`[simulation-pool] queue_set_reserve(XLM) tx=${qXlm.hash}`);
     const sXlm = await sendTx(server, adminKp, pool.call("set_reserve", new Address(t.tokens.xlmSac).toScVal()));
-    console.log(`[demo-pool] set_reserve(XLM) tx=${sXlm.hash}`);
+    console.log(`[simulation-pool] set_reserve(XLM) tx=${sXlm.hash}`);
 
     const qUsdc = await sendTx(
       server,
       adminKp,
       pool.call("queue_set_reserve", new Address(t.tokens.blendUsdc).toScVal(), buildReserveMetadata(1, 9_000_000, 9_500_000)),
     );
-    console.log(`[demo-pool] queue_set_reserve(USDC) tx=${qUsdc.hash}`);
+    console.log(`[simulation-pool] queue_set_reserve(USDC) tx=${qUsdc.hash}`);
     const sUsdc = await sendTx(server, adminKp, pool.call("set_reserve", new Address(t.tokens.blendUsdc).toScVal()));
-    console.log(`[demo-pool] set_reserve(USDC) tx=${sUsdc.hash}`);
+    console.log(`[simulation-pool] set_reserve(USDC) tx=${sUsdc.hash}`);
     const st = await sendTx(server, adminKp, pool.call("set_status", xdr.ScVal.scvU32(0)));
-    console.log(`[demo-pool] set_status(0) tx=${st.hash}`);
+    console.log(`[simulation-pool] set_status(0) tx=${st.hash}`);
 
-    t.kyroos.demoOracle = demoOracleId;
+    t.kyroos.simulationOracleA = simulationOracleId;
     t.blendV2.pool = targetPoolId;
     writeFileSync(NETWORKS_PATH, `${JSON.stringify(networks, null, 2)}\n`, "utf8");
-    console.log("[demo-pool] Pool is ACTIVE; recorded demoOracle + pool ID in packages/math-vectors/networks.json");
+    console.log("[simulation-pool] Pool is ACTIVE; recorded simulationOracle + pool ID in packages/math-vectors/networks.json");
   }
 
   if (syncOnly || deployMode) {
-    console.log("[demo-pool] Syncing Testnet demo oracle (Kyroos-controlled) to DualOracleGuard validate_price (p_min_14)...");
-    const synced = await syncTestnetDemoOracle({
+    console.log("[simulation-pool] Syncing Testnet simulation oracle (Kyroos-controlled) to DualOracleGuard validate_price (p_min_14)...");
+    const synced = await syncTestnetSimulationOracle({
       signerKeypair: adminKp,
-      demoOracleId,
+      simulationOracleId,
       rpcUrlOverride: rpcUrl,
     });
-    console.log("[demo-pool] Demo oracle sync result:", synced);
+    console.log("[simulation-pool] Simulation oracle sync result:", synced);
   }
 
-  const usdcSeedRaw = env.DEMO_POOL_USDC_SEED ? BigInt(env.DEMO_POOL_USDC_SEED) : 0n;
+  const usdcSeedRaw = env.SIMULATION_POOL_USDC_SEED ? BigInt(env.SIMULATION_POOL_USDC_SEED) : 0n;
   if (usdcSeedRaw > 0n) {
     const seedKp = env.TEST_USER_SECRET ? Keypair.fromSecret(env.TEST_USER_SECRET) : adminKp;
     const pool = new Contract(targetPoolId);
@@ -210,13 +210,13 @@ async function main() {
       seedKp,
       pool.call("submit", signerAddr, signerAddr, signerAddr, encodeSupplyRequest(t.tokens.blendUsdc, usdcSeedRaw)),
     );
-    console.log(`[demo-pool] Seeded ${usdcSeedRaw}stroops Blend USDC into Testnet demo pool (tx=${res.hash})`);
+    console.log(`[simulation-pool] Seeded ${usdcSeedRaw}stroops Blend USDC into Testnet simulation pool (tx=${res.hash})`);
   } else {
-    console.log("[demo-pool] DEMO_POOL_USDC_SEED not set/0; skipping USDC supply seed.");
+    console.log("[simulation-pool] SIMULATION_POOL_USDC_SEED not set/0; skipping USDC supply seed.");
   }
 }
 
 main().catch((err) => {
-  console.error("[demo-pool] failed:", err);
+  console.error("[simulation-pool] failed:", err);
   process.exit(1);
 });

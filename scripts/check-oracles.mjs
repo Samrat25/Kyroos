@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createRequire } from "node:module";
+import { assertTestnetOnly, loadMergedEnv } from "./_testnet-safety.mjs";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const ROOT = resolve(__dirname, "..");
@@ -109,9 +110,9 @@ async function getLedgerNowSecs() {
 async function inspectAsset(server, nowSecs, symbol, assetId) {
   console.log(`\n==================== ${symbol} (${assetId}) ====================`);
 
-  const poolOracleId = cfg.kyroos.demoOracle || cfg.blendV2.mockOracle;
-  const poolOracleLabel = cfg.kyroos.demoOracle
-    ? "Testnet demo oracle (Kyroos-controlled)"
+  const poolOracleId = cfg.kyroos.simulationOracleA || cfg.blendV2.mockOracle;
+  const poolOracleLabel = cfg.kyroos.simulationOracleA
+    ? "Testnet simulation oracle (Kyroos-controlled)"
     : "Blend MockOracle (shared)";
 
   const [
@@ -263,6 +264,8 @@ async function inspectAsset(server, nowSecs, symbol, assetId) {
 }
 
 async function main() {
+  const env = loadMergedEnv(ROOT);
+  assertTestnetOnly({ networkPassphrase: cfg.networkPassphrase, rpcUrl: RPC_URL, env });
   const { ledgerSeq, nowSecs, closedAt } = await getLedgerNowSecs();
   console.log(`Kyroos Testnet Oracle Diagnostics`);
   console.log(`RPC: ${RPC_URL}`);
@@ -271,8 +274,8 @@ async function main() {
   console.log(`Reflector CEX/DEX: ${cfg.oracles.reflectorExternalCexDex}`);
   console.log(`RedStone MultiFeed: ${cfg.oracles.redstoneMultiFeedAdapter}`);
   console.log(`RedStone SEP-40 Adapter: ${cfg.kyroos.redstoneSep40Adapter}`);
-  if (cfg.kyroos.demoOracle) {
-    console.log(`Testnet demo oracle (Kyroos-controlled): ${cfg.kyroos.demoOracle}`);
+  if (cfg.kyroos.simulationOracleA) {
+    console.log(`Testnet simulation oracle (Kyroos-controlled): ${cfg.kyroos.simulationOracleA}`);
   }
   console.log(`Blend MockOracle (shared): ${cfg.blendV2.mockOracle}`);
 

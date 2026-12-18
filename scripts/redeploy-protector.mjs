@@ -115,20 +115,20 @@ async function main() {
     new Address(t.kyroos.kyroosPolicy).toScVal(),
     new Address(t.kyroos.dualOracleGuard).toScVal(),
   ]);
-  const demoProtector = await deployCustom(server, deployer, "KyroosProtector (demo guard)", wasmHashBuf, [
-    new Address(t.kyroos.demoKyroosPolicy).toScVal(),
-    new Address(t.kyroos.demoDualOracleGuard).toScVal(),
+  const simProtector = await deployCustom(server, deployer, "KyroosProtector (simulation guard)", wasmHashBuf, [
+    new Address(t.kyroos.simulationKyroosPolicy).toScVal(),
+    new Address(t.kyroos.simulationDualOracleGuard).toScVal(),
   ]);
 
   t.kyroos.kyroosProtector = realProtector.contractId;
-  t.kyroos.demoKyroosProtector = demoProtector.contractId;
+  t.kyroos.simulationKyroosProtector = simProtector.contractId;
   t.kyroos.deployedAt = new Date().toISOString();
   t.kyroos.txHashes.kyroosProtectorUpload = upTx.hash;
   t.kyroos.txHashes.kyroosProtector = realProtector.txHash;
-  t.kyroos.txHashes.demoKyroosProtector = demoProtector.txHash;
+  t.kyroos.txHashes.simulationKyroosProtector = simProtector.txHash;
 
   writeFileSync(NETWORKS_PATH, `${JSON.stringify(networks, null, 2)}\n`, "utf8");
-  console.log("[done] Updated kyroosProtector & demoKyroosProtector in packages/math-vectors/networks.json");
+  console.log("[done] Updated kyroosProtector & simulationKyroosProtector in packages/math-vectors/networks.json");
 }
 
 main().catch((err) => {
