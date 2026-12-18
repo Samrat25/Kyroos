@@ -69,11 +69,11 @@ async function sendCall(server, kp, contractId, method, args = []) {
     try {
       const acc = await server.getAccount(kp.publicKey());
       const built = new TransactionBuilder(acc, {
-        fee: String(Number(BASE_FEE) * 250),
+        fee: String(Number(BASE_FEE) * 400),
         networkPassphrase: Networks.TESTNET,
       })
         .addOperation(new Contract(contractId).call(method, ...args))
-        .setTimeout(60)
+        .setTimeout(90)
         .build();
       const prepared = await server.prepareTransaction(built);
       prepared.sign(kp);
@@ -81,7 +81,7 @@ async function sendCall(server, kp, contractId, method, args = []) {
       if (sent.status === "ERROR") {
         throw new Error(`sendTransaction ERROR: ${JSON.stringify(sent.errorResult)}`);
       }
-      for (let i = 0; i < 45; i++) {
+      for (let i = 0; i < 60; i++) {
         await new Promise((r) => setTimeout(r, 1500));
         const res = await server.getTransaction(sent.hash);
         if (res.status === rpc.Api.GetTransactionStatus.SUCCESS) {
@@ -94,7 +94,15 @@ async function sendCall(server, kp, contractId, method, args = []) {
       throw new Error(`Timeout waiting for tx ${sent.hash}`);
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
-      if (attempt < 3 && (msg.includes("fetch failed") || msg.includes("ECONNRESET") || msg.includes("ETIMEDOUT"))) {
+      if (
+        attempt < 3 &&
+        (msg.includes("fetch failed") ||
+          msg.includes("ECONNRESET") ||
+          msg.includes("ETIMEDOUT") ||
+          msg.includes("Timeout waiting for tx") ||
+          msg.includes("TRY_AGAIN_LATER") ||
+          msg.includes("tx_bad_seq"))
+      ) {
         await new Promise((r) => setTimeout(r, 2000 * attempt));
         continue;
       }
