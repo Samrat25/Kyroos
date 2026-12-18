@@ -1,0 +1,53 @@
+{
+  "poolId": "CCEBVDYM32YNYCVNRXQKDFFPISJJCV557CDZEIRBEE4NCV4KHPQ44HGF",
+  "note": "Demonstrates Kyroos guard + Stage 1 Reserve-First execution on real Blend Testnet pool CCEBVD using a Trigger-test setup (pool mockOracle is skewed vs guard price); NOT a live XLM price crash.",
+  "sponsor": "GDD353RWK3DCILLY53MY72ZQSIWDTLIGETEPOK2HPANRBEDVOPAH33PU",
+  "txs": {
+    "deploySmartAccount": {
+      "hash": "83dcb73b43a2e60d6c8038ef75ca774774b38125df44bb6f8e2ae01af0e4621f",
+      "url": "https://stellar.expert/explorer/testnet/tx/83dcb73b43a2e60d6c8038ef75ca774774b38125df44bb6f8e2ae01af0e4621f"
+    },
+    "fundSmartAccount": {
+      "hash": "188359dda1672963a05099efad04db3b3a4948deb7d8b00b9c9f8520c7b8de4c",
+      "url": "https://stellar.expert/explorer/testnet/tx/188359dda1672963a05099efad04db3b3a4948deb7d8b00b9c9f8520c7b8de4c"
+    },
+    "supplyAndBorrow": {
+      "hash": "7a485bdf1116befab7191c0ac3813db223abe3375366f0f9e63b777adb2d9620",
+      "url": "https://stellar.expert/explorer/testnet/tx/7a485bdf1116befab7191c0ac3813db223abe3375366f0f9e63b777adb2d9620"
+    },
+    "armPolicy": {
+      "hash": "e00dcf347a01b3f4ea9f493efeec1bf7fae5a9abd2a579566c4c624ad75e7e00",
+      "url": "https://stellar.expert/explorer/testnet/tx/e00dcf347a01b3f4ea9f493efeec1bf7fae5a9abd2a579566c4c624ad75e7e00"
+    },
+    "stage1Protect": {
+      "hash": "a14dcdadf4868a52310d004619ea6bae8393649192aceacd4cf9da3857743811",
+      "url": "https://stellar.expert/explorer/testnet/tx/a14dcdadf4868a52310d004619ea6bae8393649192aceacd4cf9da3857743811"
+    }
+  },
+  "before": {
+    "collateralXlm": "2499.99",
+    "debtUsdc": "210.00",
+    "reserveUsdc": "210.00",
+    "guardXlmUsd": "0.1172",
+    "poolOracleXlmUsd": "0.4200",
+    "guardHf": "1.1931",
+    "poolOracleHf": "4.2749"
+  },
+  "after": {
+    "collateralXlm": "2500.00",
+    "debtUsdc": "151.85",
+    "reserveUsdc": "151.85",
+    "guardHf": "1.6500",
+    "poolOracleHf": "5.9119"
+  },
+  "smartAccount": "CCML4SZOEWSMX4NRPWVXUY55OUMPCBJ77KJO4YE7LF6K53SV3KOIKLJS",
+  "ruleId": 1,
+  "resources": {
+    "cpuInstructions": 64022197,
+    "readEntries": 46,
+    "writeEntries": 8,
+    "readBytes": 0,
+    "writeBytes": 1672,
+    "minResourceFee": "3225396"
+  }
+}

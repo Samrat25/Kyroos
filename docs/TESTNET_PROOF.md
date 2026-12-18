@@ -110,6 +110,19 @@ Deployed isolated pool `CCZCSAVBDFGVWHF577HINE5XC7SUUO5UA3ZNN5SRWVQLVWSIPZ7ZHG22
   - Comet LP (`CA5UT...`): mints only via `join_pool` / `dep_tokn_amt_in_get_lp_tokns_out` backed by real `BLND` and/or `USDC`.
 - **Stopped cleanly:** Pool `CBAIM3...` and `CCZCS...` are parked as **`"created, not active"`**; no more BLND or Blend USDC work.
 
+### 4e. Measured Public Liquidity vs. Backstop Gap (`CBAIM3...`) & Message for Blend Team
+Re-verified on-chain against `CBDVWXT...` (backstop), `CA5UT...` (Comet 80:20 `BLND:USDC`), and Soroswap Testnet pairs:
+- **Comet `CA5UT...` Live State:** `totalSupply = 1,404,827.20 LP`, `BLND = 11,336,291.15`, `blendUsdc = 832,145.50` (`1 LP = 8.0695 BLND + 0.5923 Blend USDC`; `Comet spot = 0.2945 Blend USDC/BLND`).
+- **Required for Blend Activation (`PC = BLND^0.8 * USDC^0.2 >= 200,000`):** **~`41,786.53` Comet LP** = **`337,197.50 BLND` + `24,752.13 Blend USDC`** (vs. `0` currently deposited on `CBAIM3...`, and `55,922.95 LP` on active shared pool `CCEBVD...`).
+- **Available Public Testnet Liquidity:**
+  - `Soroswap XLM/BLND`: **does not exist (`null`)** on factory `CDP3HM...`.
+  - `Soroswap blendUsdc/BLND` (`CCLDDDTH2CWR32CMZVFNVW5W5CKDI3M5VN4XRF7IEQZUSMQOS7CA3Q2K`): total reserves = **`2,261.00 BLND`** + **`221.74 Blend USDC`** (< 0.7% of BLND needed).
+  - `Soroswap xlmBlendUsdc` (`CBR76WMT6J733CCVBP23M2EL5QGP5HXLPEFNFZGZ7IB6QHOJAHP7YM3V`): total reserves = **`14,984.85 Blend USDC`** + **`67,905.89 XLM`** (`1,000 XLM` quotes `216.83 Blend USDC`; `5,000 XLM` quotes `1,024.81 Blend USDC`).
+- **Conclusion:** Activation cannot be reached with public swaps or small Testnet env spend caps; `CBAIM3...` stays parked (not added to `networks.json` under `ownPool`).
+
+> **Message for Blend Team (Testnet Pool Activation Request):**
+> Hi Blend team — we are building Kyroos Finance, an open-source non-custodial liquidation protection layer on Stellar Smart Accounts (`v0.8.0`). We deployed an isolated Testnet demo pool (`CBAIM3BJ5YTCZ3TBJC3MVKMAJ6FSKLSZ5OM6GQ5G7KN2MKIU5VEA64JR`) paired with a Reflector/RedStone-synced SEP-40 oracle (`CBUSTX5FFSAXWJC7YKWTAFLMFILTB3U7CVLTA5XMTEHU7BXNKRHTCXGH`, avoiding writes to the shared `CAZOKR...` mock oracle), with XLM/USDC reserves queued and set. Activating `set_status(0)` currently returns `#1204 StatusNotAllowed` because `CBAIM3...` has `0` backstop LP (`41,786.53` Comet LP = `~337,198 BLND + ~24,752 Blend USDC` required, far exceeding public Testnet AMM liquidity where `blendUsdc/BLND` holds only `2,261 BLND`). Could you please grant or seed the backstop LP deposit for `CBAIM3BJ5YTCZ3TBJC3MVKMAJ6FSKLSZ5OM6GQ5G7KN2MKIU5VEA64JR` (and/or seed `blendUsdc` reserve liquidity) so we can verify Stage 2 Mode B swaps against a real Blend factory pool on Testnet? Thank you!
+
 ---
 
 ## 5. Demo Token Track (`kUSDC`, `XLM/kUSDC`, Controlled Demo Guard & Blend-Compatible `KyroosDemoPool`)
@@ -215,6 +228,19 @@ Opened a real position on `CCEBVDYM32YNYCVNRXQKDFFPISJJCV557CDZEIRBEE4NCV4KHPQ44
 | `CCEBVD::submit` (`1,000 XLM` + `95 USDC`) | [`76e5b5cc751a1ce71c03b104599684be9b4443b3dda5ae8bafbac5a0bc17650d`](https://stellar.expert/explorer/testnet/tx/76e5b5cc751a1ce71c03b104599684be9b4443b3dda5ae8bafbac5a0bc17650d) | **`1.0857659`** | **`3.7799999`** | `95.00 USDC` kept as reserve (`oracleSpread = 20 bps`) |
 | `KyroosProtector::activate_policy` (`ruleId = 1`) | [`e7a2b8a8efc78210b1631c4b485169e42c962c505a1740f7d12bf82898935c7f`](https://stellar.expert/explorer/testnet/tx/e7a2b8a8efc78210b1631c4b485169e42c962c505a1740f7d12bf82898935c7f) | `1.0857659` | `3.7799999` | `trigger = 1.15`, `target = 1.30`, `maxCost = 200 bps` |
 | **Stage 1 `KyroosProtector::protect()`** *(ledger 6302507)* | [`1ee1d5431f3609c36ee180f32b0812fef5fb0668930be4ff1babcff52a6e8f95`](https://stellar.expert/explorer/testnet/tx/1ee1d5431f3609c36ee180f32b0812fef5fb0668930be4ff1babcff52a6e8f95) | **`1.3000009`** | **`4.5258403`** | Repaid **`15.6555072 USDC`** (`0 XLM` sold); `cpu = 63,928,101` (`15.98%`), `readEntries = 46`, `writeEntries = 8`, `writeBytes = 1,672 B` |
+
+### 7b. Follow-Up Run: Real Blend USDC Swap (`DEMO_USER_SECRET`) & `CCEBVD...` Trigger-Test Stage 1 Run
+> **Scope Note:** The run below demonstrates Kyroos's guard + Stage 1 Reserve-First execution on the real Blend Testnet pool `CCEBVD...` using a Trigger-test policy threshold (`1.35` vs guard `HF = 1.1942`) due to the skewed `$0.42` pool oracle — **it does NOT simulate or prove a live XLM price crash.**
+
+| Step | Account / Target | Tx Hash | Result / Observed State |
+| :--- | :--- | :--- | :--- |
+| `tokens.blendUsdc::trust` | `GBDU4OAZ...` | [`d3e3a6d94eea2174e3c5054c3f42e1f45afbfe8a0dc83f5fb6a696bbd3935c25`](https://stellar.expert/explorer/testnet/tx/d3e3a6d94eea2174e3c5054c3f42e1f45afbfe8a0dc83f5fb6a696bbd3935c25) | Established SAC trustline for `CAQCFV...` |
+| Soroswap `50 XLM -> tokens.blendUsdc` (`CBR76WMT...`) | `GBDU4OAZ...` | [`50b1b84568205eca9345a1c42d96eb322af0a20c91165e7525b66d52ef36f4d2`](https://stellar.expert/explorer/testnet/tx/50b1b84568205eca9345a1c42d96eb322af0a20c91165e7525b66d52ef36f4d2) | Confirmed **`+11.0085496` Blend USDC** (`tokens.blendUsdc` `CAQCFV...`) received (`contract_debited` effect) |
+| Deploy Smart Account v0.8.0 | `CDBXOIXF3AMACREEBC3TP33QKIPFT76FJJGWIEU5HJP2TPBGVL54LTBO` | [`ec5d1adf223d2509747a7562459ffafcd321a322aee5c53a3427fbc54e44664d`](https://stellar.expert/explorer/testnet/tx/ec5d1adf223d2509747a7562459ffafcd321a322aee5c53a3427fbc54e44664d) | WebAuthn v0.8.0 vault deployed via `TEST_USER_SECRET` (`GDD353RW...`) |
+| Fund SA (`3,000 XLM`) | `CDBXOIXF...` | [`b891684d49bbf662af5835479260d2219cd6640f7aa47d7683f0298b543bed44`](https://stellar.expert/explorer/testnet/tx/b891684d49bbf662af5835479260d2219cd6640f7aa47d7683f0298b543bed44) | `3,000 XLM` moved to SA |
+| Supply `2,500 XLM` + Borrow `210 USDC` (`CCEBVD...`) | `CDBXOIXF...` | [`b572976838b45e6d18dba7c7bf3ada72b162daa6a552be42277e38df420d8bb0`](https://stellar.expert/explorer/testnet/tx/b572976838b45e6d18dba7c7bf3ada72b162daa6a552be42277e38df420d8bb0) | **Before:** Guard HF **`1.1942`** (`$0.1173`), Pool Oracle HF **`4.2749`** (`$0.4200`) |
+| Arm `KyroosPolicy` (`ruleId = 1`) | `CDBXOIXF...` | [`92018c81acb90f04dd52f83dc399f04ea1a88be640cfcb0e671938465941c860`](https://stellar.expert/explorer/testnet/tx/92018c81acb90f04dd52f83dc399f04ea1a88be640cfcb0e671938465941c860) | Trigger `1.35`, Target `1.65`, Max Cost `200 bps` |
+| Live Stage 1 `protect()` (single run) | `CDBXOIXF...` | [`652d5376a134c44a26c2effd0d9dab6b238e1e6d08cd7eae63053f2ff893b0b2`](https://stellar.expert/explorer/testnet/tx/652d5376a134c44a26c2effd0d9dab6b238e1e6d08cd7eae63053f2ff893b0b2) | **After:** Guard HF **`1.6485`**, Pool Oracle HF **`5.9066`**; Debt `$210.00 -> $151.99` (`0 XLM` sold) |
 
 ---
 
