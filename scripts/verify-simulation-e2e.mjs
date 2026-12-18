@@ -348,7 +348,7 @@ async function main() {
 
     // 4. Arm Kavach on Simulation Stack (simulationKyroosProtector)
     console.log(
-      "[4/8] Arming Kavach (simulationKyroosProtector::activate_policy: trigger=1.15, target=1.30, maxCostBps=350)...",
+      "[4/8] Arming Kavach (simulationKyroosProtector::activate_policy: trigger=1.15, target=1.30, maxCostBps=450)...",
     );
     const paramsSc = encodeKyroosAccountParams({
       protector: cfg.kyroos.simulationKyroosProtector,
@@ -358,7 +358,7 @@ async function main() {
       debtAsset: cfg.tokens.kusdc,
       triggerHf7: 11_500_000n,
       targetHf7: 13_000_000n,
-      maxCostBps: 350n,
+      maxCostBps: 450n,
       maxRepayPerAction: 50_000_000_000n,
       dailyCap: 100_000_000_000n,
       cooldownLedgers: 15,
