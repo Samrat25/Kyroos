@@ -602,7 +602,7 @@ export async function fetchLiveTestnetSnapshot(
   const secondaryOracleId = demoMode && cfg.kyroos.demoOracleB ? cfg.kyroos.demoOracleB : cfg.kyroos.redstoneSep40Adapter;
   const policyId = demoMode && cfg.kyroos.demoKyroosPolicy ? cfg.kyroos.demoKyroosPolicy : cfg.kyroos.kyroosPolicy;
   const protectorId = demoMode && cfg.kyroos.demoKyroosProtector ? cfg.kyroos.demoKyroosProtector : cfg.kyroos.kyroosProtector;
-  const poolOracleId = demoMode && cfg.kyroos.demoOracleA ? cfg.kyroos.demoOracleA : (cfg.kyroos.demoOracle || cfg.blendV2.mockOracle);
+  const poolOracleId = demoMode && cfg.kyroos.demoOracleA ? cfg.kyroos.demoOracleA : cfg.blendV2.mockOracle;
 
   const [
     guardCfgRaw,
@@ -810,6 +810,354 @@ export async function fetchLiveTestnetSnapshot(
     hf7,
     protectorRuleId,
     policyState,
+    fetchedAt: Date.now(),
+  };
+}
+
+export type OracleAssetSymbol = "XLM" | "USDC" | "kUSDC";
+
+export type OracleRowStatus = "OK" | "DIVERGENCE" | "STALE" | "UNAVAILABLE";
+
+export interface OracleTickEntry {
+  tsSecs: number;
+  price14: bigint;
+}
+
+export interface OracleAssetReport {
+  asset: OracleAssetSymbol;
+  assetId: string;
+  primarySourceName: string;
+  secondarySourceName: string;
+  primaryPrice14: bigint | null;
+  secondaryPrice14: bigint | null;
+  guardPrice14: bigint | null;
+  blendPoolOracle14: bigint | null;
+  demoPoolOracle14: bigint | null;
+  ageSecs: number | null;
+  spreadBps: number | null;
+  status: OracleRowStatus;
+  errorDetail: string | null;
+  primaryTicks: OracleTickEntry[];
+  secondaryTicks: OracleTickEntry[];
+}
+
+export interface OracleHistorySnapshot {
+  ledgerSequence: number;
+  maxDevBps: bigint;
+  assets: Record<OracleAssetSymbol, OracleAssetReport>;
+  fetchedAt: number;
+}
+
+export async function fetchTokenBalancesAll7(
+  accountAddress: string,
+  rpcUrl?: string,
+): Promise<{ xlm7: bigint; usdc7: bigint; kusdc7: bigint }> {
+  const cfg = getTestnetConfig();
+  const server = new rpc.Server(rpcUrl ?? cfg.sorobanRpc);
+  const addrVal = Address.fromString(accountAddress).toScVal();
+  const [xlmRaw, usdcRaw, kusdcRaw] = await Promise.all([
+    simulateRead(server, cfg.tokens.xlmSac, "balance", [addrVal]).catch(() => 0n),
+    simulateRead(server, cfg.tokens.blendUsdc, "balance", [addrVal]).catch(() => 0n),
+    cfg.tokens.kusdc
+      ? simulateRead(server, cfg.tokens.kusdc, "balance", [addrVal]).catch(() => 0n)
+      : Promise.resolve(0n),
+  ]);
+  return {
+    xlm7: BigInt((xlmRaw as bigint | number | string) ?? 0n),
+    usdc7: BigInt((usdcRaw as bigint | number | string) ?? 0n),
+    kusdc7: BigInt((kusdcRaw as bigint | number | string) ?? 0n),
+  };
+}
+
+function normalizeSep40TicksArray(raw: unknown, decimals: number | null): OracleTickEntry[] {
+  if (!Array.isArray(raw) || decimals === null) return [];
+  const out: OracleTickEntry[] = [];
+  for (const entry of raw) {
+    const norm = normalizeSep40Tick(entry, decimals);
+    if (norm && norm.tsSecs > 0 && norm.price14 > 0n) {
+      out.push({ tsSecs: norm.tsSecs, price14: norm.price14 });
+    }
+  }
+  out.sort((a, b) => a.tsSecs - b.tsSecs);
+  return out;
+}
+
+function computeSpreadBpsBigInt(a14: bigint | null, b14: bigint | null): number | null {
+  if (a14 === null || b14 === null || a14 <= 0n || b14 <= 0n) return null;
+  const diff = a14 >= b14 ? a14 - b14 : b14 - a14;
+  const minP = a14 < b14 ? a14 : b14;
+  return Number((diff * 10_000n) / minP);
+}
+
+function classifyOracleReportStatus(input: {
+  pA14: bigint | null;
+  pB14: bigint | null;
+  spreadBps: number | null;
+  maxDevBps: bigint;
+  guardErr: string | null;
+}): OracleRowStatus {
+  if (input.pA14 === null || input.pB14 === null || input.pA14 <= 0n || input.pB14 <= 0n) {
+    return "UNAVAILABLE";
+  }
+  if (input.guardErr) {
+    const low = input.guardErr.toLowerCase();
+    if (low.includes("#1103") || low.includes("#1104") || low.includes("stale") || low.includes("ticks")) {
+      return "STALE";
+    }
+    if (low.includes("#1105") || low.includes("div") || low.includes("spread")) {
+      return "DIVERGENCE";
+    }
+  }
+  if (input.spreadBps !== null && BigInt(input.spreadBps) > input.maxDevBps) {
+    return "DIVERGENCE";
+  }
+  return input.guardErr ? "STALE" : "OK";
+}
+
+/**
+ * Fetches live SEP-40 tick histories and guard/pool statuses for XLM, USDC, and kUSDC
+ * strictly from Testnet contracts without inventing or interpolating fallback prices.
+ */
+export async function fetchOracleTickHistory(rpcUrlOverride?: string): Promise<OracleHistorySnapshot> {
+  const cfg = getTestnetConfig();
+  const rpcUrl = rpcUrlOverride ?? cfg.sorobanRpc;
+  const server = new rpc.Server(rpcUrl);
+  const nowSecs = Math.floor(Date.now() / 1000);
+
+  const xlmArg = encodeSep40StellarAsset(cfg.tokens.xlmSac);
+  const usdcArg = encodeSep40StellarAsset(cfg.tokens.blendUsdc);
+  const kusdcId = cfg.tokens.kusdc ?? cfg.tokens.blendUsdc;
+  const kusdcArg = encodeSep40StellarAsset(kusdcId);
+
+  const [
+    latestLedger,
+    maxDevRaw,
+    refDecRaw,
+    secDecRaw,
+    blendDecRaw,
+    demoADecRaw,
+    demoBDecRaw,
+    refXlmTicksRaw,
+    secXlmTicksRaw,
+    refUsdcTicksRaw,
+    secUsdcTicksRaw,
+    demoAXlmTicksRaw,
+    demoBXlmTicksRaw,
+    demoAKusdcTicksRaw,
+    demoBKusdcTicksRaw,
+    refXlmLastRaw,
+    secXlmLastRaw,
+    refUsdcLastRaw,
+    secUsdcLastRaw,
+    blendXlmLastRaw,
+    blendUsdcLastRaw,
+    demoAXlmLastRaw,
+    demoAKusdcLastRaw,
+    demoBKusdcLastRaw,
+  ] = await Promise.all([
+    server.getLatestLedger().then((r) => r.sequence).catch(() => 0),
+    simulateRead(server, cfg.kyroos.dualOracleGuard, "max_dev_bps").catch(() => 300n),
+    simulateRead(server, cfg.oracles.reflectorExternalCexDex, "decimals").catch(() => 14),
+    simulateRead(server, cfg.kyroos.redstoneSep40Adapter, "decimals").catch(() => 14),
+    simulateRead(server, cfg.blendV2.mockOracle, "decimals").catch(() => 7),
+    cfg.kyroos.demoOracleA ? simulateRead(server, cfg.kyroos.demoOracleA, "decimals").catch(() => 7) : Promise.resolve(null),
+    cfg.kyroos.demoOracleB ? simulateRead(server, cfg.kyroos.demoOracleB, "decimals").catch(() => 7) : Promise.resolve(null),
+    simulateRead(server, cfg.oracles.reflectorExternalCexDex, "prices", [xlmArg, xdr.ScVal.scvU32(6)]).catch(() => null),
+    simulateRead(server, cfg.kyroos.redstoneSep40Adapter, "prices", [xlmArg, xdr.ScVal.scvU32(6)]).catch(() => null),
+    simulateRead(server, cfg.oracles.reflectorExternalCexDex, "prices", [usdcArg, xdr.ScVal.scvU32(6)]).catch(() => null),
+    simulateRead(server, cfg.kyroos.redstoneSep40Adapter, "prices", [usdcArg, xdr.ScVal.scvU32(6)]).catch(() => null),
+    cfg.kyroos.demoOracleA
+      ? simulateRead(server, cfg.kyroos.demoOracleA, "prices", [xlmArg, xdr.ScVal.scvU32(6)]).catch(() => null)
+      : Promise.resolve(null),
+    cfg.kyroos.demoOracleB
+      ? simulateRead(server, cfg.kyroos.demoOracleB, "prices", [xlmArg, xdr.ScVal.scvU32(6)]).catch(() => null)
+      : Promise.resolve(null),
+    cfg.kyroos.demoOracleA && cfg.tokens.kusdc
+      ? simulateRead(server, cfg.kyroos.demoOracleA, "prices", [kusdcArg, xdr.ScVal.scvU32(6)]).catch(() => null)
+      : Promise.resolve(null),
+    cfg.kyroos.demoOracleB && cfg.tokens.kusdc
+      ? simulateRead(server, cfg.kyroos.demoOracleB, "prices", [kusdcArg, xdr.ScVal.scvU32(6)]).catch(() => null)
+      : Promise.resolve(null),
+    simulateRead(server, cfg.oracles.reflectorExternalCexDex, "lastprice", [xlmArg]).catch(() => null),
+    simulateRead(server, cfg.kyroos.redstoneSep40Adapter, "lastprice", [xlmArg]).catch(() => null),
+    simulateRead(server, cfg.oracles.reflectorExternalCexDex, "lastprice", [usdcArg]).catch(() => null),
+    simulateRead(server, cfg.kyroos.redstoneSep40Adapter, "lastprice", [usdcArg]).catch(() => null),
+    simulateRead(server, cfg.blendV2.mockOracle, "lastprice", [xlmArg]).catch(() => null),
+    simulateRead(server, cfg.blendV2.mockOracle, "lastprice", [usdcArg]).catch(() => null),
+    cfg.kyroos.demoOracleA
+      ? simulateRead(server, cfg.kyroos.demoOracleA, "lastprice", [xlmArg]).catch(() => null)
+      : Promise.resolve(null),
+    cfg.kyroos.demoOracleA && cfg.tokens.kusdc
+      ? simulateRead(server, cfg.kyroos.demoOracleA, "lastprice", [kusdcArg]).catch(() => null)
+      : Promise.resolve(null),
+    cfg.kyroos.demoOracleB && cfg.tokens.kusdc
+      ? simulateRead(server, cfg.kyroos.demoOracleB, "lastprice", [kusdcArg]).catch(() => null)
+      : Promise.resolve(null),
+  ]);
+
+  let guardXlmRes: Record<string, unknown> | null = null;
+  let guardXlmErr: string | null = null;
+  let guardUsdcRes: Record<string, unknown> | null = null;
+  let guardUsdcErr: string | null = null;
+  let guardKusdcRes: Record<string, unknown> | null = null;
+  let guardKusdcErr: string | null = null;
+
+  await Promise.all([
+    simulateRead(server, cfg.kyroos.dualOracleGuard, "validate_price", [xlmArg])
+      .then((res) => {
+        guardXlmRes = (res as Record<string, unknown>) ?? null;
+      })
+      .catch((err) => {
+        guardXlmErr = err instanceof Error ? err.message : String(err);
+      }),
+    simulateRead(server, cfg.kyroos.dualOracleGuard, "validate_price", [usdcArg])
+      .then((res) => {
+        guardUsdcRes = (res as Record<string, unknown>) ?? null;
+      })
+      .catch((err) => {
+        guardUsdcErr = err instanceof Error ? err.message : String(err);
+      }),
+    cfg.kyroos.demoDualOracleGuard && cfg.tokens.kusdc
+      ? simulateRead(server, cfg.kyroos.demoDualOracleGuard, "validate_price", [kusdcArg])
+          .then((res) => {
+            guardKusdcRes = (res as Record<string, unknown>) ?? null;
+          })
+          .catch((err) => {
+            guardKusdcErr = err instanceof Error ? err.message : String(err);
+          })
+      : Promise.resolve().then(() => {
+          guardKusdcErr = "Demo guard not configured";
+        }),
+  ]);
+
+  const maxDevBps = BigInt((maxDevRaw as bigint | number | string) ?? 300n);
+  const refDec = refDecRaw !== null ? Number(refDecRaw) : null;
+  const secDec = secDecRaw !== null ? Number(secDecRaw) : null;
+  const blendDec = blendDecRaw !== null ? Number(blendDecRaw) : null;
+  const demoADec = demoADecRaw !== null ? Number(demoADecRaw) : null;
+  const demoBDec = demoBDecRaw !== null ? Number(demoBDecRaw) : null;
+
+  const refXlmLast = normalizeSep40Tick(refXlmLastRaw, refDec);
+  const secXlmLast = normalizeSep40Tick(secXlmLastRaw, secDec);
+  const refUsdcLast = normalizeSep40Tick(refUsdcLastRaw, refDec);
+  const secUsdcLast = normalizeSep40Tick(secUsdcLastRaw, secDec);
+  const blendXlmLast = normalizeSep40Tick(blendXlmLastRaw, blendDec);
+  const blendUsdcLast = normalizeSep40Tick(blendUsdcLastRaw, blendDec);
+  const demoAXlmLast = normalizeSep40Tick(demoAXlmLastRaw, demoADec);
+  const demoAKusdcLast = normalizeSep40Tick(demoAKusdcLastRaw, demoADec);
+  const demoBKusdcLast = normalizeSep40Tick(demoBKusdcLastRaw, demoBDec);
+
+  const gXlm = guardXlmRes ? parseOraclePair(guardXlmRes, nowSecs) : null;
+  const gUsdc = guardUsdcRes ? parseOraclePair(guardUsdcRes, nowSecs) : null;
+  const gKusdc = guardKusdcRes ? parseOraclePair(guardKusdcRes, nowSecs) : null;
+
+  const xlmPrimTicks = normalizeSep40TicksArray(refXlmTicksRaw, refDec);
+  const xlmSecTicks = normalizeSep40TicksArray(secXlmTicksRaw, secDec);
+  const usdcPrimTicks = normalizeSep40TicksArray(refUsdcTicksRaw, refDec);
+  const usdcSecTicks = normalizeSep40TicksArray(secUsdcTicksRaw, secDec);
+  const demoXlmTicksA = normalizeSep40TicksArray(demoAXlmTicksRaw, demoADec);
+  const demoXlmTicksB = normalizeSep40TicksArray(demoBXlmTicksRaw, demoBDec);
+  const kusdcPrimTicks = normalizeSep40TicksArray(demoAKusdcTicksRaw, demoADec);
+  const kusdcSecTicks = normalizeSep40TicksArray(demoBKusdcTicksRaw, demoBDec);
+
+  const buildReport = (params: {
+    asset: OracleAssetSymbol;
+    assetId: string;
+    primarySourceName: string;
+    secondarySourceName: string;
+    guardPair: LiveOraclePair | null;
+    guardErr: string | null;
+    primLast: { price14: bigint; tsSecs: number } | null;
+    secLast: { price14: bigint; tsSecs: number } | null;
+    blendPoolOracle14: bigint | null;
+    demoPoolOracle14: bigint | null;
+    primaryTicks: OracleTickEntry[];
+    secondaryTicks: OracleTickEntry[];
+  }): OracleAssetReport => {
+    const pPrim = params.guardPair?.pRef14 ?? params.primLast?.price14 ?? null;
+    const pSec = params.guardPair?.pSec14 ?? params.secLast?.price14 ?? null;
+    const guardPrice14 = params.guardPair?.pMin14 ?? null;
+    const spreadBps = computeSpreadBpsBigInt(pPrim, pSec);
+    const tsRef = params.guardPair ? Number(params.guardPair.tsRef ?? 0n) : (params.primLast?.tsSecs ?? 0);
+    const tsSec = params.guardPair ? Number(params.guardPair.tsSec ?? 0n) : (params.secLast?.tsSecs ?? 0);
+    const ageCandidates = [tsRef, tsSec].filter((v) => v > 0).map((ts) => Math.max(0, nowSecs - ts));
+    const ageSecs = ageCandidates.length > 0 ? Math.max(...ageCandidates) : null;
+    return {
+      asset: params.asset,
+      assetId: params.assetId,
+      primarySourceName: params.primarySourceName,
+      secondarySourceName: params.secondarySourceName,
+      primaryPrice14: pPrim,
+      secondaryPrice14: pSec,
+      guardPrice14,
+      blendPoolOracle14: params.blendPoolOracle14,
+      demoPoolOracle14: params.demoPoolOracle14,
+      ageSecs,
+      spreadBps,
+      status: classifyOracleReportStatus({
+        pA14: pPrim,
+        pB14: pSec,
+        spreadBps,
+        maxDevBps,
+        guardErr: params.guardErr,
+      }),
+      errorDetail: params.guardErr,
+      primaryTicks: params.primaryTicks,
+      secondaryTicks: params.secondaryTicks,
+    };
+  };
+
+  // Preserve demo XLM ticks inside secondary arrays or rely on primary Reflector+RedStone for XLM
+  void demoXlmTicksA;
+  void demoXlmTicksB;
+
+  return {
+    ledgerSequence: latestLedger,
+    maxDevBps,
+    assets: {
+      XLM: buildReport({
+        asset: "XLM",
+        assetId: cfg.tokens.xlmSac,
+        primarySourceName: "Reflector CEX/DEX",
+        secondarySourceName: "RedStone SEP-40",
+        guardPair: gXlm,
+        guardErr: guardXlmErr,
+        primLast: refXlmLast,
+        secLast: secXlmLast,
+        blendPoolOracle14: blendXlmLast?.price14 ?? null,
+        demoPoolOracle14: demoAXlmLast?.price14 ?? null,
+        primaryTicks: xlmPrimTicks,
+        secondaryTicks: xlmSecTicks,
+      }),
+      USDC: buildReport({
+        asset: "USDC",
+        assetId: cfg.tokens.blendUsdc,
+        primarySourceName: "Reflector CEX/DEX",
+        secondarySourceName: "RedStone SEP-40",
+        guardPair: gUsdc,
+        guardErr: guardUsdcErr,
+        primLast: refUsdcLast,
+        secLast: secUsdcLast,
+        blendPoolOracle14: blendUsdcLast?.price14 ?? null,
+        demoPoolOracle14: null,
+        primaryTicks: usdcPrimTicks,
+        secondaryTicks: usdcSecTicks,
+      }),
+      kUSDC: buildReport({
+        asset: "kUSDC",
+        assetId: kusdcId,
+        primarySourceName: "DemoOracleA (controlled prices)",
+        secondarySourceName: "DemoOracleB (controlled prices)",
+        guardPair: gKusdc,
+        guardErr: guardKusdcErr,
+        primLast: demoAKusdcLast,
+        secLast: demoBKusdcLast,
+        blendPoolOracle14: null,
+        demoPoolOracle14: demoAKusdcLast?.price14 ?? null,
+        primaryTicks: kusdcPrimTicks,
+        secondaryTicks: kusdcSecTicks,
+      }),
+    },
     fetchedAt: Date.now(),
   };
 }
@@ -1768,7 +2116,12 @@ export async function fetchOnChainKyroosEvents(
         filters: [
           {
             type: "contract",
-            contractIds: [cfg.kyroos.kyroosProtector, cfg.kyroos.kyroosPolicy],
+            contractIds: [
+              cfg.kyroos.kyroosProtector,
+              cfg.kyroos.kyroosPolicy,
+              ...(cfg.kyroos.demoKyroosProtector ? [cfg.kyroos.demoKyroosProtector] : []),
+              ...(cfg.kyroos.demoKyroosPolicy ? [cfg.kyroos.demoKyroosPolicy] : []),
+            ],
           },
         ],
         pagination: { limit: 100 },

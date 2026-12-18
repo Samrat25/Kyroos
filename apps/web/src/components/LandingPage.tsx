@@ -1,18 +1,18 @@
-import { ArrowRight, Flame, KeyRound, Lock, Radio, ShieldCheck, Layers } from "lucide-react";
+import { ArrowRight, KeyRound, Layers, Lock, Moon, Radio, ShieldCheck, Sun } from "lucide-react";
 import type { LiveTestnetSnapshot } from "@kyroos/sdk";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
-import { GridPattern } from "@/components/ui/grid-pattern";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import type { Locale, TranslationDict } from "@/i18n";
 import type { NavView } from "./AppSidebar";
-import { PreWalletHook } from "./PreWalletHook";
 
 interface Props {
   t: TranslationDict;
   locale: Locale;
   onLocaleChange: (loc: Locale) => void;
+  theme: "dark" | "light";
+  onToggleTheme: () => void;
   snapshot: LiveTestnetSnapshot | null;
   keeperOnline: boolean;
   onLaunchApp: (initialView?: NavView) => void;
@@ -22,6 +22,8 @@ export function LandingPage({
   t,
   locale,
   onLocaleChange,
+  theme,
+  onToggleTheme,
   snapshot,
   keeperOnline,
   onLaunchApp,
@@ -29,30 +31,34 @@ export function LandingPage({
   const xlmUsd = snapshot?.xlmPrice.pMin14 ? Number(snapshot.xlmPrice.pMin14) / 1e14 : null;
 
   return (
-    <div className="min-h-screen bg-[#101012] text-zinc-100">
-      <header className="sticky top-0 z-30 border-b border-zinc-800/80 bg-[#121214]/95 backdrop-blur">
+    <div className="min-h-screen bg-background text-foreground">
+      <header className="sticky top-0 z-30 border-b border-border bg-background/95 backdrop-blur">
         <div className="mx-auto flex max-w-6xl items-center justify-between gap-3 px-4 py-3 sm:px-6">
           <div className="flex items-center gap-2.5">
-            <div className="flex size-8 items-center justify-center rounded-md border border-zinc-700 bg-zinc-900 text-zinc-100">
-              <ShieldCheck className="size-4 text-emerald-400" />
+            <div className="flex size-8 items-center justify-center rounded-md border border-border bg-card text-emerald-600 dark:text-emerald-400">
+              <ShieldCheck className="size-4" />
             </div>
             <div>
-              <div className="text-sm font-semibold tracking-tight text-zinc-100">{t.brand}</div>
-              <div className="text-[11px] text-zinc-500">Liquidation Protection Layer · Stellar</div>
+              <div className="text-sm font-semibold tracking-tight text-foreground">{t.brand}</div>
+              <div className="text-[11px] text-muted-foreground">Liquidation Protection Layer · Stellar</div>
             </div>
           </div>
 
           <div className="flex items-center gap-2">
-            <Badge variant="outline" className="hidden border-zinc-700 bg-zinc-900 text-[11px] text-zinc-300 sm:inline-flex">
-              <span className={`mr-1.5 size-1.5 rounded-full ${keeperOnline ? "bg-emerald-400" : "bg-amber-400"}`} />
+            <Badge variant="outline" className="hidden border-border bg-card text-[11px] text-muted-foreground sm:inline-flex tabular-nums">
+              <span className={`mr-1.5 size-1.5 rounded-full ${keeperOnline ? "bg-emerald-500" : "bg-amber-500"}`} />
               {t.testnetBadge} {xlmUsd !== null ? `· XLM $${xlmUsd.toFixed(4)}` : ""}
             </Badge>
 
+            <Button size="icon" variant="outline" className="size-8" onClick={onToggleTheme} aria-label="Toggle theme">
+              {theme === "dark" ? <Sun className="size-3.5" /> : <Moon className="size-3.5" />}
+            </Button>
+
             <Select value={locale} onValueChange={(v) => onLocaleChange(v as Locale)}>
-              <SelectTrigger aria-label="Language" className="h-8 w-[104px] border-zinc-800 bg-[#18181b] text-xs text-zinc-200">
+              <SelectTrigger aria-label="Language" className="h-8 w-[96px] bg-card text-xs">
                 <SelectValue />
               </SelectTrigger>
-              <SelectContent className="border-zinc-800 bg-[#18181b] text-zinc-200">
+              <SelectContent>
                 <SelectItem value="en">English</SelectItem>
                 <SelectItem value="bn">বাংলা</SelectItem>
                 <SelectItem value="hi">हिन्दी</SelectItem>
@@ -61,8 +67,8 @@ export function LandingPage({
 
             <Button
               size="sm"
-              className="bg-zinc-100 text-zinc-950 hover:bg-zinc-200"
-              onClick={() => onLaunchApp("shield")}
+              className="bg-emerald-600 text-white hover:bg-emerald-700 dark:bg-emerald-500 dark:text-zinc-950"
+              onClick={() => onLaunchApp("oracle")}
             >
               {t.launchAppLabel} <ArrowRight className="size-3.5" />
             </Button>
@@ -70,124 +76,92 @@ export function LandingPage({
         </div>
       </header>
 
-      <main className="mx-auto max-w-6xl space-y-8 px-4 py-10 sm:px-6">
-        <section className="relative overflow-hidden rounded-2xl border border-zinc-800 bg-[#161619] p-6 sm:p-10">
-          <div className="pointer-events-none absolute inset-y-0 right-0 w-1/2 overflow-hidden opacity-35">
-            <GridPattern
-              width={28}
-              height={28}
-              className="stroke-zinc-800/80 fill-zinc-800/20 [mask-image:linear-gradient(to_left,white,transparent)]"
-            />
-          </div>
-
-          <div className="relative z-10 max-w-2xl space-y-4">
+      <main className="mx-auto max-w-6xl space-y-8 px-4 py-12 sm:px-6">
+        <section className="rounded-xl border border-border bg-card p-6 sm:p-10">
+          <div className="max-w-2xl space-y-4">
             <div className="flex flex-wrap items-center gap-2">
-              <Badge variant="outline" className="border-emerald-500/30 bg-emerald-500/10 text-emerald-400">
+              <Badge variant="outline" className="border-emerald-500/30 bg-emerald-500/10 text-emerald-600 dark:text-emerald-400">
                 OpenZeppelin Smart Accounts v0.8.0
               </Badge>
-              <Badge variant="outline" className="border-zinc-700 bg-zinc-900 text-zinc-300">
-                Testnet Protection Layer · Not a Lender
+              <Badge variant="outline" className="text-muted-foreground">
+                Protection Layer · Not a Lender
               </Badge>
             </div>
 
-            <h1 className="text-3xl font-bold tracking-tight text-zinc-50 sm:text-4xl sm:leading-tight">
+            <h1 className="text-3xl font-bold tracking-tight text-foreground sm:text-4xl sm:leading-tight">
               Automated Liquidation Defense Without Giving Up Custody
             </h1>
 
-            <p className="text-sm leading-relaxed text-zinc-300 sm:text-base">
-              {t.subtitle}. Keep your collateral and emergency USDC reserve inside your own Soroban Smart Account while
-              bounded, permissionless 5-second keepers stabilize your Health Factor during market drawdowns.
+            <p className="text-sm leading-relaxed text-muted-foreground sm:text-base">
+              {t.subtitle}. Keep collateral and stable reserves inside your own Soroban Smart Account while bounded,
+              permissionless keepers stabilize your Health Factor within dual-oracle guardrails.
             </p>
 
             <div className="flex flex-wrap items-center gap-3 pt-2">
               <Button
                 size="lg"
-                className="bg-zinc-100 text-zinc-950 hover:bg-zinc-200"
-                onClick={() => onLaunchApp("shield")}
+                className="bg-emerald-600 text-white hover:bg-emerald-700 dark:bg-emerald-500 dark:text-zinc-950"
+                onClick={() => onLaunchApp("oracle")}
               >
-                Launch Testnet Workspace <ArrowRight className="size-4" />
+                {t.launchAppLabel} <ArrowRight className="size-4" />
               </Button>
-              <Button
-                size="lg"
-                variant="outline"
-                className="border-zinc-700 bg-[#1c1c20] text-zinc-100 hover:bg-zinc-800"
-                onClick={() => onLaunchApp("lab")}
-              >
-                <Flame className="size-4 text-amber-400" /> Explore Crash Lab
+              <Button size="lg" variant="outline" onClick={() => onLaunchApp("guard")}>
+                Open Guard &amp; Crash Lab
               </Button>
-              <Button
-                size="lg"
-                variant="ghost"
-                className="text-zinc-300 hover:bg-zinc-900 hover:text-zinc-100"
-                onClick={() => onLaunchApp("registry")}
-              >
-                Inspect Contracts
+              <Button size="lg" variant="ghost" onClick={() => onLaunchApp("portfolio")}>
+                {t.tabPortfolio}
               </Button>
             </div>
           </div>
         </section>
 
         <section className="grid gap-4 md:grid-cols-3">
-          <Card className="border-zinc-800 bg-[#161619]">
-            <CardHeader className="pb-2">
-              <KeyRound className="mb-1 size-5 text-emerald-400" />
-              <CardTitle className="text-sm text-zinc-100">Zero-Custody Bounds</CardTitle>
-              <CardDescription className="text-xs text-zinc-400">
-                Funds remain inside your Personal Smart Account (<code>v0.8.0</code>). <code>KyroosPolicy</code> locks
-                destinations, swaps, and short-window <code>swap_deadline</code> (&lt;= 600s) per call.
+          <Card className="border-border bg-card">
+            <CardHeader>
+              <KeyRound className="mb-1 size-5 text-emerald-600 dark:text-emerald-400" />
+              <CardTitle className="text-sm text-foreground">Zero-Custody Bounds</CardTitle>
+              <CardDescription className="text-xs text-muted-foreground">
+                Assets stay inside your Personal Smart Account (v0.8.0). KyroosPolicy locks destinations, swap bounds,
+                and short-window deadlines per call.
               </CardDescription>
             </CardHeader>
           </Card>
 
-          <Card className="border-zinc-800 bg-[#161619]">
-            <CardHeader className="pb-2">
-              <Layers className="mb-1 size-5 text-amber-400" />
-              <CardTitle className="text-sm text-zinc-100">Stage 1 Reserve-First + Mode B</CardTitle>
-              <CardDescription className="text-xs text-zinc-400">
-                Repays debt using idle USDC first at zero DEX slippage, then unwinds XLM iteratively via{" "}
-                <code>SoroswapRouterDirect</code> — even if Blend freezes flash loans (<code>On Ice</code>).
+          <Card className="border-border bg-card">
+            <CardHeader>
+              <Layers className="mb-1 size-5 text-emerald-600 dark:text-emerald-400" />
+              <CardTitle className="text-sm text-foreground">Stage 1 Reserve-First + Mode B</CardTitle>
+              <CardDescription className="text-xs text-muted-foreground">
+                Repays debt from idle stablecoins first at 0% DEX slippage, then unwinds Blend collateral iteratively via
+                SoroswapRouterDirect if needed.
               </CardDescription>
             </CardHeader>
           </Card>
 
-          <Card className="border-zinc-800 bg-[#161619]">
-            <CardHeader className="pb-2">
-              <Radio className="mb-1 size-5 text-sky-400" />
-              <CardTitle className="text-sm text-zinc-100">Fail-Closed Dual Oracles</CardTitle>
-              <CardDescription className="text-xs text-zinc-400">
-                Cross-checks Reflector SEP-40 TWAP against RedStone SEP-40 (<code>DualOracleGuard</code>). Halts
-                automation on stale feeds or cross-feed divergence.
+          <Card className="border-border bg-card">
+            <CardHeader>
+              <Radio className="mb-1 size-5 text-emerald-600 dark:text-emerald-400" />
+              <CardTitle className="text-sm text-foreground">Fail-Closed Dual Oracles</CardTitle>
+              <CardDescription className="text-xs text-muted-foreground">
+                Cross-checks Reflector SEP-40 TWAP against RedStone SEP-40. Halts automation on stale feeds or
+                cross-feed divergence.
               </CardDescription>
             </CardHeader>
           </Card>
         </section>
 
-        <section>
-          <PreWalletHook
-            busy={false}
-            onCreatePasskey={() => onLaunchApp("shield")}
-            onConnectWallet={() => onLaunchApp("shield")}
-            showActions={false}
-          />
-        </section>
-
-        <Card className="border-zinc-800 bg-[#141416]">
-          <CardContent className="flex flex-wrap items-center justify-between gap-4 px-5 py-4 text-xs text-zinc-400">
+        <Card className="border-border bg-card">
+          <CardContent className="flex flex-wrap items-center justify-between gap-4 px-5 py-4 text-xs text-muted-foreground">
             <div className="flex items-start gap-2.5">
-              <Lock className="mt-0.5 size-4 shrink-0 text-zinc-400" />
+              <Lock className="mt-0.5 size-4 shrink-0 text-emerald-600 dark:text-emerald-400" />
               <span>
-                <strong className="text-zinc-200">Honest Testnet Scope:</strong> Isolated Testnet demos run on{" "}
-                <code>KyroosDemoPool</code> with Kyroos-controlled demo oracles, while the real guard reads Reflector
-                + RedStone. Mainnet automation is disabled (`KEEPER_EXECUTE=false` default; read-only shadow only).
+                <strong className="text-foreground">Testnet Scope:</strong> Runs against both the shared Blend Testnet
+                pool (skewed external oracle) and Kyroos&apos;s Testnet demo pool (controlled prices). Mainnet
+                execution stays disabled (<code className="text-foreground">KEEPER_EXECUTE=false</code>).
               </span>
             </div>
-            <Button
-              size="sm"
-              variant="outline"
-              className="border-zinc-700 bg-[#1c1c20] text-zinc-100 hover:bg-zinc-800"
-              onClick={() => onLaunchApp("portfolio")}
-            >
-              Open Portfolio &amp; CSV <ArrowRight className="size-3.5" />
+            <Button size="sm" variant="outline" onClick={() => onLaunchApp("lend")}>
+              Open {t.tabLend} <ArrowRight className="size-3.5" />
             </Button>
           </CardContent>
         </Card>

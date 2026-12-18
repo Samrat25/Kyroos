@@ -632,8 +632,10 @@ export function ShieldCommandCenter({
 
       {/* Live Blend V2 Position Builder & Escape Hatch */}
       <BlendPositionPanel
+        t={t}
         session={session}
-        snapshot={snapshot}
+        realSnapshot={snapshot}
+        demoSnapshot={null}
         onSessionUpdated={onSessionUpdated}
         onProgress={onProgress}
         onRequestPreview={onRequestPreview}

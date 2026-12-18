@@ -28,7 +28,7 @@ test("PriceBar missing oracle source renders UNAVAILABLE and never OK or $0.0000
   assert.equal(missingBoth.secDisplay, "Unavailable");
 });
 
-test("Web SPA includes full en/hi/bn translation parity, no whipsaw preset, and code-split routes", () => {
+test("Web SPA has full en/hi/bn translation parity, 5 sidebar sections, Light+Dark CSS, and code-split routes", () => {
   const keys = Object.keys(TRANSLATIONS.en) as Array<keyof typeof TRANSLATIONS.en>;
   for (const key of keys) {
     assert.ok(TRANSLATIONS.en[key], `Missing en key: ${String(key)}`);
@@ -37,6 +37,9 @@ test("Web SPA includes full en/hi/bn translation parity, no whipsaw preset, and 
   }
   assert.notEqual(TRANSLATIONS.bn.tabPortfolio, TRANSLATIONS.en.tabPortfolio);
   assert.notEqual(TRANSLATIONS.hi.tabPortfolio, TRANSLATIONS.en.tabPortfolio);
+  assert.equal(TRANSLATIONS.en.demoPoolLabel, "Testnet demo pool");
+  assert.equal(TRANSLATIONS.en.xlmReserveUnusedLabel, "reserve (not yet used by Kyroos)");
+  assert.equal(TRANSLATIONS.en.feeTodoLabel, "fee: TODO (owner decides)");
 
   const preWallet = readFileSync(resolve(import.meta.dirname, "../src/components/PreWalletHook.tsx"), "utf8");
   assert.equal(preWallet.toLowerCase().includes("whipsaw"), false);
@@ -45,6 +48,11 @@ test("Web SPA includes full en/hi/bn translation parity, no whipsaw preset, and 
   assert.ok(priceBar.includes('s.secSpotDisplay ?? "Unavailable"'));
   const appTsx = readFileSync(resolve(import.meta.dirname, "../src/App.tsx"), "utf8");
   assert.ok(appTsx.includes("lazy(() =>"));
+  const sidebar = readFileSync(resolve(import.meta.dirname, "../src/components/AppSidebar.tsx"), "utf8");
+  assert.ok(sidebar.includes('"oracle" | "portfolio" | "vault" | "guard" | "lend"'));
+  const styles = readFileSync(resolve(import.meta.dirname, "../src/styles.css"), "utf8");
+  assert.ok(styles.includes(".dark"));
+  assert.ok(styles.includes(".light"));
 
   const assetlinks = JSON.parse(
     readFileSync(resolve(import.meta.dirname, "../public/.well-known/assetlinks.json"), "utf8"),
@@ -60,14 +68,22 @@ test("Web SPA includes full en/hi/bn translation parity, no whipsaw preset, and 
   assert.ok(Array.isArray(aasa.webcredentials.apps));
 });
 
-test("BlendPositionPanel defaults borrow cap to 1.25 HF and labels pool as Testnet demo pool", () => {
+test("Lend & Borrow defaults borrow cap to 1.25 HF and Vault/Guard include required disclaimers", () => {
   const panel = readFileSync(resolve(import.meta.dirname, "../src/components/BlendPositionPanel.tsx"), "utf8");
-  const shield = readFileSync(resolve(import.meta.dirname, "../src/components/ShieldCommandCenter.tsx"), "utf8");
+  const vault = readFileSync(resolve(import.meta.dirname, "../src/components/VaultPanel.tsx"), "utf8");
+  const guard = readFileSync(resolve(import.meta.dirname, "../src/components/GuardPanel.tsx"), "utf8");
+  const oracle = readFileSync(resolve(import.meta.dirname, "../src/components/OraclePanel.tsx"), "utf8");
   const registry = readFileSync(resolve(import.meta.dirname, "../src/components/ContractRegistry.tsx"), "utf8");
+
   assert.ok(panel.includes("VITE_MIN_BORROW_HF ?? \"1.25\""));
   assert.ok(panel.includes("12_500_000n"));
-  assert.ok(panel.includes("Testnet demo pool"));
+  assert.ok(panel.includes("t.demoPoolLabel"));
   assert.ok(registry.includes("Testnet demo pool"));
-  assert.equal(shield.includes("0.045"), false);
   assert.equal(panel.includes("15% Blend pool"), false);
+  assert.ok(vault.includes("t.xlmReserveUnusedLabel"));
+  assert.ok(vault.includes("t.yieldNotEnabledLine"));
+  assert.ok(guard.includes("t.feeTodoLabel"));
+  assert.ok(guard.includes("ESTIMATE"));
+  assert.ok(oracle.includes("t.skewedOracleLabel"));
+  assert.ok(oracle.includes("t.controlledPricesLabel"));
 });

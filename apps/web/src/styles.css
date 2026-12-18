@@ -36,10 +36,46 @@
   --sidebar-ring: #52525b;
 
   /* Kyroos semantic financial state tokens */
-  --safe: #22c55e;
+  --safe: #10b981;
   --warn: #f59e0b;
   --crit: #ef4444;
-  --info: #3b82f6;
+  --info: #10b981;
+}
+
+.light {
+  color-scheme: light;
+  --background: #fafafa;
+  --foreground: #09090b;
+  --card: #ffffff;
+  --card-foreground: #09090b;
+  --popover: #ffffff;
+  --popover-foreground: #09090b;
+  --primary: #059669;
+  --primary-foreground: #ffffff;
+  --secondary: #f4f4f5;
+  --secondary-foreground: #18181b;
+  --muted: #f4f4f5;
+  --muted-foreground: #52525b;
+  --accent: #ecfdf5;
+  --accent-foreground: #065f46;
+  --destructive: #dc2626;
+  --destructive-foreground: #ffffff;
+  --border: #e4e4e7;
+  --input: #e4e4e7;
+  --ring: #10b981;
+  --sidebar: #ffffff;
+  --sidebar-foreground: #18181b;
+  --sidebar-primary: #059669;
+  --sidebar-primary-foreground: #ffffff;
+  --sidebar-accent: #f4f4f5;
+  --sidebar-accent-foreground: #09090b;
+  --sidebar-border: #e4e4e7;
+  --sidebar-ring: #10b981;
+
+  --safe: #059669;
+  --warn: #d97706;
+  --crit: #dc2626;
+  --info: #059669;
 }
 
 @theme inline {
