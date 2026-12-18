@@ -218,11 +218,11 @@ Opened a real position on `CCEBVDYM32YNYCVNRXQKDFFPISJJCV557CDZEIRBEE4NCV4KHPQ44
 
 ---
 
-## 8. `networks.json` On-Chain Testnet Address Audit (`43 / 44` Verified)
+## 8. `networks.json` On-Chain Testnet Address Audit (`43 / 43` Active After Cleanup)
 
 Queried every Testnet `C...` contract (`getLedgerEntries` persistent contract instance), `wasmHash` (`getLedgerEntries` contract code), and `G...` account (Horizon `/accounts/`) listed in `packages/math-vectors/networks.json`:
-- **Verified Existing (`43 / 44`):** `ozSmartAccountV080` (wasmHash + verifiers + 3 reference policies), `blendV2` (`pool`, `factory`, `backstop`, `mockOracle`, `blndToken`), `tokens` (`xlmSac`, `blendUsdc`, `circleUsdc`, `circleUsdcIssuer`, `weth`, `wbtc`, `kusdc`), `oracles` (`reflectorExternalCexDex`, `reflectorSdex`, `reflectorFx`, `redstoneMultiFeedAdapter`, `chainlinkProxy`, `pyth`), `soroswap` (`router`, `factory`, `aggregatorV3`, `xlmBlendUsdc`, `xlmCircleUsdc`, `xlmKusdc`), `kyroos` (all 5 core + 7 demo contracts + `keeperPublicKey`).
-- **Missing / Not Found (`1 / 44`):** `testnet.oracles.band` (`CBRV5ZEQSSCQ4FFO64OF46I3UASBVEJNE5C2MCFWVIXL4Z7DMD7PJJMF`) returned `NOT_FOUND` on Testnet `getLedgerEntries` (unused by Kyroos's Reflector + RedStone guard).
+- **Verified Existing (`43 / 43` remaining in `networks.json`):** `ozSmartAccountV080` (wasmHash + verifiers + 3 reference policies), `blendV2` (`pool`, `factory`, `backstop`, `mockOracle`, `blndToken`), `tokens` (`xlmSac`, `blendUsdc`, `circleUsdc`, `circleUsdcIssuer`, `weth`, `wbtc`, `kusdc`), `oracles` (`reflectorExternalCexDex`, `reflectorSdex`, `reflectorFx`, `redstoneMultiFeedAdapter`, `chainlinkProxy`, `pyth`), `soroswap` (`router`, `factory`, `aggregatorV3`, `xlmBlendUsdc`, `xlmCircleUsdc`, `xlmKusdc`), `kyroos` (all 5 core + 7 demo contracts + `keeperPublicKey`).
+- **Removed (`NOT_FOUND`):** `testnet.oracles.band` (`CBRV5ZEQSSCQ4FFO64OF46I3UASBVEJNE5C2MCFWVIXL4Z7DMD7PJJMF`) returned `NOT_FOUND` on Testnet `getLedgerEntries`, had zero code references, and was removed from `packages/math-vectors/networks.json`.
 
 ---
 
