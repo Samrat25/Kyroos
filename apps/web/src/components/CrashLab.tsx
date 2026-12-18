@@ -5,7 +5,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import type { TranslationDict } from "@/i18n";
 import { getActiveSmartAccountAddress, stellarExpertTxUrl, triggerKeeperProtectCheck, type ActiveSession } from "@/wallet";
-import { CrashSimulator, type DemoScenarioId } from "./CrashSimulator";
+import { CrashSimulator, type SimulationScenarioId } from "./CrashSimulator";
 
 interface Props {
   t: TranslationDict;
@@ -13,7 +13,7 @@ interface Props {
   onTxSuccess: (msg: string, hash?: string) => void;
 }
 
-const SCENARIO_OUTCOMES: Record<DemoScenarioId, string> = {
+const SCENARIO_OUTCOMES: Record<SimulationScenarioId, string> = {
   B: "Scenario B Replay Complete: Stage 1 Reserve-First USDC repaid debt with 0 XLM sold (collateral intact).",
   C: "Scenario C Replay Complete: With $0 reserve, Stage 2 executed bounded Mode B Withdraw-Swap-Repay chunks.",
   D: "Scenario D Replay Complete: Blend Status 3 (On Ice) froze flash loans; Mode B iterative unwind stayed live.",
@@ -24,7 +24,7 @@ const SCENARIO_OUTCOMES: Record<DemoScenarioId, string> = {
 export function CrashLab({ t, session, onTxSuccess }: Props) {
   const [protectLog, setProtectLog] = useState<string | null>(null);
   const [protectTx, setProtectTx] = useState<string | null>(null);
-  const [scenario, setScenario] = useState<DemoScenarioId>("B");
+  const [scenario, setScenario] = useState<SimulationScenarioId>("B");
   const [busy, setBusy] = useState(false);
 
   const runSimulatedCrash = () => {

@@ -67,7 +67,7 @@ export function RightRail({ snapshot, recentEvents, keeperOnline, keeperRoundMs 
       tone: snapshot?.xlmPrice.pSec14 ? "text-zinc-100" : "text-red-400",
     },
     {
-      label: "Testnet demo oracle (Kyroos-controlled)",
+      label: "Testnet simulation oracle (Kyroos-controlled)",
       value: snapshot?.blendPoolOracleXlm14
         ? `$${(Number(snapshot.blendPoolOracleXlm14) / 1e14).toFixed(4)}`
         : "Unavailable",
@@ -82,7 +82,7 @@ export function RightRail({ snapshot, recentEvents, keeperOnline, keeperRoundMs 
       tone: "text-zinc-100",
     },
     {
-      label: "Testnet demo pool",
+      label: "Testnet simulation pool",
       value: poolOnIce ? `On Ice (${snapshot?.poolStatus})` : "Active (0)",
       tone: poolOnIce ? "text-amber-400" : "text-emerald-400",
     },

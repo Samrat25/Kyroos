@@ -37,7 +37,7 @@ test("Web SPA has full en/hi/bn translation parity, 5 sidebar sections, Light+Da
   }
   assert.notEqual(TRANSLATIONS.bn.tabPortfolio, TRANSLATIONS.en.tabPortfolio);
   assert.notEqual(TRANSLATIONS.hi.tabPortfolio, TRANSLATIONS.en.tabPortfolio);
-  assert.equal(TRANSLATIONS.en.demoPoolLabel, "Testnet demo pool");
+  assert.equal(TRANSLATIONS.en.simulationPoolLabel, "Testnet simulation pool");
   assert.equal(TRANSLATIONS.en.xlmReserveUnusedLabel, "reserve (not yet used by Kyroos)");
   assert.equal(TRANSLATIONS.en.feeTodoLabel, "fee: TODO (owner decides)");
 
@@ -49,7 +49,7 @@ test("Web SPA has full en/hi/bn translation parity, 5 sidebar sections, Light+Da
   const appTsx = readFileSync(resolve(import.meta.dirname, "../src/App.tsx"), "utf8");
   assert.ok(appTsx.includes("lazy(() =>"));
   const sidebar = readFileSync(resolve(import.meta.dirname, "../src/components/AppSidebar.tsx"), "utf8");
-  assert.ok(sidebar.includes('"oracle" | "portfolio" | "vault" | "guard" | "lend"'));
+  assert.ok(sidebar.includes('"oracle" | "portfolio" | "vault" | "guard" | "lend" | "diagnostics"'));
   const styles = readFileSync(resolve(import.meta.dirname, "../src/styles.css"), "utf8");
   assert.ok(styles.includes(".dark"));
   assert.ok(styles.includes(".light"));
@@ -68,13 +68,14 @@ test("Web SPA has full en/hi/bn translation parity, 5 sidebar sections, Light+Da
   assert.ok(Array.isArray(aasa.webcredentials.apps));
 });
 
-test("Default views use Real Blend Pool + blendUsdc while demo/kUSDC live in Crash Lab (simulation)", () => {
+test("Default views use Real Blend Pool + blendUsdc while simulation/kUSDC live in Crash Lab (simulation)", () => {
   const panel = readFileSync(resolve(import.meta.dirname, "../src/components/BlendPositionPanel.tsx"), "utf8");
   const vault = readFileSync(resolve(import.meta.dirname, "../src/components/VaultPanel.tsx"), "utf8");
   const guard = readFileSync(resolve(import.meta.dirname, "../src/components/GuardPanel.tsx"), "utf8");
   const oracle = readFileSync(resolve(import.meta.dirname, "../src/components/OraclePanel.tsx"), "utf8");
   const shield = readFileSync(resolve(import.meta.dirname, "../src/components/ShieldCommandCenter.tsx"), "utf8");
   const registry = readFileSync(resolve(import.meta.dirname, "../src/components/ContractRegistry.tsx"), "utf8");
+  const diag = readFileSync(resolve(import.meta.dirname, "../src/components/DiagnosticsPanel.tsx"), "utf8");
 
   assert.ok(panel.includes("VITE_MIN_BORROW_HF ?? \"1.25\""));
   assert.ok(panel.includes("12_500_000n"));
@@ -82,16 +83,18 @@ test("Default views use Real Blend Pool + blendUsdc while demo/kUSDC live in Cra
   assert.equal(panel.includes("kusdc"), false);
   assert.equal(vault.includes("kusdc"), false);
   assert.equal(oracle.includes("kUSDC"), false);
-  assert.ok(registry.includes("Testnet demo pool"));
+  assert.ok(registry.includes("Real Blend V2 pool (Testnet)"));
+  assert.ok(registry.includes("Testnet simulation pool"));
   assert.equal(shield.includes("0.045"), false);
   assert.equal(shield.includes("0.05"), false);
   assert.ok(vault.includes("t.xlmReserveUnusedLabel"));
   assert.ok(vault.includes("t.yieldNotEnabledLine"));
   assert.ok(guard.includes("t.feeTodoLabel"));
   assert.ok(guard.includes("Crash Lab (simulation)"));
-  assert.ok(guard.includes("Refresh Demo Oracle Prices"));
+  assert.ok(guard.includes("Refresh Simulation Oracle Prices"));
   assert.ok(guard.includes("total_repaid_usd"));
   assert.equal(guard.includes("0.05"), false);
   assert.equal(guard.includes("5.0%"), false);
   assert.ok(oracle.includes("t.skewedOracleLabel"));
+  assert.ok(diag.includes("/api/diagnostics"));
 });

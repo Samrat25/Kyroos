@@ -12,6 +12,7 @@ export interface TranslationDict {
   tabVault: string;
   tabGuard: string;
   tabLend: string;
+  tabDiagnostics: string;
   // Shared & metric labels
   themeLight: string;
   themeDark: string;
@@ -19,7 +20,7 @@ export interface TranslationDict {
   skewedOracleLabel: string;
   controlledPricesLabel: string;
   realBlendPoolLabel: string;
-  demoPoolLabel: string;
+  simulationPoolLabel: string;
   // Vault & Custody labels
   vaultOwnerStatement: string;
   yieldNotEnabledLine: string;
@@ -75,13 +76,14 @@ export const TRANSLATIONS: Record<Locale, TranslationDict> = {
     tabVault: "Vault",
     tabGuard: "Guard",
     tabLend: "Lend & Borrow",
+    tabDiagnostics: "Diagnostics",
     themeLight: "Light",
     themeDark: "Dark",
     unavailable: "Unavailable",
     skewedOracleLabel: "skewed",
     controlledPricesLabel: "controlled prices",
     realBlendPoolLabel: "Real Blend Pool (Testnet)",
-    demoPoolLabel: "Testnet demo pool",
+    simulationPoolLabel: "Testnet simulation pool",
     vaultOwnerStatement:
       "This is your own OpenZeppelin Smart Account. Keepers can only execute bounded risk reduction and cannot withdraw your assets.",
     yieldNotEnabledLine: "Yield on idle buffer: not enabled (possible future partner integration)",
@@ -133,13 +135,14 @@ export const TRANSLATIONS: Record<Locale, TranslationDict> = {
     tabVault: "ভল্ট",
     tabGuard: "গার্ড",
     tabLend: "ধার ও জমা",
+    tabDiagnostics: "ডায়াগনস্টিকস",
     themeLight: "লাইট",
     themeDark: "ডার্ক",
     unavailable: "পাওয়া যায়নি",
     skewedOracleLabel: "বিকৃত (skewed)",
     controlledPricesLabel: "নিয়ন্ত্রিত মূল্য",
     realBlendPoolLabel: "আসল ব্লেন্ড পুল (টেস্টনেট)",
-    demoPoolLabel: "টেস্টনেট ডেমো পুল",
+    simulationPoolLabel: "টেস্টনেট সিমুলেশন পুল",
     vaultOwnerStatement:
       "এটি আপনার নিজস্ব স্মার্ট অ্যাকাউন্ট। কিপার শুধুমাত্র ঝুঁকি কমাতে পারে এবং আপনার তহবিল উত্তোলন করতে পারে না।",
     yieldNotEnabledLine: "অলস বাফারে ইল্ড: সক্রিয় নয় (ভবিষ্যতে পার্টনার ইন্টিগ্রেশন সম্ভব)",
@@ -191,13 +194,14 @@ export const TRANSLATIONS: Record<Locale, TranslationDict> = {
     tabVault: "वॉल्ट",
     tabGuard: "गार्ड",
     tabLend: "लेंड और बॉरो",
+    tabDiagnostics: "डायग्नोस्टिक्स",
     themeLight: "लाइट",
     themeDark: "डार्क",
     unavailable: "अनुपलब्ध",
     skewedOracleLabel: "विषम (skewed)",
     controlledPricesLabel: "नियंत्रित मूल्य",
     realBlendPoolLabel: "असली ब्लेंड पूल (टेस्टनेट)",
-    demoPoolLabel: "टेस्टनेट डेमो पूल",
+    simulationPoolLabel: "टेस्टनेट सिमुलेशन पूल",
     vaultOwnerStatement:
       "यह आपका अपना स्मार्ट अकाउंट है। कीपर केवल जोखिम कम कर सकता है और आपकी संपत्ति नहीं निकाल सकता।",
     yieldNotEnabledLine: "निष्क्रिय बफ़र पर यील्ड: सक्षम नहीं (भविष्य में पार्टनर एकीकरण संभव)",

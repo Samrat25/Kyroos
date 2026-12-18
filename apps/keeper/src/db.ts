@@ -43,6 +43,16 @@ export interface MainnetShadowLogRecord {
   createdAt: number;
 }
 
+export interface KeeperErrorRecord {
+  id?: number;
+  reqId: string;
+  scope: string;
+  message: string;
+  detail?: string;
+  ledger?: number | null;
+  createdAt: number;
+}
+
 export class KeeperDb {
   private readonly db: DatabaseSync;
 
@@ -96,6 +106,15 @@ export class KeeperDb {
         trigger_hf7 TEXT NOT NULL,
         would_have_done TEXT NOT NULL,
         reason TEXT NOT NULL,
+        created_at INTEGER NOT NULL
+      );
+      CREATE TABLE IF NOT EXISTS keeper_errors (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        req_id TEXT NOT NULL,
+        scope TEXT NOT NULL,
+        message TEXT NOT NULL,
+        detail TEXT NOT NULL DEFAULT '',
+        ledger INTEGER,
         created_at INTEGER NOT NULL
       );
       CREATE TABLE IF NOT EXISTS mainnet_shadow_logs (
@@ -379,6 +398,41 @@ export class KeeperDb {
         .join(","),
     );
     return [header, ...testnetRows, ...mainnetRows].join("\n");
+  }
+
+  recordError(err: KeeperErrorRecord): void {
+    this.db
+      .prepare(
+        `INSERT INTO keeper_errors (req_id, scope, message, detail, ledger, created_at)
+         VALUES (?, ?, ?, ?, ?, ?)`,
+      )
+      .run(
+        err.reqId,
+        err.scope,
+        err.message,
+        err.detail ?? "",
+        err.ledger ?? null,
+        err.createdAt,
+      );
+    // Keep table bounded to last 200 entries so long runs stay lightweight while always preserving latest 20+
+    this.db.exec(
+      `DELETE FROM keeper_errors WHERE id NOT IN (SELECT id FROM keeper_errors ORDER BY id DESC LIMIT 200)`,
+    );
+  }
+
+  getRecentErrors(limit = 20): KeeperErrorRecord[] {
+    const rows = this.db
+      .prepare("SELECT * FROM keeper_errors ORDER BY id DESC LIMIT ?")
+      .all(limit) as Array<Record<string, unknown>>;
+    return rows.map((r) => ({
+      id: Number(r.id),
+      reqId: String(r.req_id),
+      scope: String(r.scope),
+      message: String(r.message),
+      detail: String(r.detail ?? ""),
+      ledger: r.ledger !== null && r.ledger !== undefined ? Number(r.ledger) : null,
+      createdAt: Number(r.created_at),
+    }));
   }
 
   close(): void {

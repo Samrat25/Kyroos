@@ -16,16 +16,16 @@ import { Card, CardContent, CardFooter, CardHeader, CardTitle } from "@/componen
 import { Label } from "@/components/ui/label";
 import { Slider } from "@/components/ui/slider";
 
-export type DemoScenarioId = "B" | "C" | "D" | "E" | "G";
+export type SimulationScenarioId = "B" | "C" | "D" | "E" | "G";
 
 interface Props {
   title: string;
-  activeScenario?: DemoScenarioId;
-  onScenarioChange?: (id: DemoScenarioId) => void;
+  activeScenario?: SimulationScenarioId;
+  onScenarioChange?: (id: SimulationScenarioId) => void;
 }
 
 const SCENARIO_PRESETS: Record<
-  DemoScenarioId,
+  SimulationScenarioId,
   {
     label: string;
     note: string;
@@ -130,7 +130,7 @@ const SCENARIO_PRESETS: Record<
 };
 
 export function CrashSimulator({ title, activeScenario, onScenarioChange }: Props) {
-  const [internalScenario, setInternalScenario] = useState<DemoScenarioId>("B");
+  const [internalScenario, setInternalScenario] = useState<SimulationScenarioId>("B");
   const scenarioId = activeScenario ?? internalScenario;
   const preset = SCENARIO_PRESETS[scenarioId];
 
@@ -138,7 +138,7 @@ export function CrashSimulator({ title, activeScenario, onScenarioChange }: Prop
   const [leverageX, setLeverageX] = useState(preset.leverageX);
   const [triggerHf, setTriggerHf] = useState(preset.triggerHf);
 
-  const selectScenario = (id: DemoScenarioId) => {
+  const selectScenario = (id: SimulationScenarioId) => {
     const next = SCENARIO_PRESETS[id];
     setInternalScenario(id);
     onScenarioChange?.(id);
@@ -186,7 +186,7 @@ export function CrashSimulator({ title, activeScenario, onScenarioChange }: Prop
       <CardContent className="space-y-5 px-5">
         <div className="space-y-2">
           <div className="flex flex-wrap gap-2">
-            {(["B", "C", "D", "E", "G"] as DemoScenarioId[]).map((id) => (
+            {(["B", "C", "D", "E", "G"] as SimulationScenarioId[]).map((id) => (
               <Button
                 key={id}
                 type="button"

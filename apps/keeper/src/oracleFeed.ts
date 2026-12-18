@@ -75,20 +75,24 @@ function parseSep40Read(
   }
 }
 
-export async function fetchLiveTestnetOraclePrices(rpcUrl: string, demoMode = false): Promise<LiveOracleRead> {
+export async function fetchLiveTestnetOraclePrices(
+  rpcUrl: string,
+  simulationMode = false,
+): Promise<LiveOracleRead> {
   const server = new rpc.Server(rpcUrl);
   const primaryId =
-    demoMode && networks.testnet.kyroos.demoOracleA
-      ? networks.testnet.kyroos.demoOracleA
+    simulationMode && networks.testnet.kyroos.simulationOracleA
+      ? networks.testnet.kyroos.simulationOracleA
       : networks.testnet.oracles.reflectorExternalCexDex;
   const secondaryId =
-    demoMode && networks.testnet.kyroos.demoOracleB
-      ? networks.testnet.kyroos.demoOracleB
+    simulationMode && networks.testnet.kyroos.simulationOracleB
+      ? networks.testnet.kyroos.simulationOracleB
       : networks.testnet.kyroos.redstoneSep40Adapter;
   const xlmSac = networks.testnet.tokens.xlmSac;
-  const debtTokenId = demoMode && networks.testnet.tokens.kusdc ? networks.testnet.tokens.kusdc : networks.testnet.tokens.blendUsdc;
-  const primaryXlmArg = demoMode ? encodeStellarAsset(xlmSac) : encodeOtherAsset("XLM");
-  const primaryUsdcArg = demoMode ? encodeStellarAsset(debtTokenId) : encodeOtherAsset("USDC");
+  const debtTokenId =
+    simulationMode && networks.testnet.tokens.kusdc ? networks.testnet.tokens.kusdc : networks.testnet.tokens.blendUsdc;
+  const primaryXlmArg = simulationMode ? encodeStellarAsset(xlmSac) : encodeOtherAsset("XLM");
+  const primaryUsdcArg = simulationMode ? encodeStellarAsset(debtTokenId) : encodeOtherAsset("USDC");
 
   const [rsDecRaw, refDecRaw, rsXlmRaw, rsUsdcRaw, refXlmRaw, refUsdcRaw] = await Promise.all([
     simulateRead(server, secondaryId, "decimals", []).catch(() => null),

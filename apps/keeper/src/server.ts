@@ -11,7 +11,7 @@ export interface KeeperStatusSnapshot {
   uptimeSecs: number;
   keeperPublicKey?: string | null;
   executionEnabled?: boolean;
-  demoCrashPaused?: boolean;
+  simulationCrashPaused?: boolean;
   watchedCount?: number;
   contracts?: Record<string, string>;
   xlmPrice?: {
@@ -25,8 +25,29 @@ export interface KeeperStatusSnapshot {
 export interface KeeperActionHandlers {
   registerAccount?: (payload: { smartAccount: string; ruleId?: number | null; label?: string }) => Promise<unknown>;
   protectAccount?: (payload: { smartAccount: string; dryRun?: boolean }) => Promise<unknown>;
-  setDemoCrashPaused?: (paused: boolean) => Promise<{ demoCrashPaused: boolean }>;
-  refreshDemoOracles?: () => Promise<{ xlmPrice7: string; usdcPrice7: string; txA: string; txB: string }>;
+  setSimulationCrashPaused?: (paused: boolean) => Promise<{ simulationCrashPaused: boolean }>;
+  refreshSimulationOracles?: () => Promise<{ xlmPrice7: string; usdcPrice7: string; txA: string; txB: string }>;
+}
+
+export function structuredLog(
+  level: "info" | "warn" | "error",
+  reqId: string,
+  scope: string,
+  message: string,
+  extra?: Record<string, unknown>,
+): void {
+  const payload = {
+    ts: new Date().toISOString(),
+    level,
+    reqId,
+    scope,
+    message,
+    ...(extra ?? {}),
+  };
+  const line = JSON.stringify(payload);
+  if (level === "error") console.error(line);
+  else if (level === "warn") console.warn(line);
+  else console.log(line);
 }
 
 export interface KeeperServerOptions {
@@ -101,14 +122,15 @@ export class KeeperFeedServer {
   dispatch(
     method: string,
     url: string,
-    headers?: { authorization?: string; origin?: string },
+    headers?: { authorization?: string; origin?: string; reqId?: string },
   ): { status: number; headers: Record<string, string>; body: string } {
-    const cors = this.resolveCorsHeaders(headers?.origin);
+    const reqId = headers?.reqId ?? `req-${randomBytes(4).toString("hex")}`;
+    const cors = { ...this.resolveCorsHeaders(headers?.origin), "x-request-id": reqId };
     if (headers?.origin && !this.corsOrigins.has(headers.origin)) {
       return {
         status: 403,
         headers: { ...cors, "content-type": "application/json" },
-        body: JSON.stringify({ error: "Origin not allowed by CORS policy" }),
+        body: JSON.stringify({ error: "Origin not allowed by CORS policy", reqId }),
       };
     }
     if (method === "OPTIONS") {
@@ -118,18 +140,34 @@ export class KeeperFeedServer {
       return {
         status: 401,
         headers: { ...cors, "content-type": "application/json", "www-authenticate": "Bearer" },
-        body: JSON.stringify({ error: "Unauthorized: valid Bearer token required" }),
+        body: JSON.stringify({ error: "Unauthorized: valid Bearer token required", reqId }),
       };
     }
     if (url === "/api/health" || url === "/api/status") {
+      const recentErrors = this.db.getRecentErrors(20);
       return {
         status: 200,
         headers: { ...cors, "content-type": "application/json" },
         body: JSON.stringify({
           ...this.getStatus(),
+          reqId,
           vaults: this.db.getSnapshots(),
           watchedAccounts: this.db.getWatchedAccounts(),
           recentActions: this.db.getRecentActions(20),
+          recentErrors,
+        }),
+      };
+    }
+    if (url === "/api/diagnostics") {
+      const recentErrors = this.db.getRecentErrors(20);
+      return {
+        status: 200,
+        headers: { ...cors, "content-type": "application/json" },
+        body: JSON.stringify({
+          ...this.getStatus(),
+          reqId,
+          recentErrors,
+          errorCount20: recentErrors.length,
         }),
       };
     }
@@ -180,16 +218,18 @@ export class KeeperFeedServer {
   }
 
   private handleRequest(req: IncomingMessage, res: ServerResponse): void {
+    const reqId = `http-${randomBytes(4).toString("hex")}`;
     const origin = typeof req.headers.origin === "string" ? req.headers.origin : undefined;
     const auth = typeof req.headers.authorization === "string" ? req.headers.authorization : undefined;
     const cors = this.resolveCorsHeaders(origin);
+    res.setHeader("x-request-id", reqId);
     for (const [k, v] of Object.entries(cors)) {
       res.setHeader(k, v);
     }
 
     if (origin && !this.corsOrigins.has(origin)) {
       res.writeHead(403, { "content-type": "application/json" });
-      res.end(JSON.stringify({ error: "Origin not allowed by CORS policy" }));
+      res.end(JSON.stringify({ error: "Origin not allowed by CORS policy", reqId }));
       return;
     }
 
@@ -215,7 +255,7 @@ export class KeeperFeedServer {
         "content-type": "application/json",
         "www-authenticate": "Bearer",
       });
-      res.end(JSON.stringify({ error: "Unauthorized: valid Bearer token required" }));
+      res.end(JSON.stringify({ error: "Unauthorized: valid Bearer token required", reqId }));
       return;
     }
 
@@ -228,11 +268,23 @@ export class KeeperFeedServer {
             ruleId: typeof body.ruleId === "number" ? body.ruleId : null,
             label: typeof body.label === "string" ? body.label : "",
           });
+          structuredLog("info", reqId, "http.accounts", "Registered watched Smart Account", {
+            smartAccount: String(body.smartAccount ?? ""),
+          });
           res.writeHead(200, { "content-type": "application/json" });
           res.end(JSON.stringify(result));
         } catch (err) {
+          const msg = err instanceof Error ? err.message : String(err);
+          structuredLog("error", reqId, "http.accounts", msg);
+          this.db.recordError({
+            reqId,
+            scope: "http.accounts",
+            message: msg,
+            ledger: this.getStatus().latestLedger,
+            createdAt: Date.now(),
+          });
           res.writeHead(400, { "content-type": "application/json" });
-          res.end(JSON.stringify({ error: err instanceof Error ? err.message : String(err) }));
+          res.end(JSON.stringify({ error: msg, reqId }));
         }
       })();
       return;
@@ -246,57 +298,101 @@ export class KeeperFeedServer {
             smartAccount: String(body.smartAccount ?? ""),
             dryRun: Boolean(body.dryRun),
           });
+          structuredLog("info", reqId, "http.protect", "Handled manual protect request", {
+            smartAccount: String(body.smartAccount ?? ""),
+            dryRun: Boolean(body.dryRun),
+          });
           res.writeHead(200, { "content-type": "application/json" });
           res.end(JSON.stringify(result));
         } catch (err) {
+          const msg = err instanceof Error ? err.message : String(err);
+          structuredLog("error", reqId, "http.protect", msg);
+          this.db.recordError({
+            reqId,
+            scope: "http.protect",
+            message: msg,
+            ledger: this.getStatus().latestLedger,
+            createdAt: Date.now(),
+          });
           res.writeHead(400, { "content-type": "application/json" });
-          res.end(JSON.stringify({ error: err instanceof Error ? err.message : String(err) }));
+          res.end(JSON.stringify({ error: msg, reqId }));
         }
       })();
       return;
     }
 
-    if (req.method === "POST" && url === "/api/demo-oracle/pause" && this.handlers.setDemoCrashPaused) {
+    if (req.method === "POST" && url === "/api/simulation-oracle/pause" && this.handlers.setSimulationCrashPaused) {
       void (async () => {
         try {
           const body = await this.readJsonBody(req);
-          const result = await this.handlers.setDemoCrashPaused!(Boolean(body.paused));
+          const result = await this.handlers.setSimulationCrashPaused!(Boolean(body.paused));
+          structuredLog("info", reqId, "http.simulation.pause", "Updated simulation crash pause flag", {
+            paused: Boolean(body.paused),
+          });
           res.writeHead(200, { "content-type": "application/json" });
           res.end(JSON.stringify(result));
         } catch (err) {
+          const msg = err instanceof Error ? err.message : String(err);
+          structuredLog("error", reqId, "http.simulation.pause", msg);
+          this.db.recordError({
+            reqId,
+            scope: "http.simulation.pause",
+            message: msg,
+            ledger: this.getStatus().latestLedger,
+            createdAt: Date.now(),
+          });
           res.writeHead(400, { "content-type": "application/json" });
-          res.end(JSON.stringify({ error: err instanceof Error ? err.message : String(err) }));
+          res.end(JSON.stringify({ error: msg, reqId }));
         }
       })();
       return;
     }
 
-    if (req.method === "POST" && url === "/api/demo/refresh-oracles") {
+    if (req.method === "POST" && url === "/api/simulation/refresh-oracles") {
       const net = (process.env.KYROOS_NETWORK ?? process.env.STELLAR_NETWORK ?? "testnet").toLowerCase();
       if (net === "mainnet") {
+        const msg = "Simulation oracle refresh endpoint is Testnet-only";
+        structuredLog("warn", reqId, "http.simulation.refresh", msg);
+        this.db.recordError({
+          reqId,
+          scope: "http.simulation.refresh",
+          message: msg,
+          ledger: this.getStatus().latestLedger,
+          createdAt: Date.now(),
+        });
         res.writeHead(403, { "content-type": "application/json" });
-        res.end(JSON.stringify({ error: "Demo oracle refresh endpoint is Testnet-only" }));
+        res.end(JSON.stringify({ error: msg, reqId }));
         return;
       }
-      if (!this.handlers.refreshDemoOracles) {
+      if (!this.handlers.refreshSimulationOracles) {
         res.writeHead(501, { "content-type": "application/json" });
-        res.end(JSON.stringify({ error: "Demo oracle refresh handler not configured" }));
+        res.end(JSON.stringify({ error: "Simulation oracle refresh handler not configured", reqId }));
         return;
       }
       void (async () => {
         try {
-          const result = await this.handlers.refreshDemoOracles!();
+          const result = await this.handlers.refreshSimulationOracles!();
+          structuredLog("info", reqId, "http.simulation.refresh", "Refreshed simulation oracle ticks");
           res.writeHead(200, { "content-type": "application/json" });
           res.end(JSON.stringify(result));
         } catch (err) {
+          const msg = err instanceof Error ? err.message : String(err);
+          structuredLog("error", reqId, "http.simulation.refresh", msg);
+          this.db.recordError({
+            reqId,
+            scope: "http.simulation.refresh",
+            message: msg,
+            ledger: this.getStatus().latestLedger,
+            createdAt: Date.now(),
+          });
           res.writeHead(400, { "content-type": "application/json" });
-          res.end(JSON.stringify({ error: err instanceof Error ? err.message : String(err) }));
+          res.end(JSON.stringify({ error: msg, reqId }));
         }
       })();
       return;
     }
 
-    const out = this.dispatch(req.method ?? "GET", url, { authorization: auth, origin });
+    const out = this.dispatch(req.method ?? "GET", url, { authorization: auth, origin, reqId });
     res.writeHead(out.status, out.headers);
     res.end(out.body);
   }

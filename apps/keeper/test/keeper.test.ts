@@ -404,7 +404,7 @@ test("TelegramAlerter sends alerts with deduplication and TTL job computes dry-r
   assert.equal(persRes[1]?.action, "OK");
 });
 
-test("POST /api/demo/refresh-oracles requires Bearer auth and enforces Testnet-only guard", async () => {
+test("POST /api/simulation/refresh-oracles requires Bearer auth and enforces Testnet-only guard", async () => {
   const db = new KeeperDb(":memory:");
   let called = 0;
   const server = new KeeperFeedServer(
@@ -418,7 +418,7 @@ test("POST /api/demo/refresh-oracles requires Bearer auth and enforces Testnet-o
       uptimeSecs: 1,
     }),
     {
-      refreshDemoOracles: async () => {
+      refreshSimulationOracles: async () => {
         called += 1;
         return {
           xlmPrice7: "1174000",
@@ -433,14 +433,14 @@ test("POST /api/demo/refresh-oracles requires Bearer auth and enforces Testnet-o
 
   const port = await server.listen(0, "127.0.0.1");
   try {
-    const unauth = await fetch(`http://127.0.0.1:${port}/api/demo/refresh-oracles`, { method: "POST" });
+    const unauth = await fetch(`http://127.0.0.1:${port}/api/simulation/refresh-oracles`, { method: "POST" });
     assert.equal(unauth.status, 401);
     assert.equal(called, 0);
 
     const prevNet = process.env.KYROOS_NETWORK;
     process.env.KYROOS_NETWORK = "mainnet";
     try {
-      const blockedMainnet = await fetch(`http://127.0.0.1:${port}/api/demo/refresh-oracles`, {
+      const blockedMainnet = await fetch(`http://127.0.0.1:${port}/api/simulation/refresh-oracles`, {
         method: "POST",
         headers: { authorization: "Bearer refresh-test-token" },
       });
@@ -451,18 +451,46 @@ test("POST /api/demo/refresh-oracles requires Bearer auth and enforces Testnet-o
       else process.env.KYROOS_NETWORK = prevNet;
     }
 
-    const ok = await fetch(`http://127.0.0.1:${port}/api/demo/refresh-oracles`, {
+    const ok = await fetch(`http://127.0.0.1:${port}/api/simulation/refresh-oracles`, {
       method: "POST",
       headers: { authorization: "Bearer refresh-test-token" },
     });
     assert.equal(ok.status, 200);
+    assert.ok(ok.headers.get("x-request-id"));
     const body = (await ok.json()) as { xlmPrice7: string; txA: string; txB: string };
     assert.equal(body.xlmPrice7, "1174000");
     assert.equal(body.txA, "tx_a_hash");
     assert.equal(body.txB, "tx_b_hash");
     assert.equal(called, 1);
+
+    const diag = await fetch(`http://127.0.0.1:${port}/api/diagnostics`);
+    assert.equal(diag.status, 200);
+    const diagBody = (await diag.json()) as { recentErrors: Array<{ reqId: string; scope: string; message: string }>; errorCount20: number };
+    assert.equal(diagBody.errorCount20, 1);
+    assert.equal(diagBody.recentErrors[0]?.scope, "http.simulation.refresh");
   } finally {
     await server.close();
+    db.close();
+  }
+});
+
+test("KeeperDb records bounded last-20 error diagnostics with request IDs", () => {
+  const db = new KeeperDb(":memory:");
+  try {
+    for (let i = 1; i <= 25; i += 1) {
+      db.recordError({
+        reqId: `req-${i}`,
+        scope: "keeper.round",
+        message: `err-${i}`,
+        ledger: 100 + i,
+        createdAt: 1_700_000_000_000 + i,
+      });
+    }
+    const last20 = db.getRecentErrors(20);
+    assert.equal(last20.length, 20);
+    assert.equal(last20[0]?.reqId, "req-25");
+    assert.equal(last20[19]?.reqId, "req-6");
+  } finally {
     db.close();
   }
 });

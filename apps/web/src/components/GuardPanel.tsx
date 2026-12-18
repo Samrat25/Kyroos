@@ -20,9 +20,9 @@ import {
   formatFixed7,
   getTestnetConfig,
   validatePolicyDraft,
-  type DemoGuardStatusSummary,
   type LiveTestnetSnapshot,
   type OnChainKyroosEvent,
+  type SimulationGuardStatusSummary,
 } from "@kyroos/sdk";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
@@ -64,8 +64,8 @@ interface Props {
   t: TranslationDict;
   session: ActiveSession;
   realSnapshot: LiveTestnetSnapshot | null;
-  demoSnapshot: LiveTestnetSnapshot | null;
-  demoGuardStatus: DemoGuardStatusSummary | null;
+  simulationSnapshot: LiveTestnetSnapshot | null;
+  simulationGuardStatus: SimulationGuardStatusSummary | null;
   kusdcBalance7: bigint | null;
   recentEvents: OnChainKyroosEvent[];
   keeperOnline: boolean;
@@ -81,8 +81,8 @@ export function GuardPanel({
   t,
   session,
   realSnapshot,
-  demoSnapshot,
-  demoGuardStatus,
+  simulationSnapshot,
+  simulationGuardStatus,
   kusdcBalance7,
   recentEvents,
   keeperOnline,
@@ -315,11 +315,11 @@ export function GuardPanel({
     }
   };
 
-  const handleRefreshDemoOracles = async () => {
+  const handleRefreshSimulationOracles = async () => {
     setRefreshBusy(true);
-    setRefreshMsg("Refreshing DemoOracleA and DemoOracleB on Testnet via keeper...");
+    setRefreshMsg("Refreshing SimOracleA and SimOracleB on Testnet via keeper...");
     try {
-      const resp = await fetch(`${KEEPER_URL}/api/demo/refresh-oracles`, {
+      const resp = await fetch(`${KEEPER_URL}/api/simulation/refresh-oracles`, {
         method: "POST",
         headers: {
           ...(keeperTokenInput.trim() ? { authorization: `Bearer ${keeperTokenInput.trim()}` } : {}),
@@ -339,8 +339,8 @@ export function GuardPanel({
         );
         return;
       }
-      setRefreshMsg(`Refreshed demo oracle ticks (XLM=${body.xlmPrice7}): A=${body.txA?.slice(0, 8)}… B=${body.txB?.slice(0, 8)}…`);
-      onTxSuccess("Refreshed DemoOracleA & DemoOracleB ticks", body.txA);
+      setRefreshMsg(`Refreshed simulation oracle ticks (XLM=${body.xlmPrice7}): A=${body.txA?.slice(0, 8)}… B=${body.txB?.slice(0, 8)}…`);
+      onTxSuccess("Refreshed SimOracleA & SimOracleB ticks", body.txA);
       onRefreshLive();
     } catch (err) {
       setRefreshMsg(err instanceof Error ? err.message : String(err));
@@ -365,7 +365,7 @@ export function GuardPanel({
     [myEvents],
   );
 
-  const demoGuardIsStale = Boolean(demoGuardStatus && demoGuardStatus.status !== "OK");
+  const simulationGuardIsStale = Boolean(simulationGuardStatus && simulationGuardStatus.status !== "OK");
 
   return (
     <div className="space-y-5">
@@ -587,7 +587,7 @@ export function GuardPanel({
         </CardContent>
       </Card>
 
-      {/* Isolated Crash Lab (simulation): Demo Pool, kUSDC, Stale Banner & Oracle Refresh */}
+      {/* Isolated Crash Lab (simulation): Simulation Pool, kUSDC, Stale Banner & Oracle Refresh */}
       <Collapsible open={showCrashLab} onOpenChange={setShowCrashLab}>
         <Card className="border-border bg-card">
           <CollapsibleTrigger asChild>
@@ -597,24 +597,24 @@ export function GuardPanel({
             >
               <span className="flex items-center gap-2">
                 <Flame className="size-4 text-emerald-600 dark:text-emerald-400" />
-                Crash Lab (simulation) — Demo Pool, kUSDC &amp; Scenarios (B, C, D, E, G)
+                Crash Lab (simulation) — Simulation Pool, kUSDC &amp; Scenarios (B, C, D, E, G)
               </span>
               {showCrashLab ? <ChevronUp className="size-4" /> : <ChevronDown className="size-4" />}
             </button>
           </CollapsibleTrigger>
           <CollapsibleContent className="space-y-4 border-t border-border p-4">
-            {demoGuardIsStale && (
+            {simulationGuardIsStale && (
               <Alert className="border-amber-500/40 bg-amber-500/10">
                 <AlertTriangle className="size-4 text-amber-600 dark:text-amber-400" />
                 <AlertTitle className="text-xs font-semibold text-amber-700 dark:text-amber-300">
-                  Demo Guard Stale / Halted ({demoGuardStatus?.status})
+                  Simulation Guard Stale / Halted ({simulationGuardStatus?.status})
                 </AlertTitle>
                 <AlertDescription className="text-xs text-muted-foreground">
-                  DemoDualOracleGuard (XLM) is currently {demoGuardStatus?.status}
-                  {demoGuardStatus?.ageSecs !== null && demoGuardStatus?.ageSecs !== undefined
-                    ? ` (age ${demoGuardStatus.ageSecs}s)`
+                  SimulationDualOracleGuard (XLM) is currently {simulationGuardStatus?.status}
+                  {simulationGuardStatus?.ageSecs !== null && simulationGuardStatus?.ageSecs !== undefined
+                    ? ` (age ${simulationGuardStatus.ageSecs}s)`
                     : ""}
-                  . Use &ldquo;Refresh Demo Oracle Prices&rdquo; below to seed fresh DemoOracleA/B ticks on Testnet.
+                  . Use &ldquo;Refresh Simulation Oracle Prices&rdquo; below to seed fresh SimOracleA/B ticks on Testnet.
                 </AlertDescription>
               </Alert>
             )}
@@ -623,36 +623,36 @@ export function GuardPanel({
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div>
                   <div className="text-xs font-semibold text-foreground">
-                    {t.demoPoolLabel} &amp; kUSDC ({t.controlledPricesLabel})
+                    {t.simulationPoolLabel} &amp; kUSDC ({t.controlledPricesLabel})
                   </div>
                   <div className="text-[11px] text-muted-foreground">
-                    Isolated demo environment only — real views above use Real Blend Pool + Blend USDC.
+                    Isolated simulation environment only — real views above use Real Blend Pool + Blend USDC.
                   </div>
                 </div>
                 <Badge variant="outline" className="text-[10px]">
-                  Demo Guard: {demoGuardStatus?.status ?? t.unavailable}
+                  Simulation Guard: {simulationGuardStatus?.status ?? t.unavailable}
                 </Badge>
               </div>
 
               <div className="grid gap-3 sm:grid-cols-4 text-xs tabular-nums">
                 <div className="rounded-md border border-border bg-card p-2.5">
-                  <div className="text-[10px] text-muted-foreground">Demo Guard XLM</div>
+                  <div className="text-[10px] text-muted-foreground">Simulation Guard XLM</div>
                   <div className="mt-0.5 font-semibold text-foreground">
-                    {demoGuardStatus?.guardPrice14
-                      ? `$${(Number(demoGuardStatus.guardPrice14) / 1e14).toFixed(4)}`
+                    {simulationGuardStatus?.guardPrice14
+                      ? `$${(Number(simulationGuardStatus.guardPrice14) / 1e14).toFixed(4)}`
                       : t.unavailable}
                   </div>
                 </div>
                 <div className="rounded-md border border-border bg-card p-2.5">
-                  <div className="text-[10px] text-muted-foreground">Demo Pool Collateral</div>
+                  <div className="text-[10px] text-muted-foreground">Simulation Pool Collateral</div>
                   <div className="mt-0.5 font-semibold text-foreground">
-                    {demoSnapshot ? `${formatFixed7(demoSnapshot.collateralXlm7, 2)} XLM` : t.unavailable}
+                    {simulationSnapshot ? `${formatFixed7(simulationSnapshot.collateralXlm7, 2)} XLM` : t.unavailable}
                   </div>
                 </div>
                 <div className="rounded-md border border-border bg-card p-2.5">
-                  <div className="text-[10px] text-muted-foreground">Demo Debt (kUSDC)</div>
+                  <div className="text-[10px] text-muted-foreground">Simulation Debt (kUSDC)</div>
                   <div className="mt-0.5 font-semibold text-foreground">
-                    {demoSnapshot ? `${formatFixed7(demoSnapshot.debtUsdc7, 2)} kUSDC` : t.unavailable}
+                    {simulationSnapshot ? `${formatFixed7(simulationSnapshot.debtUsdc7, 2)} kUSDC` : t.unavailable}
                   </div>
                 </div>
                 <div className="rounded-md border border-border bg-card p-2.5">
@@ -675,10 +675,10 @@ export function GuardPanel({
                   size="sm"
                   variant="outline"
                   disabled={refreshBusy}
-                  onClick={handleRefreshDemoOracles}
+                  onClick={handleRefreshSimulationOracles}
                 >
                   <RefreshCw className={`size-3.5 ${refreshBusy ? "animate-spin" : ""}`} />
-                  Refresh Demo Oracle Prices
+                  Refresh Simulation Oracle Prices
                 </Button>
               </div>
               {refreshMsg && <div className="text-[11px] text-muted-foreground">{refreshMsg}</div>}

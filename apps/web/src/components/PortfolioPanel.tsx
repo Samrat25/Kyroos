@@ -151,8 +151,8 @@ export function PortfolioPanel({ t, session, realSnapshot, recentEvents }: Props
                 {t.tabPortfolio}
               </CardTitle>
               <CardDescription className="mt-1 text-xs text-muted-foreground">
-                Live Real Blend Testnet Pool position (`blendUsdc`). Uncomputed metrics render as {t.unavailable}. Demo
-                pool metrics live under Guard → Crash Lab (simulation).
+                Live Real Blend Testnet Pool position (`blendUsdc`). Uncomputed metrics render as {t.unavailable}.{" "}
+                Simulation pool metrics live under Guard → Crash Lab (simulation).
               </CardDescription>
             </div>
             <div className="flex flex-wrap gap-2">

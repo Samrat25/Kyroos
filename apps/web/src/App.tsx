@@ -22,6 +22,9 @@ const OraclePanel = lazy(() => import("./components/OraclePanel").then((m) => ({
 const PortfolioPanel = lazy(() => import("./components/PortfolioPanel").then((m) => ({ default: m.PortfolioPanel })));
 const VaultPanel = lazy(() => import("./components/VaultPanel").then((m) => ({ default: m.VaultPanel })));
 const GuardPanel = lazy(() => import("./components/GuardPanel").then((m) => ({ default: m.GuardPanel })));
+const DiagnosticsPanel = lazy(() =>
+  import("./components/DiagnosticsPanel").then((m) => ({ default: m.DiagnosticsPanel })),
+);
 const BlendPositionPanel = lazy(() =>
   import("./components/BlendPositionPanel").then((m) => ({ default: m.BlendPositionPanel })),
 );
@@ -49,7 +52,7 @@ function readRouteAppMode(): { inApp: boolean; initialView?: NavView } {
   if (typeof window === "undefined") return { inApp: false };
   const path = window.location.pathname;
   const viewParam = new URLSearchParams(window.location.search).get("view") as NavView | null;
-  const validViews: NavView[] = ["oracle", "portfolio", "vault", "guard", "lend"];
+  const validViews: NavView[] = ["oracle", "portfolio", "vault", "guard", "lend", "diagnostics"];
   const safeView = viewParam && validViews.includes(viewParam) ? viewParam : undefined;
   return { inApp: path.startsWith("/app"), initialView: safeView };
 }
@@ -62,7 +65,7 @@ export function App() {
   const [view, setView] = useState<NavView>(initialRoute.initialView ?? "oracle");
   const [session, setSession] = useState<ActiveSession>(() => loadSavedSession());
   const [realSnapshot, setRealSnapshot] = useState<LiveTestnetSnapshot | null>(null);
-  const [demoSnapshot, setDemoSnapshot] = useState<LiveTestnetSnapshot | null>(null);
+  const [simulationSnapshot, setSimulationSnapshot] = useState<LiveTestnetSnapshot | null>(null);
   const [oracleHistory, setOracleHistory] = useState<OracleHistorySnapshot | null>(null);
   const [oracleLoading, setOracleLoading] = useState(true);
   const [balancesAll7, setBalancesAll7] = useState<{ xlm7: bigint; usdc7: bigint; kusdc7: bigint } | null>(null);
@@ -100,9 +103,9 @@ export function App() {
 
   const refreshLive = useCallback(async () => {
     try {
-      const [realSnap, demoSnap, hist, evs, bals] = await Promise.all([
-        fetchLiveTestnetSnapshot(activePositionAddr, undefined, { demoMode: false }).catch(() => null),
-        fetchLiveTestnetSnapshot(activePositionAddr, undefined, { demoMode: true }).catch(() => null),
+      const [realSnap, simSnap, hist, evs, bals] = await Promise.all([
+        fetchLiveTestnetSnapshot(activePositionAddr, undefined, { simulationMode: false }).catch(() => null),
+        fetchLiveTestnetSnapshot(activePositionAddr, undefined, { simulationMode: true }).catch(() => null),
         fetchOracleTickHistory().catch(() => null),
         fetchOnChainKyroosEvents(activePositionAddr).catch(() => []),
         activeSa || activePositionAddr
@@ -110,7 +113,7 @@ export function App() {
           : Promise.resolve(null),
       ]);
       if (realSnap) setRealSnapshot(realSnap);
-      if (demoSnap) setDemoSnapshot(demoSnap);
+      if (simSnap) setSimulationSnapshot(simSnap);
       if (hist) setOracleHistory(hist);
       setOracleLoading(false);
       setRecentEvents(evs);
@@ -272,6 +275,7 @@ export function App() {
           onCopy={copyAddr}
           onConnectWallet={() => void handleConnectWallet()}
           onCreatePasskeyVault={() => void handleCreatePasskeyVault()}
+          onOpenDiagnostics={() => setView("diagnostics")}
         />
 
         <main className="mx-auto flex w-full max-w-6xl flex-1 flex-col gap-6 p-4 pb-24 sm:p-6 lg:p-8 lg:pb-10">
@@ -325,8 +329,8 @@ export function App() {
                 t={t}
                 session={session}
                 realSnapshot={realSnapshot}
-                demoSnapshot={demoSnapshot}
-                demoGuardStatus={oracleHistory?.demoGuardStatus ?? null}
+                simulationSnapshot={simulationSnapshot}
+                simulationGuardStatus={oracleHistory?.simulationGuardStatus ?? null}
                 kusdcBalance7={balancesAll7?.kusdc7 ?? null}
                 recentEvents={recentEvents}
                 keeperOnline={keeperOnline}
@@ -354,6 +358,16 @@ export function App() {
                   notifySuccess(msg, hash);
                   void refreshLive();
                 }}
+              />
+            )}
+
+            {view === "diagnostics" && (
+              <DiagnosticsPanel
+                t={t}
+                realSnapshot={realSnapshot}
+                oracleHistory={oracleHistory}
+                keeperOnline={keeperOnline}
+                onRefreshLive={() => void refreshLive()}
               />
             )}
           </Suspense>

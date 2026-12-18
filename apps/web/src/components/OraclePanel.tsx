@@ -119,7 +119,7 @@ export function OraclePanel({ t, history, loading }: Props) {
             </CardTitle>
             <CardDescription className="mt-1 text-xs text-muted-foreground">
               Live SEP-40 tick history for Real Blend Testnet assets. Missing or halted feeds render as {t.unavailable}{" "}
-              — never guessed. Demo oracles live inside Crash Lab (simulation).
+              — never guessed. Simulation oracles live inside Crash Lab (simulation).
             </CardDescription>
           </div>
 

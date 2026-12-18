@@ -246,7 +246,7 @@ export function ShieldCommandCenter({
       {poolIsOnIce && (
         <Alert className="border-amber-500/40 bg-amber-500/10 text-zinc-100">
           <AlertTriangle className="size-4 text-amber-400" />
-          <AlertTitle className="text-amber-300">Testnet demo pool &ldquo;On Ice&rdquo; (Status {snapshot?.poolStatus})</AlertTitle>
+          <AlertTitle className="text-amber-300">Testnet simulation pool &ldquo;On Ice&rdquo; (Status {snapshot?.poolStatus})</AlertTitle>
           <AlertDescription className="text-xs text-zinc-300">
             Borrowing &amp; flash loans are frozen by Blend, but Kyroos Reserve-First &amp; Iterative Mode B unwind remain active.
           </AlertDescription>
@@ -315,7 +315,7 @@ export function ShieldCommandCenter({
                   : "border-zinc-700 bg-zinc-900 text-zinc-300"
               }
             >
-              Testnet demo pool: {poolIsOnIce ? `On Ice (${snapshot?.poolStatus})` : "Active"}
+              Testnet simulation pool: {poolIsOnIce ? `On Ice (${snapshot?.poolStatus})` : "Active"}
             </Badge>
             <Badge variant="outline" className="border-zinc-800 bg-zinc-900 text-zinc-400">
               <KeyRound className="mr-1 size-3 text-zinc-400" /> {t.custodyBadge}

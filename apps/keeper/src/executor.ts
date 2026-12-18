@@ -52,8 +52,8 @@ export function loadKeeperKeypair(): Keypair | null {
   return loadKeypairByEnvNames(["KEEPER_SECRET"]);
 }
 
-export function loadDemoOracleAdminKeypair(): Keypair | null {
-  return loadKeypairByEnvNames(["DEMO_ORACLE_ADMIN_SECRET", "DEPLOYER_SECRET", "KEEPER_SECRET"]);
+export function loadSimulationOracleAdminKeypair(): Keypair | null {
+  return loadKeypairByEnvNames(["SIMULATION_ORACLE_ADMIN_SECRET", "DEPLOYER_SECRET", "KEEPER_SECRET"]);
 }
 
 export interface ProtectSorobanResources {
@@ -88,25 +88,27 @@ export async function simulateAndExecuteProtect(opts: {
   maxRounds?: number;
   estCostBps?: bigint;
   dryRun?: boolean;
-  demoTrack?: boolean;
+  simulationTrack?: boolean;
   protectorContractId?: string;
   poolContractId?: string;
   swapAdapterContractId?: string;
   debtTokenContractId?: string;
 }): Promise<ProtectExecutionResult> {
   const cfg = getTestnetConfig();
-  const useDemo = opts.demoTrack ?? false;
+  const useSim = opts.simulationTrack ?? false;
   const protectorId =
     opts.protectorContractId ??
-    (useDemo && cfg.kyroos.demoKyroosProtector ? cfg.kyroos.demoKyroosProtector : cfg.kyroos.kyroosProtector);
+    (useSim && cfg.kyroos.simulationKyroosProtector
+      ? cfg.kyroos.simulationKyroosProtector
+      : cfg.kyroos.kyroosProtector);
   const poolId =
-    opts.poolContractId ?? (useDemo && cfg.kyroos.demoPool ? cfg.kyroos.demoPool : cfg.blendV2.pool);
+    opts.poolContractId ?? (useSim && cfg.kyroos.simulationPool ? cfg.kyroos.simulationPool : cfg.blendV2.pool);
   const swapAdapterId =
     opts.swapAdapterContractId ??
-    (useDemo && cfg.kyroos.demoSwapAdapter ? cfg.kyroos.demoSwapAdapter : cfg.kyroos.swapAdapter);
+    (useSim && cfg.kyroos.simulationSwapAdapter ? cfg.kyroos.simulationSwapAdapter : cfg.kyroos.swapAdapter);
   const debtTokenId =
     opts.debtTokenContractId ??
-    (useDemo && cfg.tokens.kusdc ? cfg.tokens.kusdc : cfg.tokens.blendUsdc);
+    (useSim && cfg.tokens.kusdc ? cfg.tokens.kusdc : cfg.tokens.blendUsdc);
 
   const server = new rpc.Server(opts.rpcUrl);
   const actionBytes = new Uint8Array(
@@ -312,7 +314,7 @@ export async function discoverInstalledSmartAccounts(
   }
   const policyIds = opts?.policyIds ?? [
     cfg.kyroos.kyroosPolicy,
-    ...(cfg.kyroos.demoKyroosPolicy ? [cfg.kyroos.demoKyroosPolicy] : []),
+    ...(cfg.kyroos.simulationKyroosPolicy ? [cfg.kyroos.simulationKyroosPolicy] : []),
   ];
   const limit = opts?.pageLimit ?? 100;
   const maxPages = opts?.maxPages ?? 20;

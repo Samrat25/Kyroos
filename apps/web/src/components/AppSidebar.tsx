@@ -1,4 +1,4 @@
-import { Coins, Landmark, LogOut, Radio, Shield, Vault, Wallet } from "lucide-react";
+import { Activity, Coins, Landmark, LogOut, Radio, Shield, Vault, Wallet } from "lucide-react";
 import {
   Sidebar,
   SidebarContent,
@@ -17,7 +17,7 @@ import { Button } from "@/components/ui/button";
 import type { TranslationDict } from "@/i18n";
 import type { ActiveSession } from "@/wallet";
 
-export type NavView = "oracle" | "portfolio" | "vault" | "guard" | "lend";
+export type NavView = "oracle" | "portfolio" | "vault" | "guard" | "lend" | "diagnostics";
 
 interface Props {
   view: NavView;
@@ -128,6 +128,15 @@ export function AppSidebar({
           <p className="mt-1.5 text-[11px] leading-relaxed text-muted-foreground">
             OpenZeppelin Smart Account v0.8.0 bounds cap every keeper action.
           </p>
+
+          <Button
+            size="xs"
+            variant={view === "diagnostics" ? "secondary" : "ghost"}
+            className="mt-2 w-full justify-start text-[11px]"
+            onClick={() => onSelectView("diagnostics")}
+          >
+            <Activity className="size-3" /> {t.tabDiagnostics}
+          </Button>
 
           {session && (
             <div className="mt-2.5 flex items-center gap-1.5">

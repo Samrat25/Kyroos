@@ -156,7 +156,7 @@ export function LandingPage({
               <Lock className="mt-0.5 size-4 shrink-0 text-emerald-600 dark:text-emerald-400" />
               <span>
                 <strong className="text-foreground">Testnet Scope:</strong> Runs against both the shared Blend Testnet
-                pool (skewed external oracle) and Kyroos&apos;s Testnet demo pool (controlled prices). Mainnet
+                pool (skewed external oracle) and Kyroos&apos;s Testnet simulation pool (controlled prices). Mainnet
                 execution stays disabled (<code className="text-foreground">KEEPER_EXECUTE=false</code>).
               </span>
             </div>

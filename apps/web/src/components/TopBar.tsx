@@ -29,6 +29,7 @@ interface Props {
   onCopy: (id: string) => void;
   onConnectWallet: () => void;
   onCreatePasskeyVault: () => void;
+  onOpenDiagnostics?: () => void;
 }
 
 export function TopBar({
@@ -47,6 +48,7 @@ export function TopBar({
   onCopy,
   onConnectWallet,
   onCreatePasskeyVault,
+  onOpenDiagnostics,
 }: Props) {
   const xlmUsdNum = snapshot?.xlmPrice.pMin14 ? Number(snapshot.xlmPrice.pMin14) / 1e14 : null;
 
@@ -69,13 +71,18 @@ export function TopBar({
               </strong>
             </span>
             <span className="text-border">|</span>
-            <span className="inline-flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={onOpenDiagnostics}
+              className="inline-flex items-center gap-1.5 hover:text-foreground"
+              title="Open System Diagnostics"
+            >
               <Radio className={`size-3 ${keeperOnline ? "text-emerald-600 dark:text-emerald-400" : "text-muted-foreground"}`} />
               {snapshot ? `Ledger #${snapshot.ledgerSequence}` : "Syncing RPC..."}
               <span className="text-muted-foreground">
                 ({secsAgo}s{keeperOnline ? ` · ${keeperRoundMs}ms` : ""})
               </span>
-            </span>
+            </button>
           </div>
         </div>
 

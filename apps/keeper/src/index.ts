@@ -1,9 +1,10 @@
+import { randomBytes } from "node:crypto";
 import { pathToFileURL } from "node:url";
 import {
   fetchLiveTestnetSnapshot,
   getTestnetConfig,
-  refreshDemoOracleTicks,
-  syncTestnetDemoOracle,
+  refreshSimulationOracleTicks,
+  syncTestnetSimulationOracle,
   type LiveTestnetSnapshot,
 } from "@kyroos/sdk";
 import { KeeperDb } from "./db.js";
@@ -11,13 +12,13 @@ import { TelegramAlerter } from "./alerts.js";
 import { runContractTtlJob } from "./ttlJob.js";
 import {
   discoverInstalledSmartAccounts,
-  loadDemoOracleAdminKeypair,
   loadKeeperKeypair,
+  loadSimulationOracleAdminKeypair,
   simulateAndExecuteProtect,
 } from "./executor.js";
 import { fetchLiveTestnetOraclePrices, type LiveOracleRead } from "./oracleFeed.js";
 import { DualRpcPool, HttpSorobanRpcProvider } from "./rpcPool.js";
-import { KeeperFeedServer, type KeeperStatusSnapshot } from "./server.js";
+import { KeeperFeedServer, structuredLog, type KeeperStatusSnapshot } from "./server.js";
 import { buildDeterministicActionId, evaluateVaultDecisions } from "./stateMachine.js";
 
 export * from "./db.js";
@@ -44,7 +45,7 @@ async function main() {
   const backupRpc =
     process.env.STELLAR_RPC_BACKUP_URL ?? process.env.SOROBAN_RPC_SECONDARY ?? primaryRpc;
   const dryRun = process.env.KEEPER_EXECUTE !== "true";
-  const demoMode = process.env.KEEPER_DEMO_MODE === "true";
+  const simulationMode = process.env.KEEPER_SIMULATION_MODE === "true";
   const keeperKeypair = loadKeeperKeypair();
 
   const db = new KeeperDb(dbPath);
@@ -55,12 +56,12 @@ async function main() {
 
   const startedAt = Date.now();
   const alerter = new TelegramAlerter();
-  const demoCrashPausedDefault = process.env.KEEPER_DEMO_CRASH_PAUSED === "true";
-  if (demoCrashPausedDefault && db.getMeta("demo_crash_paused") === null) {
-    db.setMeta("demo_crash_paused", "true");
+  const crashPausedDefault = process.env.KEEPER_CRASH_LAB_PAUSED === "true";
+  if (crashPausedDefault && db.getMeta("simulation_crash_paused") === null) {
+    db.setMeta("simulation_crash_paused", "true");
   }
-  const isDemoCrashPaused = () =>
-    process.env.KEEPER_DEMO_CRASH_PAUSED === "true" || db.getMeta("demo_crash_paused") === "true";
+  const isSimulationCrashPaused = () =>
+    process.env.KEEPER_CRASH_LAB_PAUSED === "true" || db.getMeta("simulation_crash_paused") === "true";
 
   const definedContracts = Object.fromEntries(
     Object.entries(cfg.kyroos).filter((e): e is [string, string] => typeof e[1] === "string"),
@@ -74,7 +75,7 @@ async function main() {
     uptimeSecs: 0,
     keeperPublicKey: keeperKeypair?.publicKey() ?? null,
     executionEnabled: Boolean(keeperKeypair && !dryRun),
-    demoCrashPaused: isDemoCrashPaused(),
+    simulationCrashPaused: isSimulationCrashPaused(),
     watchedCount: db.getWatchedAccounts().length,
     contracts: definedContracts,
     xlmPrice: { reflectorUsd: null, redstoneUsd: null, divergenceBps: null, status: "UNAVAILABLE" },
@@ -96,7 +97,7 @@ async function main() {
     db,
     () => ({
       ...status,
-      demoCrashPaused: isDemoCrashPaused(),
+      simulationCrashPaused: isSimulationCrashPaused(),
       watchedCount: db.getWatchedAccounts().length,
       uptimeSecs: Math.floor((Date.now() - startedAt) / 1000),
     }),
@@ -163,29 +164,29 @@ async function main() {
         }
         return res;
       },
-      setDemoCrashPaused: async (paused) => {
-        db.setMeta("demo_crash_paused", paused ? "true" : "false");
-        return { demoCrashPaused: paused };
+      setSimulationCrashPaused: async (paused) => {
+        db.setMeta("simulation_crash_paused", paused ? "true" : "false");
+        return { simulationCrashPaused: paused };
       },
-      refreshDemoOracles: async () => {
+      refreshSimulationOracles: async () => {
         const net = (process.env.KYROOS_NETWORK ?? process.env.STELLAR_NETWORK ?? "testnet").toLowerCase();
         if (net === "mainnet") {
-          throw new Error("Demo oracle refresh is strictly restricted to Stellar Testnet");
+          throw new Error("Simulation oracle refresh is strictly restricted to Stellar Testnet");
         }
-        const adminKp = loadDemoOracleAdminKeypair();
+        const adminKp = loadSimulationOracleAdminKeypair();
         if (!adminKp) {
-          throw new Error("Missing DEPLOYER_SECRET or DEMO_ORACLE_ADMIN_SECRET for demo oracle refresh");
+          throw new Error("Missing DEPLOYER_SECRET or SIMULATION_ORACLE_ADMIN_SECRET for simulation oracle refresh");
         }
-        const refreshed = await refreshDemoOracleTicks({
+        const refreshed = await refreshSimulationOracleTicks({
           signerKeypair: adminKp,
           rpcUrlOverride: status.rpcEndpoint,
         });
         const evt = {
-          actionId: `demo_refresh_${status.latestLedger}_${Date.now()}`,
-          smartAccount: cfg.kyroos.demoOracleA ?? cfg.kyroos.dualOracleGuard,
+          actionId: `sim_refresh_${status.latestLedger}_${Date.now()}`,
+          smartAccount: cfg.kyroos.simulationOracleA ?? cfg.kyroos.dualOracleGuard,
           ledger: status.latestLedger,
-          kind: "DEMO_ORACLE_REFRESHED",
-          detail: `Refreshed DemoOracleA/B ticks: xlm7=${refreshed.xlmPrice7} usdc7=${refreshed.usdcPrice7} txA=${refreshed.txA} txB=${refreshed.txB}`,
+          kind: "SIMULATION_ORACLE_REFRESHED",
+          detail: `Refreshed SimOracleA/B ticks: xlm7=${refreshed.xlmPrice7} usdc7=${refreshed.usdcPrice7} txA=${refreshed.txA} txB=${refreshed.txB}`,
           createdAt: Date.now(),
         };
         db.appendEvent(evt);
@@ -201,8 +202,11 @@ async function main() {
   );
 
   const boundPort = await feedServer.listen(port, host);
-  console.log(
-    `[kyroos-keeper] MODE=${status.mode} DEMO_MODE=${demoMode} (${dryRun ? "dry-run shadow default; set KEEPER_EXECUTE=true to submit tx" : "LIVE execution enabled"}) | SQLite WAL (${dbPath}) | http://127.0.0.1:${boundPort}`,
+  structuredLog(
+    "info",
+    "startup",
+    "keeper.init",
+    `MODE=${status.mode} SIMULATION_MODE=${simulationMode} (${dryRun ? "dry-run shadow default; set KEEPER_EXECUTE=true to submit tx" : "LIVE execution enabled"}) | SQLite WAL (${dbPath}) | http://127.0.0.1:${boundPort}`,
   );
 
   let lastLoggedLedger = 0;
@@ -215,6 +219,7 @@ async function main() {
     if (pollInFlight) return;
     pollInFlight = true;
     const t0 = Date.now();
+    const roundReqId = `round-${randomBytes(4).toString("hex")}`;
     try {
       const { provider, latestLedger } = await rpcPool.pinForRound();
       status.latestLedger = latestLedger;
@@ -242,7 +247,7 @@ async function main() {
 
       let baseSnap: LiveTestnetSnapshot | null = null;
       try {
-        baseSnap = await fetchLiveTestnetSnapshot(null, provider.url, { demoMode });
+        baseSnap = await fetchLiveTestnetSnapshot(null, provider.url, { simulationMode });
         const ok =
           baseSnap.oracleStatus === "OK" &&
           baseSnap.xlmPrice.pRef14 !== null &&
@@ -266,10 +271,24 @@ async function main() {
           status: ok ? "OK" : "UNAVAILABLE",
           source: ok ? "live-testnet-rpc" : "unavailable",
         };
-      } catch {
+      } catch (snapErr) {
+        const snapMsg = snapErr instanceof Error ? snapErr.message : String(snapErr);
         try {
-          lastOracle = await fetchLiveTestnetOraclePrices(provider.url, demoMode);
-        } catch {
+          lastOracle = await fetchLiveTestnetOraclePrices(provider.url, simulationMode);
+        } catch (fallbackErr) {
+          const fbMsg = fallbackErr instanceof Error ? fallbackErr.message : String(fallbackErr);
+          structuredLog("warn", roundReqId, "keeper.oracle", `Oracle snapshot fallback failed: ${fbMsg}`, {
+            ledger: latestLedger,
+            snapMsg,
+          });
+          db.recordError({
+            reqId: roundReqId,
+            scope: "keeper.oracle",
+            message: fbMsg,
+            detail: snapMsg,
+            ledger: latestLedger,
+            createdAt: Date.now(),
+          });
           lastOracle = {
             xlmRedstone14: null,
             xlmReflector14: null,
@@ -283,27 +302,42 @@ async function main() {
         }
       }
 
-      if (process.env.KEEPER_SYNC_DEMO_ORACLE === "true" && keeperKeypair) {
-        if (isDemoCrashPaused()) {
-          console.log("[kyroos-keeper] Demo oracle sync PAUSED for crash simulation");
+      if (process.env.KEEPER_SYNC_SIMULATION_ORACLE === "true" && keeperKeypair) {
+        if (isSimulationCrashPaused()) {
+          structuredLog("info", roundReqId, "keeper.simOracle", "Simulation oracle sync PAUSED for crash simulation");
         } else if (baseSnap?.oracleStatus !== "OK") {
-          console.warn(
-            `[kyroos-keeper] Testnet demo oracle sync HALTED (guard status=${baseSnap?.oracleStatus ?? "UNAVAILABLE"}; refusing to write price)`,
+          structuredLog(
+            "warn",
+            roundReqId,
+            "keeper.simOracle",
+            `Testnet simulation oracle sync HALTED (guard status=${baseSnap?.oracleStatus ?? "UNAVAILABLE"}; refusing to write price)`,
+            { ledger: latestLedger },
           );
         } else if (!baseSnap.blendPoolOracleSynced) {
           try {
-            const syncRes = await syncTestnetDemoOracle({
+            const syncRes = await syncTestnetSimulationOracle({
               signerKeypair: keeperKeypair,
               rpcUrlOverride: provider.url,
             });
-            console.log(
-              `[kyroos-keeper] Testnet demo oracle (Kyroos-controlled) synced xlm7=${syncRes.xlmPrice7} usdc7=${syncRes.usdcPrice7} tx=${syncRes.txHash}`,
+            structuredLog(
+              "info",
+              roundReqId,
+              "keeper.simOracle",
+              `Testnet simulation oracle synced xlm7=${syncRes.xlmPrice7} usdc7=${syncRes.usdcPrice7} tx=${syncRes.txHash}`,
+              { ledger: latestLedger },
             );
           } catch (syncErr) {
-            console.warn(
-              "[kyroos-keeper] Testnet demo oracle sync halted:",
-              syncErr instanceof Error ? syncErr.message : String(syncErr),
-            );
+            const errMsg = syncErr instanceof Error ? syncErr.message : String(syncErr);
+            structuredLog("warn", roundReqId, "keeper.simOracle", `Testnet simulation oracle sync halted: ${errMsg}`, {
+              ledger: latestLedger,
+            });
+            db.recordError({
+              reqId: roundReqId,
+              scope: "keeper.simOracle",
+              message: errMsg,
+              ledger: latestLedger,
+              createdAt: Date.now(),
+            });
           }
         }
       }
@@ -326,7 +360,7 @@ async function main() {
 
       for (const acct of watched) {
         try {
-          const snap = await fetchLiveTestnetSnapshot(acct.smartAccount, provider.url, { demoMode });
+          const snap = await fetchLiveTestnetSnapshot(acct.smartAccount, provider.url, { simulationMode });
           if (snap.protectorRuleId !== null) {
             db.upsertWatchedAccount(acct.smartAccount, snap.protectorRuleId, acct.label);
             ruleByAccount.set(acct.smartAccount, snap.protectorRuleId);
@@ -427,7 +461,7 @@ async function main() {
               contextRuleId: ruleId,
               actionIdHex: dec.actionId,
               dryRun,
-              demoTrack: demoMode,
+              simulationTrack: simulationMode,
             });
             if (execRes.executed && execRes.txHash) {
               const pRes = execRes.result as
@@ -506,7 +540,15 @@ async function main() {
         feedServer.broadcast(evt);
       }
     } catch (err) {
-      console.error("[kyroos-keeper] round RPC error:", err instanceof Error ? err.message : err);
+      const msg = err instanceof Error ? err.message : String(err);
+      structuredLog("error", roundReqId, "keeper.round", `round RPC error: ${msg}`, { ledger: status.latestLedger });
+      db.recordError({
+        reqId: roundReqId,
+        scope: "keeper.round",
+        message: msg,
+        ledger: status.latestLedger,
+        createdAt: Date.now(),
+      });
     } finally {
       pollInFlight = false;
       status.lastRoundMs = Date.now() - t0;

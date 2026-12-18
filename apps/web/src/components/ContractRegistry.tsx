@@ -86,53 +86,53 @@ export function ContractRegistry() {
         icon: Cpu,
       },
       {
-        label: "TESTNET DEMO POOL",
-        ticker: "DEMO",
+        label: "TESTNET BLEND POOL",
+        ticker: "REAL",
         category: "defi",
         id: cfg.blendV2.pool,
-        role: "Testnet demo pool",
-        tier: "Demo Only",
-        note: "Isolated Blend V2 Testnet demo pool (demo infrastructure only — Kyroos is a protection layer, not a lender).",
+        role: "Real Blend V2 pool (Testnet)",
+        tier: "Testnet Real",
+        note: "Shared Blend V2 Testnet pool (protection layer infrastructure only — Kyroos is not a lender).",
         icon: Landmark,
       },
-      ...(cfg.kyroos.demoOracleA || cfg.kyroos.demoOracle
+      ...(cfg.kyroos.simulationOracleA || cfg.kyroos.simulationOracle
         ? [
             {
-              label: "TESTNET DEMO ORACLE",
-              ticker: "DEMO",
+              label: "TESTNET SIMULATION ORACLE",
+              ticker: "SIM",
               category: "oracle" as const,
-              id: cfg.kyroos.demoOracleA ?? cfg.kyroos.demoOracle!,
-              role: "Testnet demo oracle (Kyroos-controlled)",
-              tier: "Demo Only",
-              note: "Testnet demo oracle (Kyroos-controlled, 7 decimals) synced from DualOracleGuard validate_price when healthy; demo infrastructure, not a product.",
+              id: cfg.kyroos.simulationOracleA ?? cfg.kyroos.simulationOracle!,
+              role: "Testnet simulation oracle (Kyroos-controlled)",
+              tier: "Simulation Only",
+              note: "Testnet simulation oracle (Kyroos-controlled, 7 decimals) synced from DualOracleGuard validate_price when healthy; Crash Lab infrastructure only.",
               icon: Radio,
             },
           ]
         : []),
-      ...(cfg.kyroos.demoDualOracleGuard
+      ...(cfg.kyroos.simulationDualOracleGuard
         ? [
             {
-              label: "DEMO DUAL ORACLE GUARD",
-              ticker: "DEMO",
+              label: "SIMULATION DUAL ORACLE GUARD",
+              ticker: "SIM",
               category: "oracle" as const,
-              id: cfg.kyroos.demoDualOracleGuard,
-              role: "demo guard, controlled prices",
-              tier: "Demo Only",
-              note: "Second instance of dual_oracle_guard.wasm fed by DemoOracleA + DemoOracleB for gradual crash & guard-halt demos (real guard stays on Reflector + RedStone).",
+              id: cfg.kyroos.simulationDualOracleGuard,
+              role: "simulation guard, controlled prices",
+              tier: "Simulation Only",
+              note: "Second instance of dual_oracle_guard.wasm fed by SimOracleA + SimOracleB for gradual crash & guard-halt simulations (real guard stays on Reflector + RedStone).",
               icon: Radio,
             },
           ]
         : []),
-      ...(cfg.kyroos.demoPool
+      ...(cfg.kyroos.simulationPool
         ? [
             {
-              label: "KYROOS DEMO POOL",
-              ticker: "DEMO",
+              label: "KYROOS SIMULATION POOL",
+              ticker: "SIM",
               category: "defi" as const,
-              id: cfg.kyroos.demoPool,
-              role: "Blend-compatible Testnet demo pool",
-              tier: "Demo Only",
-              note: "Kyroos Blend V2-compatible Testnet demo pool (XLM 0.75/0.85, kUSDC 0.90/0.95); demo infrastructure, not a lender product.",
+              id: cfg.kyroos.simulationPool,
+              role: "Blend-compatible Testnet simulation pool",
+              tier: "Simulation Only",
+              note: "Kyroos Blend V2-compatible Testnet simulation pool (XLM 0.75/0.85, kUSDC 0.90/0.95); Crash Lab infrastructure only, not a lender product.",
               icon: Landmark,
             },
           ]
@@ -140,13 +140,13 @@ export function ContractRegistry() {
       ...(cfg.tokens.kusdc
         ? [
             {
-              label: "KYROOS DEMO USD (kUSDC)",
+              label: "KYROOS SIMULATION USD (kUSDC)",
               ticker: "TOKEN",
               category: "defi" as const,
               id: cfg.tokens.kusdc,
-              role: "SEP-41 Testnet Demo Token + Faucet",
-              tier: "Demo Only",
-              note: "Bounded Testnet demo USD token paired 1:1 with USD oracle feeds & seeded in Soroswap XLM/kUSDC.",
+              role: "SEP-41 Testnet Simulation Token + Faucet",
+              tier: "Simulation Only",
+              note: "Bounded Testnet simulation USD token paired 1:1 with USD oracle feeds & seeded in Soroswap XLM/kUSDC.",
               icon: Coins,
             },
           ]
@@ -201,7 +201,7 @@ export function ContractRegistry() {
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h2 className="text-base font-semibold text-zinc-100">Verified Stellar Testnet Registry</h2>
-          <p className="text-xs text-zinc-500">Live deployed contracts for Protocol 25+ / Blend Testnet demo pool</p>
+          <p className="text-xs text-zinc-500">Live deployed contracts for Protocol 25+ / Blend Testnet pools</p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <div className="relative w-56">

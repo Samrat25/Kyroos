@@ -47,13 +47,13 @@ export function collectConfiguredContractIds(): Array<{ label: string; contractI
     { label: "kyroosPolicy", contractId: cfg.kyroos.kyroosPolicy },
     { label: "kyroosProtector", contractId: cfg.kyroos.kyroosProtector },
     { label: "kusdc", contractId: cfg.tokens.kusdc },
-    { label: "demoOracleA", contractId: cfg.kyroos.demoOracleA },
-    { label: "demoOracleB", contractId: cfg.kyroos.demoOracleB },
-    { label: "demoDualOracleGuard", contractId: cfg.kyroos.demoDualOracleGuard },
-    { label: "demoPool", contractId: cfg.kyroos.demoPool },
-    { label: "demoSwapAdapter", contractId: cfg.kyroos.demoSwapAdapter },
-    { label: "demoKyroosPolicy", contractId: cfg.kyroos.demoKyroosPolicy },
-    { label: "demoKyroosProtector", contractId: cfg.kyroos.demoKyroosProtector },
+    { label: "simulationOracleA", contractId: cfg.kyroos.simulationOracleA },
+    { label: "simulationOracleB", contractId: cfg.kyroos.simulationOracleB },
+    { label: "simulationDualOracleGuard", contractId: cfg.kyroos.simulationDualOracleGuard },
+    { label: "simulationPool", contractId: cfg.kyroos.simulationPool },
+    { label: "simulationSwapAdapter", contractId: cfg.kyroos.simulationSwapAdapter },
+    { label: "simulationKyroosPolicy", contractId: cfg.kyroos.simulationKyroosPolicy },
+    { label: "simulationKyroosProtector", contractId: cfg.kyroos.simulationKyroosProtector },
   ];
   const seen = new Set<string>();
   const out: Array<{ label: string; contractId: string }> = [];
@@ -83,21 +83,36 @@ export function collectConfiguredPersistentTargets(
   const scSym = (s: string) => xdr.ScVal.scvSymbol(s);
   const scAddr = (a: string) => new Address(a).toScVal();
 
-  // Demo Pool Reserve & Token Balance persistent entries
-  if (cfg.kyroos.demoPool) {
+  // Simulation Pool Reserve & Token Balance persistent entries
+  if (cfg.kyroos.simulationPool) {
     targets.push(
-      scPersistentTarget("demoPool", cfg.kyroos.demoPool, "Reserve(XLM)", xdr.ScVal.scvVec([scSym("Reserve"), scAddr(cfg.tokens.xlmSac)])),
+      scPersistentTarget(
+        "simulationPool",
+        cfg.kyroos.simulationPool,
+        "Reserve(XLM)",
+        xdr.ScVal.scvVec([scSym("Reserve"), scAddr(cfg.tokens.xlmSac)]),
+      ),
     );
     if (cfg.tokens.kusdc) {
       targets.push(
-        scPersistentTarget("demoPool", cfg.kyroos.demoPool, "Reserve(kUSDC)", xdr.ScVal.scvVec([scSym("Reserve"), scAddr(cfg.tokens.kusdc)])),
+        scPersistentTarget(
+          "simulationPool",
+          cfg.kyroos.simulationPool,
+          "Reserve(kUSDC)",
+          xdr.ScVal.scvVec([scSym("Reserve"), scAddr(cfg.tokens.kusdc)]),
+        ),
       );
     }
   }
   if (cfg.tokens.kusdc) {
-    if (cfg.kyroos.demoPool) {
+    if (cfg.kyroos.simulationPool) {
       targets.push(
-        scPersistentTarget("kusdc", cfg.tokens.kusdc, "Balance(demoPool)", xdr.ScVal.scvVec([scSym("Balance"), scAddr(cfg.kyroos.demoPool)])),
+        scPersistentTarget(
+          "kusdc",
+          cfg.tokens.kusdc,
+          "Balance(simulationPool)",
+          xdr.ScVal.scvVec([scSym("Balance"), scAddr(cfg.kyroos.simulationPool)]),
+        ),
       );
     }
     if (cfg.soroswap.pairs.xlmKusdc) {
@@ -110,13 +125,18 @@ export function collectConfiguredPersistentTargets(
   // Policy Allowlist persistent entries
   const policyContracts = [
     { label: "kyroosPolicy", id: cfg.kyroos.kyroosPolicy, adapter: cfg.kyroos.swapAdapter },
-    { label: "demoKyroosPolicy", id: cfg.kyroos.demoKyroosPolicy, adapter: cfg.kyroos.demoSwapAdapter },
+    { label: "simulationKyroosPolicy", id: cfg.kyroos.simulationKyroosPolicy, adapter: cfg.kyroos.simulationSwapAdapter },
   ];
   for (const pol of policyContracts) {
     if (!pol.id) continue;
-    if (cfg.kyroos.demoPool) {
+    if (cfg.kyroos.simulationPool) {
       targets.push(
-        scPersistentTarget(pol.label, pol.id, "AllowedPool(demoPool)", xdr.ScVal.scvVec([scSym("AllowedPool"), scAddr(cfg.kyroos.demoPool)])),
+        scPersistentTarget(
+          pol.label,
+          pol.id,
+          "AllowedPool(simulationPool)",
+          xdr.ScVal.scvVec([scSym("AllowedPool"), scAddr(cfg.kyroos.simulationPool)]),
+        ),
       );
     }
     if (cfg.blendV2.pool) {
@@ -155,16 +175,21 @@ export function collectConfiguredPersistentTargets(
     }
     for (const prot of [
       { label: "kyroosProtector", id: cfg.kyroos.kyroosProtector },
-      { label: "demoKyroosProtector", id: cfg.kyroos.demoKyroosProtector },
+      { label: "simulationKyroosProtector", id: cfg.kyroos.simulationKyroosProtector },
     ]) {
       if (!prot.id) continue;
       targets.push(
         scPersistentTarget(prot.label, prot.id, `AccountRule(${shortSa})`, xdr.ScVal.scvVec([scSym("AccountRule"), scAddr(sa)])),
       );
     }
-    if (cfg.kyroos.demoPool) {
+    if (cfg.kyroos.simulationPool) {
       targets.push(
-        scPersistentTarget("demoPool", cfg.kyroos.demoPool, `Positions(${shortSa})`, xdr.ScVal.scvVec([scSym("Positions"), scAddr(sa)])),
+        scPersistentTarget(
+          "simulationPool",
+          cfg.kyroos.simulationPool,
+          `Positions(${shortSa})`,
+          xdr.ScVal.scvVec([scSym("Positions"), scAddr(sa)]),
+        ),
       );
     }
     if (cfg.tokens.kusdc) {
@@ -195,7 +220,7 @@ export function buildContractDataLedgerKey(
 }
 
 /**
- * Checks instance and persistent TTLs across all deployed Kyroos & demo contracts and extends
+ * Checks instance and persistent TTLs across all deployed Kyroos & simulation contracts and extends
  * any entry expiring within `thresholdLedgers` up to `extendToLedgers`.
  * In `dryRun` mode (default), reports ledgers that would be added without submitting transactions.
  */
