@@ -19,7 +19,7 @@ import {
   predictCustomContractId,
   resolveOracleStatusFromPair,
   simulateProtectPermissionlessClient,
-  syncTestnetDemoOracle,
+  syncTestnetSimulationOracle,
   buildDepositAssetToSmartAccountXdr,
   buildRestoreFootprintXdr,
 } from "../dist/index.js";
@@ -32,6 +32,13 @@ test("getTestnetConfig loads pinned Kyroos Testnet deployment IDs", () => {
   assert.ok(cfg.kyroos.redstoneSep40Adapter.startsWith("C"));
   assert.ok(cfg.kyroos.swapAdapter.startsWith("C"));
   assert.equal(cfg.blendV2.pool, "CCEBVDYM32YNYCVNRXQKDFFPISJJCV557CDZEIRBEE4NCV4KHPQ44HGF");
+  assert.ok(cfg.kyroos.simulationOracleA?.startsWith("C"));
+  assert.ok(cfg.kyroos.simulationOracleB?.startsWith("C"));
+  assert.ok(cfg.kyroos.simulationDualOracleGuard?.startsWith("C"));
+  assert.ok(cfg.kyroos.simulationPool?.startsWith("C"));
+  assert.ok(cfg.kyroos.simulationSwapAdapter?.startsWith("C"));
+  assert.ok(cfg.kyroos.simulationKyroosPolicy?.startsWith("C"));
+  assert.ok(cfg.kyroos.simulationKyroosProtector?.startsWith("C"));
 });
 
 test("encodeKyroosAccountParams produces canonically sorted ScMap entries", () => {
@@ -211,19 +218,19 @@ test("downscalePrice14To converts DualOracleGuard 14-decimal p_min_14 to 7 decim
   assert.throws(() => downscalePrice14To(11_723_511_000_000n, 15));
 });
 
-test("syncTestnetDemoOracle refuses shared mockOracle and halts cleanly when DualOracleGuard fails", async () => {
+test("syncTestnetSimulationOracle refuses shared mockOracle and halts cleanly when DualOracleGuard fails", async () => {
   const cfg = getTestnetConfig();
   const kp = Keypair.random();
 
   await assert.rejects(
-    syncTestnetDemoOracle({ signerKeypair: kp, demoOracleId: cfg.blendV2.mockOracle }),
+    syncTestnetSimulationOracle({ signerKeypair: kp, simulationOracleId: cfg.blendV2.mockOracle }),
     /Refusing to write to shared Blend mockOracle/,
   );
 
   let wrotePrice = false;
   await assert.rejects(
-    syncTestnetDemoOracle(
-      { signerKeypair: kp, demoOracleId: cfg.kyroos.dualOracleGuard },
+    syncTestnetSimulationOracle(
+      { signerKeypair: kp, simulationOracleId: cfg.kyroos.dualOracleGuard },
       {
         readGuardValidate: async () => {
           throw new Error("Error(Contract, #1105)");
@@ -239,8 +246,8 @@ test("syncTestnetDemoOracle refuses shared mockOracle and halts cleanly when Dua
   );
   assert.equal(wrotePrice, false);
 
-  const synced = await syncTestnetDemoOracle(
-    { signerKeypair: kp, demoOracleId: cfg.kyroos.dualOracleGuard },
+  const synced = await syncTestnetSimulationOracle(
+    { signerKeypair: kp, simulationOracleId: cfg.kyroos.dualOracleGuard },
     {
       readGuardValidate: async (assetId) =>
         assetId === cfg.tokens.xlmSac
