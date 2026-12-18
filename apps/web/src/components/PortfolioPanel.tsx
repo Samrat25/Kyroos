@@ -28,121 +28,47 @@ interface Props {
   t: TranslationDict;
   session: ActiveSession;
   realSnapshot: LiveTestnetSnapshot | null;
-  demoSnapshot: LiveTestnetSnapshot | null;
   recentEvents: OnChainKyroosEvent[];
 }
 
-function PoolMetricSummary({
-  label,
-  tag,
-  snapshot,
-  t,
-}: {
-  label: string;
-  tag: string;
-  snapshot: LiveTestnetSnapshot | null;
-  t: TranslationDict;
-}) {
-  const metrics = useMemo(() => {
-    const xlmP = snapshot?.xlmPrice.pMin14 ?? null;
-    const usdcP = snapshot?.usdcPrice.pMax14 ?? null;
-    if (!snapshot || xlmP === null || usdcP === null || xlmP <= 0n || usdcP <= 0n) return null;
-    return computePositionThresholds({
-      collateralXlm7: snapshot.collateralXlm7,
-      debtUsdc7: snapshot.debtUsdc7,
-      xlmPrice14: xlmP,
-      usdcPrice14: usdcP,
-      cFactor7: snapshot.xlmReserve.cFactor7,
-      lFactor7: snapshot.usdcReserve.lFactor7,
-      triggerHf7: snapshot.policyState?.triggerHf7 ?? 11_500_000n,
-    });
-  }, [snapshot]);
-
-  const hfDisplay = !snapshot
-    ? t.unavailable
-    : snapshot.debtUsdc7 <= 0n
-      ? "No Debt"
-      : snapshot.hf7 !== null
-        ? formatFixed7(snapshot.hf7, 2)
-        : t.unavailable;
-
-  return (
-    <div className="rounded-xl border border-border bg-card p-5">
-      <div className="flex flex-wrap items-center justify-between gap-2 pb-4 border-b border-border">
-        <span className="text-sm font-semibold text-foreground">{label}</span>
-        <Badge variant="outline" className="border-amber-500/30 bg-amber-500/10 text-[10px] text-amber-600 dark:text-amber-400">
-          {tag}
-        </Badge>
-      </div>
-
-      <div className="mt-4 grid grid-cols-2 gap-4 sm:grid-cols-3 tabular-nums">
-        <div>
-          <div className="text-[11px] text-muted-foreground">{t.healthFactorSub}</div>
-          <div className="mt-0.5 text-lg font-semibold text-foreground">{hfDisplay}</div>
-        </div>
-        <div>
-          <div className="text-[11px] text-muted-foreground">{t.liqPriceLabel} (XLM)</div>
-          <div className="mt-0.5 text-lg font-semibold text-foreground">
-            {metrics && snapshot?.debtUsdc7 && snapshot.debtUsdc7 > 0n
-              ? `$${(Number(metrics.liquidationXlmPrice14) / 1e14).toFixed(4)}`
-              : "—"}
-          </div>
-        </div>
-        <div>
-          <div className="text-[11px] text-muted-foreground">{t.pnlLabel}</div>
-          <div className="mt-0.5 text-sm font-medium text-muted-foreground">{t.unavailable}</div>
-          <div className="text-[10px] text-muted-foreground">No on-chain entry basis</div>
-        </div>
-        <div>
-          <div className="text-[11px] text-muted-foreground">{t.borrowRateLabel}</div>
-          <div className="mt-0.5 text-sm font-medium text-muted-foreground">{t.unavailable}</div>
-          <div className="text-[10px] text-muted-foreground">
-            {snapshot ? `d_rate index: ${formatFixed7(snapshot.usdcReserve.dRate12 / 100_000n, 4)}` : "RPC syncing"}
-          </div>
-        </div>
-        <div>
-          <div className="text-[11px] text-muted-foreground">Supplied Collateral</div>
-          <div className="mt-0.5 text-sm font-semibold text-foreground">
-            {snapshot ? `${formatFixed7(snapshot.collateralXlm7, 2)} XLM` : t.unavailable}
-          </div>
-        </div>
-        <div>
-          <div className="text-[11px] text-muted-foreground">Debt Balance</div>
-          <div className="mt-0.5 text-sm font-semibold text-foreground">
-            {snapshot ? `$${formatFixed7(snapshot.debtUsdc7, 2)}` : t.unavailable}
-          </div>
-        </div>
-      </div>
-    </div>
-  );
-}
-
-export function PortfolioPanel({ t, session, realSnapshot, demoSnapshot, recentEvents }: Props) {
+export function PortfolioPanel({ t, session, realSnapshot, recentEvents }: Props) {
   const activeAddr = getActivePositionAddress(session);
   const [whatIfDropPct, setWhatIfDropPct] = useState(15);
 
-  const primarySnap =
-    (demoSnapshot && demoSnapshot.debtUsdc7 > 0n ? demoSnapshot : null) ?? realSnapshot ?? demoSnapshot;
+  const metrics = useMemo(() => {
+    const xlmP = realSnapshot?.xlmPrice.pMin14 ?? null;
+    const usdcP = realSnapshot?.usdcPrice.pMax14 ?? null;
+    if (!realSnapshot || xlmP === null || usdcP === null || xlmP <= 0n || usdcP <= 0n) return null;
+    return computePositionThresholds({
+      collateralXlm7: realSnapshot.collateralXlm7,
+      debtUsdc7: realSnapshot.debtUsdc7,
+      xlmPrice14: xlmP,
+      usdcPrice14: usdcP,
+      cFactor7: realSnapshot.xlmReserve.cFactor7,
+      lFactor7: realSnapshot.usdcReserve.lFactor7,
+      triggerHf7: realSnapshot.policyState?.triggerHf7 ?? 11_500_000n,
+    });
+  }, [realSnapshot]);
 
   const whatIf = useMemo(() => {
-    const xlmP = primarySnap?.xlmPrice.pMin14 ?? null;
-    const usdcP = primarySnap?.usdcPrice.pMax14 ?? null;
-    if (!primarySnap || primarySnap.debtUsdc7 <= 0n || xlmP === null || usdcP === null || xlmP <= 0n || usdcP <= 0n) {
+    const xlmP = realSnapshot?.xlmPrice.pMin14 ?? null;
+    const usdcP = realSnapshot?.usdcPrice.pMax14 ?? null;
+    if (!realSnapshot || realSnapshot.debtUsdc7 <= 0n || xlmP === null || usdcP === null || xlmP <= 0n || usdcP <= 0n) {
       return null;
     }
     const shockedXlm14 = (xlmP * BigInt(100 - whatIfDropPct)) / 100n;
-    const cFactor = primarySnap.xlmReserve.cFactor7;
-    const lFactor = primarySnap.usdcReserve.lFactor7;
-    const liabDenom = (primarySnap.debtUsdc7 * usdcP * 10_000_000n) / (lFactor > 0n ? lFactor : 10_000_000n);
-    const projectedHf7 = liabDenom > 0n ? (primarySnap.collateralXlm7 * shockedXlm14 * cFactor) / liabDenom : 999_000_000n;
-    const trigHf7 = primarySnap.policyState?.triggerHf7 ?? 11_500_000n;
+    const cFactor = realSnapshot.xlmReserve.cFactor7;
+    const lFactor = realSnapshot.usdcReserve.lFactor7;
+    const liabDenom = (realSnapshot.debtUsdc7 * usdcP * 10_000_000n) / (lFactor > 0n ? lFactor : 10_000_000n);
+    const projectedHf7 = liabDenom > 0n ? (realSnapshot.collateralXlm7 * shockedXlm14 * cFactor) / liabDenom : 999_000_000n;
+    const trigHf7 = realSnapshot.policyState?.triggerHf7 ?? 11_500_000n;
     return {
       shockedUsd: (Number(shockedXlm14) / 1e14).toFixed(4),
       projectedHf7,
       breachesTrigger: projectedHf7 <= trigHf7,
       breachesLiq: projectedHf7 <= 10_000_000n,
     };
-  }, [primarySnap, whatIfDropPct]);
+  }, [realSnapshot, whatIfDropPct]);
 
   const historySeries = useMemo(() => {
     const filtered = activeAddr ? recentEvents.filter((e) => e.smartAccount === activeAddr) : recentEvents;
@@ -159,35 +85,13 @@ export function PortfolioPanel({ t, session, realSnapshot, demoSnapshot, recentE
     return pts;
   }, [recentEvents, activeAddr]);
 
-  const exportCsvRow = (poolLabel: string, snap: LiveTestnetSnapshot | null) => {
-    const xlmP = snap?.xlmPrice.pMin14 ?? null;
-    const usdcP = snap?.usdcPrice.pMax14 ?? null;
-    const m =
-      snap && xlmP && usdcP && xlmP > 0n && usdcP > 0n
-        ? computePositionThresholds({
-            collateralXlm7: snap.collateralXlm7,
-            debtUsdc7: snap.debtUsdc7,
-            xlmPrice14: xlmP,
-            usdcPrice14: usdcP,
-            cFactor7: snap.xlmReserve.cFactor7,
-            lFactor7: snap.usdcReserve.lFactor7,
-            triggerHf7: snap.policyState?.triggerHf7 ?? 11_500_000n,
-          })
-        : null;
-    const hf = snap?.debtUsdc7 && snap.debtUsdc7 > 0n && snap.hf7 ? formatFixed7(snap.hf7, 4) : "NO_DEBT";
-    return [
-      new Date().toISOString(),
-      poolLabel,
-      activeAddr ?? "NONE",
-      snap?.ledgerSequence ?? 0,
-      snap ? formatFixed7(snap.collateralXlm7, 7) : "0",
-      snap ? formatFixed7(snap.debtUsdc7, 7) : "0",
-      snap ? formatFixed7(snap.walletUsdcBalance7, 7) : "0",
-      hf,
-      m && snap?.debtUsdc7 ? (Number(m.liquidationXlmPrice14) / 1e14).toFixed(6) : "UNAVAILABLE",
-      "UNAVAILABLE",
-    ];
-  };
+  const hfDisplay = !realSnapshot
+    ? t.unavailable
+    : realSnapshot.debtUsdc7 <= 0n
+      ? "No Debt"
+      : realSnapshot.hf7 !== null
+        ? formatFixed7(realSnapshot.hf7, 2)
+        : t.unavailable;
 
   const handleExportPortfolioCsv = () => {
     const header = [
@@ -196,14 +100,25 @@ export function PortfolioPanel({ t, session, realSnapshot, demoSnapshot, recentE
       "account_address",
       "ledger",
       "collateral_xlm",
-      "debt",
-      "vault_stable_buffer",
+      "debt_usdc",
+      "vault_usdc_buffer",
       "health_factor",
       "liquidation_price_usd",
       "pnl_usd",
     ].join(",");
-    const rows = [exportCsvRow("Real Blend Pool", realSnapshot), exportCsvRow("Testnet demo pool", demoSnapshot)];
-    const csv = `${header}\n${rows.map((r) => r.map((v) => `"${String(v).replaceAll('"', '""')}"`).join(",")).join("\n")}\n`;
+    const row = [
+      new Date().toISOString(),
+      "Real Blend Pool (Testnet)",
+      activeAddr ?? "NONE",
+      realSnapshot?.ledgerSequence ?? 0,
+      realSnapshot ? formatFixed7(realSnapshot.collateralXlm7, 7) : "0",
+      realSnapshot ? formatFixed7(realSnapshot.debtUsdc7, 7) : "0",
+      realSnapshot ? formatFixed7(realSnapshot.walletUsdcBalance7, 7) : "0",
+      hfDisplay,
+      metrics && realSnapshot?.debtUsdc7 ? (Number(metrics.liquidationXlmPrice14) / 1e14).toFixed(6) : "UNAVAILABLE",
+      "UNAVAILABLE",
+    ];
+    const csv = `${header}\n${row.map((v) => `"${String(v).replaceAll('"', '""')}"`).join(",")}\n`;
     const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
@@ -227,7 +142,6 @@ export function PortfolioPanel({ t, session, realSnapshot, demoSnapshot, recentE
 
   return (
     <div className="space-y-5">
-      {/* Header Bar */}
       <Card className="border-border bg-card">
         <CardHeader className="pb-4">
           <div className="flex flex-wrap items-center justify-between gap-3">
@@ -237,8 +151,8 @@ export function PortfolioPanel({ t, session, realSnapshot, demoSnapshot, recentE
                 {t.tabPortfolio}
               </CardTitle>
               <CardDescription className="mt-1 text-xs text-muted-foreground">
-                Live Testnet positions across Blend V2 and Testnet demo pool. Uncomputed metrics are marked{" "}
-                {t.unavailable}.
+                Live Real Blend Testnet Pool position (`blendUsdc`). Uncomputed metrics render as {t.unavailable}. Demo
+                pool metrics live under Guard → Crash Lab (simulation).
               </CardDescription>
             </div>
             <div className="flex flex-wrap gap-2">
@@ -266,20 +180,53 @@ export function PortfolioPanel({ t, session, realSnapshot, demoSnapshot, recentE
         </CardHeader>
       </Card>
 
-      {/* Per-Pool Comparison Grid */}
-      <div className="grid gap-4 lg:grid-cols-2">
-        <PoolMetricSummary
-          label={t.realBlendPoolLabel}
-          tag={`${t.skewedOracleLabel} oracle`}
-          snapshot={realSnapshot}
-          t={t}
-        />
-        <PoolMetricSummary
-          label={t.demoPoolLabel}
-          tag={t.controlledPricesLabel}
-          snapshot={demoSnapshot}
-          t={t}
-        />
+      {/* Real Blend Pool Position Card */}
+      <div className="rounded-xl border border-border bg-card p-5">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border pb-4">
+          <span className="text-sm font-semibold text-foreground">{t.realBlendPoolLabel}</span>
+          <Badge variant="outline" className="border-amber-500/30 bg-amber-500/10 text-[10px] text-amber-600 dark:text-amber-400">
+            {t.skewedOracleLabel} oracle
+          </Badge>
+        </div>
+
+        <div className="mt-4 grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-6 tabular-nums">
+          <div>
+            <div className="text-[11px] text-muted-foreground">{t.healthFactorSub}</div>
+            <div className="mt-0.5 text-lg font-semibold text-foreground">{hfDisplay}</div>
+          </div>
+          <div>
+            <div className="text-[11px] text-muted-foreground">{t.liqPriceLabel} (XLM)</div>
+            <div className="mt-0.5 text-lg font-semibold text-foreground">
+              {metrics && realSnapshot?.debtUsdc7 && realSnapshot.debtUsdc7 > 0n
+                ? `$${(Number(metrics.liquidationXlmPrice14) / 1e14).toFixed(4)}`
+                : "—"}
+            </div>
+          </div>
+          <div>
+            <div className="text-[11px] text-muted-foreground">{t.pnlLabel}</div>
+            <div className="mt-0.5 text-sm font-medium text-muted-foreground">{t.unavailable}</div>
+            <div className="text-[10px] text-muted-foreground">No on-chain entry basis</div>
+          </div>
+          <div>
+            <div className="text-[11px] text-muted-foreground">{t.borrowRateLabel}</div>
+            <div className="mt-0.5 text-sm font-medium text-muted-foreground">{t.unavailable}</div>
+            <div className="text-[10px] text-muted-foreground">
+              {realSnapshot ? `d_rate index: ${formatFixed7(realSnapshot.usdcReserve.dRate12 / 100_000n, 4)}` : "RPC syncing"}
+            </div>
+          </div>
+          <div>
+            <div className="text-[11px] text-muted-foreground">Supplied Collateral</div>
+            <div className="mt-0.5 text-sm font-semibold text-foreground">
+              {realSnapshot ? `${formatFixed7(realSnapshot.collateralXlm7, 2)} XLM` : t.unavailable}
+            </div>
+          </div>
+          <div>
+            <div className="text-[11px] text-muted-foreground">Blend USDC Debt</div>
+            <div className="mt-0.5 text-sm font-semibold text-foreground">
+              {realSnapshot ? `$${formatFixed7(realSnapshot.debtUsdc7, 2)}` : t.unavailable}
+            </div>
+          </div>
+        </div>
       </div>
 
       {/* Position History Chart + What-If Slider */}
@@ -328,7 +275,7 @@ export function PortfolioPanel({ t, session, realSnapshot, demoSnapshot, recentE
               {t.whatIfDropLabel}
             </CardTitle>
             <CardDescription className="text-xs text-muted-foreground">
-              Exact fixed-point projection from your active position
+              Exact fixed-point projection from your Real Blend position
             </CardDescription>
           </CardHeader>
           <CardContent className="space-y-4">

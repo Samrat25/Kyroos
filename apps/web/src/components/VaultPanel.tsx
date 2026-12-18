@@ -36,9 +36,8 @@ function parseFixed7(value: string): bigint {
 interface Props {
   t: TranslationDict;
   session: ActiveSession;
-  balancesAll7: { xlm7: bigint; usdc7: bigint; kusdc7: bigint } | null;
+  balances7: { xlm7: bigint; usdc7: bigint } | null;
   realSnapshot: LiveTestnetSnapshot | null;
-  demoSnapshot: LiveTestnetSnapshot | null;
   onSessionUpdated: (session: ActiveSession) => void;
   onProgress: (msg: string | null) => void;
   onRequestPreview: (spec: TxPreviewSpec) => void;
@@ -48,9 +47,8 @@ interface Props {
 export function VaultPanel({
   t,
   session,
-  balancesAll7,
+  balances7,
   realSnapshot,
-  demoSnapshot,
   onSessionUpdated,
   onProgress,
   onRequestPreview,
@@ -58,7 +56,6 @@ export function VaultPanel({
 }: Props) {
   const cfg = getTestnetConfig();
   const activeSa = getActiveSmartAccountAddress(session);
-  const [stableKind, setStableKind] = useState<"USDC" | "kUSDC">("USDC");
   const [stableAction, setStableAction] = useState<"deposit" | "withdraw" | "repay">("deposit");
   const [stableAmount, setStableAmount] = useState("50");
   const [xlmAction, setXlmAction] = useState<"deposit" | "withdraw">("deposit");
@@ -66,44 +63,36 @@ export function VaultPanel({
   const [withdrawDest, setWithdrawDest] = useState(session?.kind === "external" ? session.address : "");
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
-  const selectedTokenId =
-    stableKind === "kUSDC" && cfg.tokens.kusdc ? cfg.tokens.kusdc : cfg.tokens.blendUsdc;
-  const selectedPoolId =
-    stableKind === "kUSDC" && cfg.kyroos.demoPool ? cfg.kyroos.demoPool : cfg.blendV2.pool;
-  const activeSnap = stableKind === "kUSDC" ? demoSnapshot : realSnapshot;
+  const selectedTokenId = cfg.tokens.blendUsdc;
+  const selectedPoolId = cfg.blendV2.pool;
 
-  const stableBalance7 =
-    balancesAll7 !== null
-      ? stableKind === "kUSDC"
-        ? balancesAll7.kusdc7
-        : balancesAll7.usdc7
-      : activeSnap?.walletUsdcBalance7 ?? null;
-  const xlmBalance7 = balancesAll7?.xlm7 ?? realSnapshot?.walletXlmBalance7 ?? null;
+  const stableBalance7 = balances7?.usdc7 ?? realSnapshot?.walletUsdcBalance7 ?? null;
+  const xlmBalance7 = balances7?.xlm7 ?? realSnapshot?.walletXlmBalance7 ?? null;
 
   const repayCapacity7 = useMemo(() => {
-    if (!activeSnap || stableBalance7 === null || stableBalance7 <= 0n) return 0n;
-    const pCol = activeSnap.xlmPrice.pMin14;
-    const pDebt = activeSnap.usdcPrice.pMax14;
-    if (activeSnap.debtUsdc7 <= 0n || !pCol || !pDebt || pCol <= 0n || pDebt <= 0n) {
+    if (!realSnapshot || stableBalance7 === null || stableBalance7 <= 0n) return 0n;
+    const pCol = realSnapshot.xlmPrice.pMin14;
+    const pDebt = realSnapshot.usdcPrice.pMax14;
+    if (realSnapshot.debtUsdc7 <= 0n || !pCol || !pDebt || pCol <= 0n || pDebt <= 0n) {
       return stableBalance7;
     }
     return computeStage1Repay(
-      activeSnap.collateralXlm7,
+      realSnapshot.collateralXlm7,
       pCol,
-      activeSnap.xlmReserve.cFactor7,
-      activeSnap.debtUsdc7,
+      realSnapshot.xlmReserve.cFactor7,
+      realSnapshot.debtUsdc7,
       pDebt,
-      activeSnap.usdcReserve.lFactor7,
-      activeSnap.policyState?.targetHf7 ?? 13_000_000n,
+      realSnapshot.usdcReserve.lFactor7,
+      realSnapshot.policyState?.triggerHf7 ?? 13_000_000n,
       stableBalance7,
     );
-  }, [activeSnap, stableBalance7]);
+  }, [realSnapshot, stableBalance7]);
 
   const handleStableSubmit = () => {
     if (!session) return;
     const amt7 = parseFixed7(stableAmount);
     if (amt7 <= 0n) {
-      setErrorMsg("Enter a positive stablecoin amount.");
+      setErrorMsg("Enter a positive USDC amount.");
       return;
     }
     setErrorMsg(null);
@@ -114,21 +103,21 @@ export function VaultPanel({
         return;
       }
       onRequestPreview({
-        title: `Deposit ${stableAmount} ${stableKind} to Smart Account`,
+        title: `Deposit ${stableAmount} Blend USDC to Smart Account`,
         contractId: selectedTokenId,
         method: "transfer",
         summaryLines: [
-          `Moves ${stableAmount} ${stableKind} from your wallet into your own Smart Account`,
+          `Moves ${stableAmount} Blend USDC (${selectedTokenId.slice(0, 6)}…) from your wallet into your own Smart Account`,
           "Zero yield or lockup: funds stay idle for 0%-slippage Stage 1 debt repayment",
         ],
         bounds: ["Non-custodial: only your signature or bounded policy can act on these funds"],
-        worstCaseCost: `${stableAmount} ${stableKind} + ~0.02 XLM Soroban fee`,
+        worstCaseCost: `${stableAmount} USDC + ~0.02 XLM Soroban fee`,
         rawArgsJson: JSON.stringify({ from: session.address, to: activeSa ?? "auto", amount_7: amt7.toString() }, null, 2),
         onConfirm: async () => {
           try {
             const res = await depositAssetToVaultWithWallet(session, selectedTokenId, amt7, onProgress);
             onSessionUpdated(res.session);
-            onTxSuccess(`Deposited ${stableAmount} ${stableKind} to Smart Account`, res.hash);
+            onTxSuccess(`Deposited ${stableAmount} Blend USDC to Smart Account`, res.hash);
           } finally {
             onProgress(null);
           }
@@ -146,11 +135,11 @@ export function VaultPanel({
       const saVal = Address.fromString(activeSa).toScVal();
       const reqs = encodeBlendRequests([{ address: selectedTokenId, amount7: amt7, requestType: 5 }]);
       onRequestPreview({
-        title: `Repay ${stableAmount} ${stableKind} from Smart Account`,
+        title: `Repay ${stableAmount} Blend USDC from Smart Account`,
         contractId: selectedPoolId,
         method: "submit",
         summaryLines: [
-          `Repays ${stableAmount} ${stableKind} debt on ${stableKind === "kUSDC" ? t.demoPoolLabel : t.realBlendPoolLabel}`,
+          `Repays ${stableAmount} Blend USDC debt on ${t.realBlendPoolLabel}`,
           "Direct owner action: executes immediately from your Smart Account buffer",
         ],
         bounds: ["Direct owner transaction via BlendPool::submit(Repay) from your Smart Account"],
@@ -159,7 +148,7 @@ export function VaultPanel({
         estimateFee: () => estimateVaultCallFee(session, selectedPoolId, "submit", [saVal, saVal, saVal, reqs]),
         onConfirm: async () => {
           const res = await submitSessionContractCall(session, selectedPoolId, "submit", [saVal, saVal, saVal, reqs]);
-          onTxSuccess(`Repaid ${stableAmount} ${stableKind} from vault`, res.hash);
+          onTxSuccess(`Repaid ${stableAmount} Blend USDC from vault`, res.hash);
         },
       });
       return;
@@ -170,23 +159,17 @@ export function VaultPanel({
       setErrorMsg("Enter a valid destination Stellar address (G... or C...).");
       return;
     }
-    const xferArgs = [
-      Address.fromString(activeSa).toScVal(),
-      Address.fromString(dest).toScVal(),
-      Address.fromString(dest).toScVal(),
-    ];
-    void xferArgs;
     onRequestPreview({
-      title: `Withdraw ${stableAmount} ${stableKind} from Smart Account`,
+      title: `Withdraw ${stableAmount} Blend USDC from Smart Account`,
       contractId: selectedTokenId,
       method: "transfer",
-      summaryLines: [`Transfers ${stableAmount} ${stableKind} from your Smart Account back to ${dest.slice(0, 6)}...`],
+      summaryLines: [`Transfers ${stableAmount} Blend USDC from your Smart Account back to ${dest.slice(0, 6)}...`],
       bounds: ["Requires owner Wallet/Passkey authorization; keepers can NEVER withdraw"],
       worstCaseCost: "~0.02 XLM Soroban network fee",
       rawArgsJson: JSON.stringify({ from: activeSa, to: dest, amount_7: amt7.toString() }, null, 2),
       onConfirm: async () => {
         const res = await withdrawTokenFromVault(session, selectedTokenId, dest, amt7);
-        onTxSuccess(`Withdrew ${stableAmount} ${stableKind}`, res.hash);
+        onTxSuccess(`Withdrew ${stableAmount} Blend USDC`, res.hash);
       },
     });
   };
@@ -255,7 +238,6 @@ export function VaultPanel({
 
   return (
     <div className="space-y-5">
-      {/* Upshift-style Clear Ownership Header (No Yield, No APY, No Share Token) */}
       <Card className="border-border bg-card">
         <CardHeader className="pb-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
@@ -269,7 +251,7 @@ export function VaultPanel({
               </CardDescription>
             </div>
             <Badge variant="outline" className="border-border bg-muted/50 text-[11px] text-muted-foreground">
-              No share token · Zero protocol custody
+              No share token · Blend USDC (`{cfg.tokens.blendUsdc.slice(0, 6)}…`)
             </Badge>
           </div>
           <div className="mt-3 flex items-center gap-2 rounded-lg border border-border bg-muted/30 px-3 py-2 text-xs text-muted-foreground">
@@ -285,43 +267,27 @@ export function VaultPanel({
         </Alert>
       )}
 
-      {/* Two Clear Buckets */}
       <div className="grid gap-5 lg:grid-cols-2">
-        {/* Bucket 1: Stable Buffer (USDC / kUSDC) */}
+        {/* Bucket 1: Real Blend Testnet USDC Buffer */}
         <Card className="border-border bg-card">
           <CardHeader className="border-b border-border pb-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
-                <CardTitle className="text-sm font-semibold text-foreground">{t.emergencyBuffer}</CardTitle>
+                <CardTitle className="text-sm font-semibold text-foreground">{t.emergencyBuffer} (Blend USDC)</CardTitle>
                 <CardDescription className="mt-0.5 text-xs text-muted-foreground">
-                  Idle stablecoin held inside your Smart Account for Stage 1 defense
+                  Idle Blend Testnet USDC held inside your Smart Account for Stage 1 defense
                 </CardDescription>
               </div>
-              <div className="inline-flex rounded-md border border-border bg-muted/50 p-0.5">
-                {(["USDC", "kUSDC"] as const).map((kind) => (
-                  <Button
-                    key={kind}
-                    type="button"
-                    size="xs"
-                    variant={stableKind === kind ? "default" : "ghost"}
-                    className={
-                      stableKind === kind
-                        ? "bg-emerald-600 text-white dark:bg-emerald-500 dark:text-zinc-950"
-                        : "text-muted-foreground"
-                    }
-                    onClick={() => setStableKind(kind)}
-                  >
-                    {kind}
-                  </Button>
-                ))}
-              </div>
+              <Badge variant="outline" className="font-mono text-[10px] text-muted-foreground">
+                tokens.blendUsdc
+              </Badge>
             </div>
           </CardHeader>
 
           <CardContent className="space-y-4 pt-5">
             <div className="grid grid-cols-2 gap-3 tabular-nums">
               <div className="rounded-lg border border-border bg-muted/30 p-3">
-                <div className="text-[11px] text-muted-foreground">Vault Balance ({stableKind})</div>
+                <div className="text-[11px] text-muted-foreground">Vault Balance (USDC)</div>
                 <div className="mt-1 text-xl font-semibold text-foreground">
                   {stableBalance7 !== null ? `$${formatFixed7(stableBalance7, 2)}` : t.unavailable}
                 </div>
@@ -364,7 +330,7 @@ export function VaultPanel({
 
             <div className="space-y-3">
               <div>
-                <Label className="text-xs text-muted-foreground">Amount ({stableKind})</Label>
+                <Label className="text-xs text-muted-foreground">Amount (Blend USDC)</Label>
                 <Input
                   value={stableAmount}
                   onChange={(e) => setStableAmount(e.target.value)}
@@ -389,10 +355,10 @@ export function VaultPanel({
                 onClick={handleStableSubmit}
               >
                 {stableAction === "deposit"
-                  ? `${t.depositLabel} ${stableKind}`
+                  ? `${t.depositLabel} USDC`
                   : stableAction === "repay"
                     ? t.repayFromVault
-                    : `${t.withdrawLabel} ${stableKind}`}
+                    : `${t.withdrawLabel} USDC`}
               </Button>
             </div>
 

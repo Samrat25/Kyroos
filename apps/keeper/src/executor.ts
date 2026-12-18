@@ -21,27 +21,39 @@ import {
   submitAndPoll,
 } from "@kyroos/sdk";
 
-export function loadKeeperKeypair(): Keypair | null {
-  let secret = process.env.KEEPER_SECRET?.trim() ?? "";
-  if (!secret) {
-    for (const candidate of [resolve(process.cwd(), ".env"), resolve(process.cwd(), "../../.env")]) {
-      if (!existsSync(candidate)) continue;
-      for (const line of readFileSync(candidate, "utf8").split(/\r?\n/)) {
-        const m = /^KEEPER_SECRET=(.+)$/.exec(line.trim());
-        if (m?.[1]?.trim()) {
-          secret = m[1].trim();
-          break;
+export function loadKeypairByEnvNames(envNames: string[]): Keypair | null {
+  for (const name of envNames) {
+    let secret = process.env[name]?.trim() ?? "";
+    if (!secret) {
+      for (const candidate of [resolve(process.cwd(), ".env"), resolve(process.cwd(), "../../.env")]) {
+        if (!existsSync(candidate)) continue;
+        for (const line of readFileSync(candidate, "utf8").split(/\r?\n/)) {
+          const m = new RegExp(`^${name}=(.+)$`).exec(line.trim());
+          if (m?.[1]?.trim()) {
+            secret = m[1].trim().replace(/^["']|["']$/g, "");
+            break;
+          }
         }
+        if (secret) break;
       }
-      if (secret) break;
+    }
+    if (secret) {
+      try {
+        return Keypair.fromSecret(secret);
+      } catch {
+        // try next var
+      }
     }
   }
-  if (!secret) return null;
-  try {
-    return Keypair.fromSecret(secret);
-  } catch {
-    return null;
-  }
+  return null;
+}
+
+export function loadKeeperKeypair(): Keypair | null {
+  return loadKeypairByEnvNames(["KEEPER_SECRET"]);
+}
+
+export function loadDemoOracleAdminKeypair(): Keypair | null {
+  return loadKeypairByEnvNames(["DEMO_ORACLE_ADMIN_SECRET", "DEPLOYER_SECRET", "KEEPER_SECRET"]);
 }
 
 export interface ProtectSorobanResources {

@@ -116,18 +116,9 @@ export function ShieldCommandCenter({
     const bSup = Number(snapshot.usdcReserve.bSupply);
     const dSup = Number(snapshot.usdcReserve.dSupply);
     const u = bSup > 0 ? Math.min(1, Math.max(0, dSup / bSup)) : 0;
-    // Blend reserve kink model parameters from contracts/kyroos-demo-pool (r_base=1%, r1=4%, r2=6%, r3=15%)
-    const apr =
-      u <= 0.8
-        ? 0.01 + 0.04 * (u / 0.8)
-        : u <= 0.95
-          ? 0.05 + 0.06 * ((u - 0.8) / 0.15)
-          : 0.11 + 0.15 * ((u - 0.95) / 0.05);
-    const dailyRate = apr / 365;
-    const days = dailyRate > 0 ? Math.log(hfVal) / Math.log(1 + dailyRate) : 9999;
     return {
-      days: Math.max(0, Math.round(days)),
-      aprPct: apr * 100,
+      days: null as number | null,
+      aprPct: null as number | null,
       utilPct: u * 100,
     };
   }, [snapshot]);
@@ -234,7 +225,6 @@ export function ShieldCommandCenter({
   const bufferUsedUsd = recentEvents
     .filter((e) => e.kind === "PROTECTED" && (!activeAddr || e.smartAccount === activeAddr))
     .reduce((acc, e) => acc + Number(e.stage1Repaid7 ?? 0n) / 1e7, 0);
-  const avoidedPenaltyUsd = (hasDebt && metrics ? metrics.debtUsd * 0.05 : 0) + bufferUsedUsd * 0.05;
 
   return (
     <div className="space-y-4">
@@ -441,16 +431,16 @@ export function ShieldCommandCenter({
                 <div
                   className="mt-0.5 text-lg font-semibold text-zinc-100 tabular-nums"
                   title={
-                    daysToLiq
+                    daysToLiq && daysToLiq.aprPct !== null
                       ? `Assumes constant XLM price at ${daysToLiq.aprPct.toFixed(2)}% borrow APR (${daysToLiq.utilPct.toFixed(1)}% util)`
                       : undefined
                   }
                 >
-                  {!hasDebt || !daysToLiq ? "∞" : `${daysToLiq.days.toLocaleString()}d`}
+                  {!hasDebt ? "∞" : daysToLiq && daysToLiq.days !== null ? `${daysToLiq.days.toLocaleString()}d` : t.unavailable}
                 </div>
                 {hasDebt && daysToLiq && (
                   <div className="text-[10px] text-zinc-500 tabular-nums">
-                    @{daysToLiq.aprPct.toFixed(1)}% APR
+                    {daysToLiq.aprPct !== null ? `@${daysToLiq.aprPct.toFixed(1)}% APR` : `Util ${daysToLiq.utilPct.toFixed(1)}%`}
                   </div>
                 )}
               </div>
@@ -623,7 +613,7 @@ export function ShieldCommandCenter({
                 </strong>
               </span>
               <span className="text-zinc-500">
-                Liq Risk: ${avoidedPenaltyUsd.toFixed(2)} · Used: ${bufferUsedUsd.toFixed(2)}
+                Penalty avoided: Unavailable (formula: total_repaid_usd × pool_liquidation_discount; inputs: total_repaid_usd=${bufferUsedUsd.toFixed(2)}, pool_liquidation_discount=Unavailable)
               </span>
             </CardFooter>
           </Card>
@@ -635,7 +625,6 @@ export function ShieldCommandCenter({
         t={t}
         session={session}
         realSnapshot={snapshot}
-        demoSnapshot={null}
         onSessionUpdated={onSessionUpdated}
         onProgress={onProgress}
         onRequestPreview={onRequestPreview}

@@ -841,10 +841,19 @@ export interface OracleAssetReport {
   secondaryTicks: OracleTickEntry[];
 }
 
+export interface DemoGuardStatusSummary {
+  status: OracleRowStatus;
+  ageSecs: number | null;
+  spreadBps: number | null;
+  guardPrice14: bigint | null;
+  errorDetail: string | null;
+}
+
 export interface OracleHistorySnapshot {
   ledgerSequence: number;
   maxDevBps: bigint;
   assets: Record<OracleAssetSymbol, OracleAssetReport>;
+  demoGuardStatus: DemoGuardStatusSummary;
   fetchedAt: number;
 }
 
@@ -1001,6 +1010,8 @@ export async function fetchOracleTickHistory(rpcUrlOverride?: string): Promise<O
   let guardUsdcErr: string | null = null;
   let guardKusdcRes: Record<string, unknown> | null = null;
   let guardKusdcErr: string | null = null;
+  let demoGuardXlmRes: Record<string, unknown> | null = null;
+  let demoGuardXlmErr: string | null = null;
 
   await Promise.all([
     simulateRead(server, cfg.kyroos.dualOracleGuard, "validate_price", [xlmArg])
@@ -1027,6 +1038,17 @@ export async function fetchOracleTickHistory(rpcUrlOverride?: string): Promise<O
           })
       : Promise.resolve().then(() => {
           guardKusdcErr = "Demo guard not configured";
+        }),
+    cfg.kyroos.demoDualOracleGuard
+      ? simulateRead(server, cfg.kyroos.demoDualOracleGuard, "validate_price", [xlmArg])
+          .then((res) => {
+            demoGuardXlmRes = (res as Record<string, unknown>) ?? null;
+          })
+          .catch((err) => {
+            demoGuardXlmErr = err instanceof Error ? err.message : String(err);
+          })
+      : Promise.resolve().then(() => {
+          demoGuardXlmErr = "Demo guard not configured";
         }),
   ]);
 
@@ -1107,13 +1129,32 @@ export async function fetchOracleTickHistory(rpcUrlOverride?: string): Promise<O
     };
   };
 
-  // Preserve demo XLM ticks inside secondary arrays or rely on primary Reflector+RedStone for XLM
-  void demoXlmTicksA;
-  void demoXlmTicksB;
+  const demoGXlm = demoGuardXlmRes ? parseOraclePair(demoGuardXlmRes, nowSecs) : null;
+  const demoXlmReport = buildReport({
+    asset: "XLM",
+    assetId: cfg.tokens.xlmSac,
+    primarySourceName: "DemoOracleA",
+    secondarySourceName: "DemoOracleB",
+    guardPair: demoGXlm,
+    guardErr: demoGuardXlmErr,
+    primLast: demoAXlmLast,
+    secLast: null,
+    blendPoolOracle14: null,
+    demoPoolOracle14: demoAXlmLast?.price14 ?? null,
+    primaryTicks: demoXlmTicksA,
+    secondaryTicks: demoXlmTicksB,
+  });
 
   return {
     ledgerSequence: latestLedger,
     maxDevBps,
+    demoGuardStatus: {
+      status: demoXlmReport.status,
+      ageSecs: demoXlmReport.ageSecs,
+      spreadBps: demoXlmReport.spreadBps,
+      guardPrice14: demoXlmReport.guardPrice14,
+      errorDetail: demoGuardXlmErr,
+    },
     assets: {
       XLM: buildReport({
         asset: "XLM",
@@ -1257,6 +1298,80 @@ export async function syncTestnetDemoOracle(
     await new Promise((r) => setTimeout(r, 1000));
   }
   return { txHash, xlmPrice7, usdcPrice7 };
+}
+
+/**
+ * Testnet-only helper that refreshes both controlled demo oracles (`demoOracleA` & `demoOracleB`)
+ * with 6 fresh SEP-40 ticks at the live `DualOracleGuard` validated price (`p_min_14` downscaled to 7 decimals).
+ * Refuses Mainnet network passphrases and refuses shared Blend `mockOracle` (`CAZOKR...`).
+ */
+export async function refreshDemoOracleTicks(input: {
+  signerKeypair: Keypair;
+  rpcUrlOverride?: string;
+}): Promise<{ xlmPrice7: bigint; usdcPrice7: bigint; txA: string; txB: string }> {
+  const cfg = getTestnetConfig();
+  if (!cfg.networkPassphrase.includes("Test SDF")) {
+    throw new Error("Refusing to refresh demo oracles outside Stellar Testnet");
+  }
+  const demoA = cfg.kyroos.demoOracleA;
+  const demoB = cfg.kyroos.demoOracleB;
+  if (!demoA || !demoB) {
+    throw new Error("Missing demoOracleA or demoOracleB contract ID in networks.json");
+  }
+  if (demoA === cfg.blendV2.mockOracle || demoB === cfg.blendV2.mockOracle) {
+    throw new Error(`Refusing to write to shared Blend mockOracle (${cfg.blendV2.mockOracle})`);
+  }
+
+  const rpcUrl = input.rpcUrlOverride ?? cfg.sorobanRpc;
+  const server = new rpc.Server(rpcUrl);
+
+  const [xlmRaw, usdcRaw, decA, decB] = await Promise.all([
+    simulateRead(server, cfg.kyroos.dualOracleGuard, "validate_price", [
+      encodeSep40StellarAsset(cfg.tokens.xlmSac),
+    ]) as Promise<{ p_min_14?: bigint | string | number } | null>,
+    simulateRead(server, cfg.kyroos.dualOracleGuard, "validate_price", [
+      encodeSep40StellarAsset(cfg.tokens.blendUsdc),
+    ]) as Promise<{ p_min_14?: bigint | string | number } | null>,
+    simulateRead(server, demoA, "decimals", []).then((v) => Number(v ?? 7)),
+    simulateRead(server, demoB, "decimals", []).then((v) => Number(v ?? 7)),
+  ]);
+
+  const xlmMin14 = BigInt(xlmRaw?.p_min_14 ?? 0);
+  const usdcMin14 = BigInt(usdcRaw?.p_min_14 ?? 0);
+  if (xlmMin14 <= 0n || usdcMin14 <= 0n) {
+    throw new Error("Real DualOracleGuard unavailable or non-positive; halted demo oracle refresh");
+  }
+
+  const xlmA7 = downscalePrice14To(xlmMin14, decA);
+  const usdcA7 = downscalePrice14To(usdcMin14, decA);
+  const xlmB7 = downscalePrice14To(xlmMin14, decB);
+  const usdcB7 = downscalePrice14To(usdcMin14, decB);
+
+  const seed = async (oracleId: string, xlmVal: bigint, usdcVal: bigint) => {
+    const acc = await server.getAccount(input.signerKeypair.publicKey());
+    const built = new TransactionBuilder(acc, {
+      fee: String(Number(BASE_FEE) * 200),
+      networkPassphrase: cfg.networkPassphrase,
+    })
+      .addOperation(
+        new Contract(oracleId).call(
+          "seed_ticks",
+          nativeToScVal(xlmVal, { type: "i128" }),
+          nativeToScVal(usdcVal, { type: "i128" }),
+          xdr.ScVal.scvU32(6),
+        ),
+      )
+      .setTimeout(60)
+      .build();
+    const prepared = await server.prepareTransaction(built);
+    prepared.sign(input.signerKeypair);
+    const res = await submitAndPoll(server, prepared);
+    return res.hash;
+  };
+
+  const txA = await seed(demoA, xlmA7, usdcA7);
+  const txB = await seed(demoB, xlmB7, usdcB7);
+  return { xlmPrice7: xlmA7, usdcPrice7: usdcA7, txA, txB };
 }
 
 export async function fundViaFriendbot(address: string): Promise<string> {

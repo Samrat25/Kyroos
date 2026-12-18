@@ -26,6 +26,7 @@ export interface KeeperActionHandlers {
   registerAccount?: (payload: { smartAccount: string; ruleId?: number | null; label?: string }) => Promise<unknown>;
   protectAccount?: (payload: { smartAccount: string; dryRun?: boolean }) => Promise<unknown>;
   setDemoCrashPaused?: (paused: boolean) => Promise<{ demoCrashPaused: boolean }>;
+  refreshDemoOracles?: () => Promise<{ xlmPrice7: string; usdcPrice7: string; txA: string; txB: string }>;
 }
 
 export interface KeeperServerOptions {
@@ -260,6 +261,31 @@ export class KeeperFeedServer {
         try {
           const body = await this.readJsonBody(req);
           const result = await this.handlers.setDemoCrashPaused!(Boolean(body.paused));
+          res.writeHead(200, { "content-type": "application/json" });
+          res.end(JSON.stringify(result));
+        } catch (err) {
+          res.writeHead(400, { "content-type": "application/json" });
+          res.end(JSON.stringify({ error: err instanceof Error ? err.message : String(err) }));
+        }
+      })();
+      return;
+    }
+
+    if (req.method === "POST" && url === "/api/demo/refresh-oracles") {
+      const net = (process.env.KYROOS_NETWORK ?? process.env.STELLAR_NETWORK ?? "testnet").toLowerCase();
+      if (net === "mainnet") {
+        res.writeHead(403, { "content-type": "application/json" });
+        res.end(JSON.stringify({ error: "Demo oracle refresh endpoint is Testnet-only" }));
+        return;
+      }
+      if (!this.handlers.refreshDemoOracles) {
+        res.writeHead(501, { "content-type": "application/json" });
+        res.end(JSON.stringify({ error: "Demo oracle refresh handler not configured" }));
+        return;
+      }
+      void (async () => {
+        try {
+          const result = await this.handlers.refreshDemoOracles!();
           res.writeHead(200, { "content-type": "application/json" });
           res.end(JSON.stringify(result));
         } catch (err) {

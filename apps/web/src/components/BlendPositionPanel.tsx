@@ -70,7 +70,6 @@ interface Props {
   t: TranslationDict;
   session: ActiveSession;
   realSnapshot: LiveTestnetSnapshot | null;
-  demoSnapshot: LiveTestnetSnapshot | null;
   onSessionUpdated: (session: ActiveSession) => void;
   onProgress: (msg: string | null) => void;
   onRequestPreview: (spec: TxPreviewSpec) => void;
@@ -81,7 +80,6 @@ export function BlendPositionPanel({
   t,
   session,
   realSnapshot,
-  demoSnapshot,
   onSessionUpdated,
   onProgress: _onProgress,
   onRequestPreview,
@@ -91,7 +89,6 @@ export function BlendPositionPanel({
   const targetAddr = getActivePositionAddress(session);
   const activeSa = getActiveSmartAccountAddress(session);
 
-  const [poolMode, setPoolMode] = useState<"real" | "demo">("real");
   const [tab, setTab] = useState<LendTab>("supply");
   const [supplyXlm, setSupplyXlm] = useState("2500");
   const [borrowAmt, setBorrowAmt] = useState("100");
@@ -101,14 +98,11 @@ export function BlendPositionPanel({
   const [lastTx, setLastTx] = useState<{ label: string; hash: string } | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
-  const isDemo = poolMode === "demo" && Boolean(cfg.kyroos.demoPool && cfg.tokens.kusdc);
-  const snapshot = isDemo ? demoSnapshot : realSnapshot;
-  const targetPoolId = isDemo ? cfg.kyroos.demoPool! : cfg.blendV2.pool;
-  const debtAssetId = isDemo ? cfg.tokens.kusdc! : cfg.tokens.blendUsdc;
-  const debtTicker = isDemo ? "kUSDC" : "USDC";
-  const poolTitle = isDemo
-    ? `${t.demoPoolLabel} (${t.controlledPricesLabel})`
-    : `${t.realBlendPoolLabel} (${t.skewedOracleLabel} oracle)`;
+  const snapshot = realSnapshot;
+  const targetPoolId = cfg.blendV2.pool;
+  const debtAssetId = cfg.tokens.blendUsdc;
+  const debtTicker = "USDC";
+  const poolTitle = `${t.realBlendPoolLabel} (${t.skewedOracleLabel} oracle)`;
 
   const parsedMinHf7 = parseFixed7(minBorrowHfInput);
   const minInitialHf7 =
@@ -177,23 +171,23 @@ export function BlendPositionPanel({
       const amt7 = parseFixed7(supplyXlm);
       if (amt7 <= 0n) return;
       reqs.push({ address: cfg.tokens.xlmSac, amount7: amt7, requestType: 2 });
-      actionLabel = `Supply ${supplyXlm} XLM to ${poolTitle}`;
+      actionLabel = `Supply ${supplyXlm} XLM to ${t.realBlendPoolLabel}`;
       requiredXlm7 = amt7;
     } else if (tab === "borrow") {
       const amt7 = parseFixed7(borrowAmt);
       if (amt7 <= 0n) return;
       reqs.push({ address: debtAssetId, amount7: amt7, requestType: 4 });
-      actionLabel = `Borrow ${borrowAmt} ${debtTicker} from ${poolTitle}`;
+      actionLabel = `Borrow ${borrowAmt} Blend ${debtTicker}`;
     } else if (tab === "repay") {
       const amt7 = parseFixed7(repayAmt);
       if (amt7 <= 0n) return;
       reqs.push({ address: debtAssetId, amount7: amt7, requestType: 5 });
-      actionLabel = `Repay ${repayAmt} ${debtTicker} to ${poolTitle}`;
+      actionLabel = `Repay ${repayAmt} Blend ${debtTicker}`;
     } else {
       const amt7 = parseFixed7(withdrawXlm);
       if (amt7 <= 0n) return;
       reqs.push({ address: cfg.tokens.xlmSac, amount7: amt7, requestType: 3 });
-      actionLabel = `Withdraw ${withdrawXlm} XLM from ${poolTitle}`;
+      actionLabel = `Withdraw ${withdrawXlm} XLM from ${t.realBlendPoolLabel}`;
     }
 
     onRequestPreview({
@@ -202,7 +196,7 @@ export function BlendPositionPanel({
       method: "submit",
       summaryLines: [
         actionLabel,
-        `Pool contract: ${targetPoolId.slice(0, 8)}… (${isDemo ? t.demoPoolLabel : t.realBlendPoolLabel})`,
+        `Pool contract: ${targetPoolId.slice(0, 8)}… (${t.realBlendPoolLabel})`,
         projectedHf7 !== null ? `Projected Health Factor: ${formatFixed7(projectedHf7, 2)}` : "Zero remaining debt",
       ],
       bounds: ["Non-custodial pool.submit(account, account, account, requests) — Kyroos is a protection layer, not a lender"],
@@ -267,7 +261,6 @@ export function BlendPositionPanel({
 
   return (
     <div className="space-y-5">
-      {/* Pool Selector Header */}
       <Card className="border-border bg-card">
         <CardHeader className="pb-4">
           <div className="flex flex-wrap items-center justify-between gap-3">
@@ -277,40 +270,15 @@ export function BlendPositionPanel({
                 {t.tabLend}
               </CardTitle>
               <CardDescription className="mt-1 text-xs text-muted-foreground">
-                Kyroos is a non-custodial protection layer, not a lender. Choose a pool below to manage collateral or debt.
+                Kyroos is a non-custodial protection layer, not a lender. Operates on Real Blend Testnet Pool (
+                <code className="text-foreground">{targetPoolId.slice(0, 6)}…</code>) using{" "}
+                <code className="text-foreground">tokens.blendUsdc</code>.
               </CardDescription>
             </div>
 
-            <div className="inline-flex rounded-lg border border-border bg-muted/50 p-1">
-              <Button
-                type="button"
-                size="xs"
-                variant={poolMode === "real" ? "default" : "ghost"}
-                className={
-                  poolMode === "real"
-                    ? "bg-emerald-600 text-white dark:bg-emerald-500 dark:text-zinc-950"
-                    : "text-muted-foreground"
-                }
-                onClick={() => setPoolMode("real")}
-              >
-                {t.realBlendPoolLabel} · {t.skewedOracleLabel}
-              </Button>
-              {cfg.kyroos.demoPool && (
-                <Button
-                  type="button"
-                  size="xs"
-                  variant={poolMode === "demo" ? "default" : "ghost"}
-                  className={
-                    poolMode === "demo"
-                      ? "bg-emerald-600 text-white dark:bg-emerald-500 dark:text-zinc-950"
-                      : "text-muted-foreground"
-                  }
-                  onClick={() => setPoolMode("demo")}
-                >
-                  {t.demoPoolLabel} · {t.controlledPricesLabel}
-                </Button>
-              )}
-            </div>
+            <Badge variant="outline" className="border-amber-500/30 bg-amber-500/10 text-[10px] text-amber-600 dark:text-amber-400">
+              {poolTitle}
+            </Badge>
           </div>
         </CardHeader>
       </Card>
@@ -322,7 +290,6 @@ export function BlendPositionPanel({
       )}
 
       <div className="grid gap-5 lg:grid-cols-3">
-        {/* Main Action Card */}
         <Card className="border-border bg-card lg:col-span-2">
           <CardHeader className="border-b border-border pb-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
@@ -332,8 +299,8 @@ export function BlendPositionPanel({
                   {targetPoolId.slice(0, 6)}…{targetPoolId.slice(-4)}
                 </Badge>
               </div>
-              <Badge variant="outline" className="border-amber-500/30 bg-amber-500/10 text-[10px] text-amber-600 dark:text-amber-400">
-                {isDemo ? t.controlledPricesLabel : `${t.skewedOracleLabel} oracle`}
+              <Badge variant="outline" className="font-mono text-[10px] text-muted-foreground">
+                Blend USDC
               </Badge>
             </div>
           </CardHeader>
@@ -372,7 +339,7 @@ export function BlendPositionPanel({
               <div className="space-y-3">
                 <div>
                   <Label htmlFor="lend-borrow-amt" className="text-xs text-muted-foreground">
-                    Borrow {debtTicker}
+                    Borrow Blend {debtTicker}
                   </Label>
                   <Input
                     id="lend-borrow-amt"
@@ -407,7 +374,7 @@ export function BlendPositionPanel({
             {tab === "repay" && (
               <div className="space-y-2">
                 <Label htmlFor="lend-repay-amt" className="text-xs text-muted-foreground">
-                  Repay {debtTicker} Debt
+                  Repay Blend {debtTicker} Debt
                 </Label>
                 <Input
                   id="lend-repay-amt"
@@ -432,7 +399,6 @@ export function BlendPositionPanel({
               </div>
             )}
 
-            {/* Borrow Cap Guard + Projected HF */}
             <div className="grid gap-3 rounded-lg border border-border bg-muted/30 p-3 text-xs sm:grid-cols-2 tabular-nums">
               <div className="flex items-center justify-between gap-2">
                 <Label htmlFor="min-borrow-hf-cap" className="text-muted-foreground">
@@ -499,10 +465,9 @@ export function BlendPositionPanel({
           </CardContent>
         </Card>
 
-        {/* Live Selected Pool State */}
         <Card className="border-border bg-card">
           <CardHeader className="border-b border-border pb-4">
-            <CardTitle className="text-sm font-semibold text-foreground">Selected Pool Snapshot</CardTitle>
+            <CardTitle className="text-sm font-semibold text-foreground">Real Blend Pool Snapshot</CardTitle>
             <CardDescription className="text-xs text-muted-foreground">{poolTitle}</CardDescription>
           </CardHeader>
           <CardContent className="space-y-3 pt-4 text-xs tabular-nums">

@@ -300,7 +300,6 @@ export function App() {
                 t={t}
                 session={session}
                 realSnapshot={realSnapshot}
-                demoSnapshot={demoSnapshot}
                 recentEvents={recentEvents}
               />
             )}
@@ -309,9 +308,8 @@ export function App() {
               <VaultPanel
                 t={t}
                 session={session}
-                balancesAll7={balancesAll7}
+                balances7={balancesAll7}
                 realSnapshot={realSnapshot}
-                demoSnapshot={demoSnapshot}
                 onSessionUpdated={setSession}
                 onProgress={setBusyMsg}
                 onRequestPreview={setTxPreview}
@@ -328,6 +326,8 @@ export function App() {
                 session={session}
                 realSnapshot={realSnapshot}
                 demoSnapshot={demoSnapshot}
+                demoGuardStatus={oracleHistory?.demoGuardStatus ?? null}
+                kusdcBalance7={balancesAll7?.kusdc7 ?? null}
                 recentEvents={recentEvents}
                 keeperOnline={keeperOnline}
                 keeperRoundMs={keeperRoundMs}
@@ -338,6 +338,7 @@ export function App() {
                   notifySuccess(msg, hash);
                   void refreshLive();
                 }}
+                onRefreshLive={() => void refreshLive()}
               />
             )}
 
@@ -346,7 +347,6 @@ export function App() {
                 t={t}
                 session={session}
                 realSnapshot={realSnapshot}
-                demoSnapshot={demoSnapshot}
                 onSessionUpdated={setSession}
                 onProgress={setBusyMsg}
                 onRequestPreview={setTxPreview}

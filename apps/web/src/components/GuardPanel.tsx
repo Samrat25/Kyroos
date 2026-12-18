@@ -1,6 +1,7 @@
 import { useMemo, useState } from "react";
 import { Address, xdr } from "@stellar/stellar-sdk";
 import {
+  AlertTriangle,
   ChevronDown,
   ChevronUp,
   ExternalLink,
@@ -9,6 +10,7 @@ import {
   Pause,
   Play,
   Radio,
+  RefreshCw,
   Shield,
   ShieldOff,
   Zap,
@@ -18,10 +20,11 @@ import {
   formatFixed7,
   getTestnetConfig,
   validatePolicyDraft,
+  type DemoGuardStatusSummary,
   type LiveTestnetSnapshot,
   type OnChainKyroosEvent,
 } from "@kyroos/sdk";
-import { Alert, AlertDescription } from "@/components/ui/alert";
+import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -46,6 +49,9 @@ import { ContractRegistry } from "./ContractRegistry";
 import { CrashLab } from "./CrashLab";
 import type { TxPreviewSpec } from "./TxPreviewModal";
 
+const KEEPER_URL = (import.meta.env.VITE_KEEPER_URL as string | undefined) ?? "http://127.0.0.1:8787";
+const ENV_KEEPER_TOKEN = (import.meta.env.VITE_KEEPER_API_TOKEN as string | undefined) ?? "";
+
 function parseFixed7(value: string): bigint {
   const cleaned = value.trim();
   if (!/^\d+(\.\d+)?$/.test(cleaned)) return 0n;
@@ -59,6 +65,8 @@ interface Props {
   session: ActiveSession;
   realSnapshot: LiveTestnetSnapshot | null;
   demoSnapshot: LiveTestnetSnapshot | null;
+  demoGuardStatus: DemoGuardStatusSummary | null;
+  kusdcBalance7: bigint | null;
   recentEvents: OnChainKyroosEvent[];
   keeperOnline: boolean;
   keeperRoundMs: number;
@@ -66,6 +74,7 @@ interface Props {
   onProgress: (msg: string | null) => void;
   onRequestPreview: (spec: TxPreviewSpec) => void;
   onTxSuccess: (msg: string, hash?: string) => void;
+  onRefreshLive: () => void;
 }
 
 export function GuardPanel({
@@ -73,38 +82,42 @@ export function GuardPanel({
   session,
   realSnapshot,
   demoSnapshot,
+  demoGuardStatus,
+  kusdcBalance7,
   recentEvents,
   keeperOnline,
   keeperRoundMs,
   onSessionUpdated,
-  onProgress,
+  onProgress: _onProgress,
   onRequestPreview,
   onTxSuccess,
+  onRefreshLive,
 }: Props) {
   const cfg = getTestnetConfig();
   const activeSa = getActiveSmartAccountAddress(session);
   const activeAddr = getActivePositionAddress(session);
-  const [poolMode, setPoolMode] = useState<"real" | "demo">("real");
   const [triggerHf, setTriggerHf] = useState("1.15");
   const [targetHf, setTargetHf] = useState("1.30");
   const [maxCostBps, setMaxCostBps] = useState("200");
   const [dailyCapUsd, setDailyCapUsd] = useState("10000");
   const [cooldownLedgers, setCooldownLedgers] = useState("12");
   const [stage2Enabled, setStage2Enabled] = useState(true);
-  const [showCrashLab, setShowCrashLab] = useState(false);
+  const [showCrashLab, setShowCrashLab] = useState(true);
   const [showSpecs, setShowSpecs] = useState(false);
   const [probeBusy, setProbeBusy] = useState(false);
   const [probeMsg, setProbeMsg] = useState<string | null>(null);
+  const [keeperTokenInput, setKeeperTokenInput] = useState(ENV_KEEPER_TOKEN);
+  const [refreshBusy, setRefreshBusy] = useState(false);
+  const [refreshMsg, setRefreshMsg] = useState<string | null>(null);
 
-  const isDemo = poolMode === "demo" && Boolean(cfg.kyroos.demoPool && cfg.kyroos.demoKyroosProtector);
-  const snapshot = isDemo ? demoSnapshot : realSnapshot;
+  const snapshot = realSnapshot;
   const policy = snapshot?.policyState ?? null;
 
-  const targetProtector = isDemo ? cfg.kyroos.demoKyroosProtector! : cfg.kyroos.kyroosProtector;
-  const targetPolicy = isDemo ? cfg.kyroos.demoKyroosPolicy! : cfg.kyroos.kyroosPolicy;
-  const targetPool = isDemo ? cfg.kyroos.demoPool! : cfg.blendV2.pool;
-  const targetAdapter = isDemo ? cfg.kyroos.demoSwapAdapter! : cfg.kyroos.swapAdapter;
-  const targetDebt = isDemo ? cfg.tokens.kusdc! : cfg.tokens.blendUsdc;
+  const targetProtector = cfg.kyroos.kyroosProtector;
+  const targetPolicy = cfg.kyroos.kyroosPolicy;
+  const targetPool = cfg.blendV2.pool;
+  const targetAdapter = cfg.kyroos.swapAdapter;
+  const targetDebt = cfg.tokens.blendUsdc;
 
   const draft = useMemo(
     () => ({
@@ -151,7 +164,7 @@ export function GuardPanel({
     });
 
     onRequestPreview({
-      title: `${t.signOnceArmLabel} (${isDemo ? t.demoPoolLabel : t.realBlendPoolLabel})`,
+      title: `${t.signOnceArmLabel} (${t.realBlendPoolLabel})`,
       contractId: targetProtector,
       method: "activate_policy",
       summaryLines: [
@@ -160,10 +173,10 @@ export function GuardPanel({
           ? `Stage 1 Stable Buffer + Stage 2 DEX unwind capped at ${maxCostBps} bps max cost`
           : "Stage 1 Stable Buffer only (1 bps max cost guard)",
         `Decoded permission: grants 5 bounded CallContract rules to Protector ${targetProtector.slice(0, 6)}...`,
-        `${t.feeTodoLabel} · ${t.keeperCostCapNote}`,
+        `${t.feeTodoLabel} · ${t.keeperCostCapNote} No fee collection exists on chain.`,
       ],
       bounds: [
-        "Tokens can only move between your Smart Account, selected Blend Pool, and SwapAdapter",
+        "Tokens can only move between your Smart Account, Blend V2 Pool, and SwapAdapter",
         "Dual-Oracle guard must pass before any keeper protect() call succeeds",
         "You keep sole Pause and Revoke control at all times",
       ],
@@ -246,7 +259,7 @@ export function GuardPanel({
           ? "Immediately pauses keeper auto-protection on your Smart Account"
           : "Re-enables keeper protection under your saved caps",
       ],
-      bounds: ["Owner-only emergency toggle (`KyroosPolicy::set_paused`)" ],
+      bounds: ["Owner-only emergency toggle (`KyroosPolicy::set_paused`)"],
       worstCaseCost: "~0.02 XLM Soroban network fee",
       rawArgsJson: JSON.stringify({ smart_account: activeSa, paused: nextPaused }, null, 2),
       estimateFee: () => estimateVaultCallFee(session, targetPolicy, "set_paused", callArgs),
@@ -302,6 +315,40 @@ export function GuardPanel({
     }
   };
 
+  const handleRefreshDemoOracles = async () => {
+    setRefreshBusy(true);
+    setRefreshMsg("Refreshing DemoOracleA and DemoOracleB on Testnet via keeper...");
+    try {
+      const resp = await fetch(`${KEEPER_URL}/api/demo/refresh-oracles`, {
+        method: "POST",
+        headers: {
+          ...(keeperTokenInput.trim() ? { authorization: `Bearer ${keeperTokenInput.trim()}` } : {}),
+        },
+      });
+      const body = (await resp.json().catch(() => ({}))) as {
+        error?: string;
+        xlmPrice7?: string;
+        txA?: string;
+        txB?: string;
+      };
+      if (!resp.ok) {
+        setRefreshMsg(
+          resp.status === 401
+            ? "Keeper returned 401 Unauthorized — enter KEEPER_API_TOKEN (printed/set on keeper) and retry."
+            : `Refresh failed (${resp.status}): ${body.error ?? "Unknown error"}`,
+        );
+        return;
+      }
+      setRefreshMsg(`Refreshed demo oracle ticks (XLM=${body.xlmPrice7}): A=${body.txA?.slice(0, 8)}… B=${body.txB?.slice(0, 8)}…`);
+      onTxSuccess("Refreshed DemoOracleA & DemoOracleB ticks", body.txA);
+      onRefreshLive();
+    } catch (err) {
+      setRefreshMsg(err instanceof Error ? err.message : String(err));
+    } finally {
+      setRefreshBusy(false);
+    }
+  };
+
   const myEvents = useMemo(
     () => (activeAddr ? recentEvents.filter((e) => e.smartAccount === activeAddr) : recentEvents),
     [recentEvents, activeAddr],
@@ -318,21 +365,21 @@ export function GuardPanel({
     [myEvents],
   );
 
-  // Blend V2 pool config does not expose a static liquidation discount scalar.
+  const demoGuardIsStale = Boolean(demoGuardStatus && demoGuardStatus.status !== "OK");
 
   return (
     <div className="space-y-5">
-      {/* Card 1: Single-Flow Arm Protection + Decoded Permission */}
+      {/* Card 1: Single-Flow Arm Protection (Real Blend Pool Default) */}
       <Card className="border-border bg-card">
         <CardHeader className="border-b border-border pb-4">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
               <CardTitle className="flex items-center gap-2 text-base font-semibold text-foreground">
                 <Shield className="size-4 text-emerald-600 dark:text-emerald-400" />
-                {t.wizardTitle}
+                {t.wizardTitle} — {t.realBlendPoolLabel}
               </CardTitle>
               <CardDescription className="mt-1 text-xs text-muted-foreground">
-                Single policy signature authorizing bounded risk-reduction only. Full decoded permission shown before signing.
+                Single policy signature authorizing bounded risk-reduction for <code className="text-foreground">tokens.blendUsdc</code>.
               </CardDescription>
             </div>
             <div className="flex flex-wrap items-center gap-2">
@@ -360,28 +407,10 @@ export function GuardPanel({
         </CardHeader>
 
         <CardContent className="space-y-5 pt-5">
-          {/* Pool Target + Presets */}
           <div className="flex flex-wrap items-center justify-between gap-3">
-            <div className="inline-flex rounded-lg border border-border bg-muted/50 p-0.5">
-              <Button
-                type="button"
-                size="xs"
-                variant={poolMode === "real" ? "default" : "ghost"}
-                onClick={() => setPoolMode("real")}
-              >
-                {t.realBlendPoolLabel} ({t.skewedOracleLabel})
-              </Button>
-              {cfg.kyroos.demoPool && (
-                <Button
-                  type="button"
-                  size="xs"
-                  variant={poolMode === "demo" ? "default" : "ghost"}
-                  onClick={() => setPoolMode("demo")}
-                >
-                  {t.demoPoolLabel} ({t.controlledPricesLabel})
-                </Button>
-              )}
-            </div>
+            <Badge variant="outline" className="border-amber-500/30 bg-amber-500/10 text-[11px] text-amber-600 dark:text-amber-400">
+              {t.realBlendPoolLabel} ({t.skewedOracleLabel}) · Blend USDC
+            </Badge>
 
             <div className="flex gap-1.5">
               <Button type="button" size="xs" variant="outline" onClick={() => applyPreset("chill")}>
@@ -396,7 +425,6 @@ export function GuardPanel({
             </div>
           </div>
 
-          {/* Core Guard Inputs */}
           <div className="grid gap-4 sm:grid-cols-4 tabular-nums">
             <div>
               <Label className="text-xs text-muted-foreground">{t.triggerLabel} HF</Label>
@@ -420,7 +448,7 @@ export function GuardPanel({
             <div className="flex items-center gap-2.5">
               <Switch checked={stage2Enabled} onCheckedChange={setStage2Enabled} id="stage2-toggle" />
               <label htmlFor="stage2-toggle" className="font-medium text-foreground">
-                Allow Stage 2 Mode B unwind when stable buffer is exhausted
+                Allow Stage 2 Mode B unwind when Blend USDC buffer is exhausted
               </label>
             </div>
             <span className="text-muted-foreground">Cooldown: {cooldownLedgers} ledgers</span>
@@ -432,7 +460,6 @@ export function GuardPanel({
             </Alert>
           )}
 
-          {/* Decoded Permission Summary Box */}
           <div className="rounded-lg border border-border bg-muted/20 p-3 text-xs">
             <div className="font-medium text-foreground">Decoded Smart Account Permission (previewed before signing):</div>
             <div className="mt-1 grid gap-1 font-mono text-[11px] text-muted-foreground sm:grid-cols-2">
@@ -443,7 +470,6 @@ export function GuardPanel({
             </div>
           </div>
 
-          {/* Primary Actions */}
           <div className="flex flex-wrap items-center gap-2.5">
             <Button
               className="bg-emerald-600 text-white hover:bg-emerald-700 dark:bg-emerald-500 dark:text-zinc-950"
@@ -468,7 +494,7 @@ export function GuardPanel({
         </CardContent>
       </Card>
 
-      {/* Card 2: Keeper Status, Estimated Penalty Avoided & Action Log */}
+      {/* Card 2: Keeper Status, Penalty Avoided (Unavailable + Formula) & Action Log */}
       <Card className="border-border bg-card">
         <CardHeader className="border-b border-border pb-4">
           <div className="flex flex-wrap items-center justify-between gap-3">
@@ -561,7 +587,7 @@ export function GuardPanel({
         </CardContent>
       </Card>
 
-      {/* Collapsible Crash Lab (Scenarios B, C, D, E, G) & Contract Registry */}
+      {/* Isolated Crash Lab (simulation): Demo Pool, kUSDC, Stale Banner & Oracle Refresh */}
       <Collapsible open={showCrashLab} onOpenChange={setShowCrashLab}>
         <Card className="border-border bg-card">
           <CollapsibleTrigger asChild>
@@ -571,12 +597,93 @@ export function GuardPanel({
             >
               <span className="flex items-center gap-2">
                 <Flame className="size-4 text-emerald-600 dark:text-emerald-400" />
-                Crash Lab Presets (Scenarios B, C, D, E, G)
+                Crash Lab (simulation) — Demo Pool, kUSDC &amp; Scenarios (B, C, D, E, G)
               </span>
               {showCrashLab ? <ChevronUp className="size-4" /> : <ChevronDown className="size-4" />}
             </button>
           </CollapsibleTrigger>
-          <CollapsibleContent className="border-t border-border p-4">
+          <CollapsibleContent className="space-y-4 border-t border-border p-4">
+            {demoGuardIsStale && (
+              <Alert className="border-amber-500/40 bg-amber-500/10">
+                <AlertTriangle className="size-4 text-amber-600 dark:text-amber-400" />
+                <AlertTitle className="text-xs font-semibold text-amber-700 dark:text-amber-300">
+                  Demo Guard Stale / Halted ({demoGuardStatus?.status})
+                </AlertTitle>
+                <AlertDescription className="text-xs text-muted-foreground">
+                  DemoDualOracleGuard (XLM) is currently {demoGuardStatus?.status}
+                  {demoGuardStatus?.ageSecs !== null && demoGuardStatus?.ageSecs !== undefined
+                    ? ` (age ${demoGuardStatus.ageSecs}s)`
+                    : ""}
+                  . Use &ldquo;Refresh Demo Oracle Prices&rdquo; below to seed fresh DemoOracleA/B ticks on Testnet.
+                </AlertDescription>
+              </Alert>
+            )}
+
+            <div className="rounded-lg border border-border bg-muted/20 p-4 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <div className="text-xs font-semibold text-foreground">
+                    {t.demoPoolLabel} &amp; kUSDC ({t.controlledPricesLabel})
+                  </div>
+                  <div className="text-[11px] text-muted-foreground">
+                    Isolated demo environment only — real views above use Real Blend Pool + Blend USDC.
+                  </div>
+                </div>
+                <Badge variant="outline" className="text-[10px]">
+                  Demo Guard: {demoGuardStatus?.status ?? t.unavailable}
+                </Badge>
+              </div>
+
+              <div className="grid gap-3 sm:grid-cols-4 text-xs tabular-nums">
+                <div className="rounded-md border border-border bg-card p-2.5">
+                  <div className="text-[10px] text-muted-foreground">Demo Guard XLM</div>
+                  <div className="mt-0.5 font-semibold text-foreground">
+                    {demoGuardStatus?.guardPrice14
+                      ? `$${(Number(demoGuardStatus.guardPrice14) / 1e14).toFixed(4)}`
+                      : t.unavailable}
+                  </div>
+                </div>
+                <div className="rounded-md border border-border bg-card p-2.5">
+                  <div className="text-[10px] text-muted-foreground">Demo Pool Collateral</div>
+                  <div className="mt-0.5 font-semibold text-foreground">
+                    {demoSnapshot ? `${formatFixed7(demoSnapshot.collateralXlm7, 2)} XLM` : t.unavailable}
+                  </div>
+                </div>
+                <div className="rounded-md border border-border bg-card p-2.5">
+                  <div className="text-[10px] text-muted-foreground">Demo Debt (kUSDC)</div>
+                  <div className="mt-0.5 font-semibold text-foreground">
+                    {demoSnapshot ? `${formatFixed7(demoSnapshot.debtUsdc7, 2)} kUSDC` : t.unavailable}
+                  </div>
+                </div>
+                <div className="rounded-md border border-border bg-card p-2.5">
+                  <div className="text-[10px] text-muted-foreground">Vault kUSDC Balance</div>
+                  <div className="mt-0.5 font-semibold text-foreground">
+                    {kusdcBalance7 !== null ? `${formatFixed7(kusdcBalance7, 2)} kUSDC` : t.unavailable}
+                  </div>
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2 pt-1">
+                <Input
+                  value={keeperTokenInput}
+                  onChange={(e) => setKeeperTokenInput(e.target.value)}
+                  type="password"
+                  placeholder="Keeper Bearer token (if set)"
+                  className="h-8 max-w-xs text-xs"
+                />
+                <Button
+                  size="sm"
+                  variant="outline"
+                  disabled={refreshBusy}
+                  onClick={handleRefreshDemoOracles}
+                >
+                  <RefreshCw className={`size-3.5 ${refreshBusy ? "animate-spin" : ""}`} />
+                  Refresh Demo Oracle Prices
+                </Button>
+              </div>
+              {refreshMsg && <div className="text-[11px] text-muted-foreground">{refreshMsg}</div>}
+            </div>
+
             <CrashLab t={t} session={session} onTxSuccess={onTxSuccess} />
           </CollapsibleContent>
         </Card>

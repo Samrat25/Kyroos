@@ -9,7 +9,7 @@ import {
   XAxis,
   YAxis,
 } from "recharts";
-import type { OracleAssetReport, OracleAssetSymbol, OracleHistorySnapshot, OracleRowStatus } from "@kyroos/sdk";
+import type { OracleAssetReport, OracleHistorySnapshot, OracleRowStatus } from "@kyroos/sdk";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -20,6 +20,8 @@ interface Props {
   history: OracleHistorySnapshot | null;
   loading: boolean;
 }
+
+type MainOracleAsset = "XLM" | "USDC";
 
 function fmtUsd14(p14: bigint | null | undefined, unavailableLabel: string): string {
   if (p14 === null || p14 === undefined || p14 <= 0n) return unavailableLabel;
@@ -43,8 +45,8 @@ function formatTickTime(tsSecs: number): string {
 }
 
 export function OraclePanel({ t, history, loading }: Props) {
-  const [selectedAsset, setSelectedAsset] = useState<OracleAssetSymbol>("XLM");
-  const assets: OracleAssetSymbol[] = ["XLM", "USDC", "kUSDC"];
+  const [selectedAsset, setSelectedAsset] = useState<MainOracleAsset>("XLM");
+  const assets: MainOracleAsset[] = ["XLM", "USDC"];
 
   const report: OracleAssetReport | null = history?.assets[selectedAsset] ?? null;
   const maxDevBps = history?.maxDevBps ?? 300n;
@@ -75,7 +77,7 @@ export function OraclePanel({ t, history, loading }: Props) {
   }> = report
     ? [
         {
-          source: selectedAsset === "kUSDC" ? "DemoDualOracleGuard" : "DualOracleGuard (Kyroos)",
+          source: "DualOracleGuard (Kyroos)",
           price: fmtUsd14(report.guardPrice14, t.unavailable),
           age: report.ageSecs !== null ? `${report.ageSecs}s` : t.unavailable,
           spread: report.spreadBps !== null ? `${report.spreadBps} bps` : t.unavailable,
@@ -103,14 +105,6 @@ export function OraclePanel({ t, history, loading }: Props) {
           spread: "External pool",
           status: report.blendPoolOracle14 && report.blendPoolOracle14 > 0n ? "OK" : "UNAVAILABLE",
         },
-        {
-          source: "Kyroos Demo Pool Oracle",
-          tag: t.controlledPricesLabel,
-          price: fmtUsd14(report.demoPoolOracle14, t.unavailable),
-          age: "—",
-          spread: "Demo sync",
-          status: report.demoPoolOracle14 && report.demoPoolOracle14 > 0n ? "OK" : "UNAVAILABLE",
-        },
       ]
     : [];
 
@@ -124,8 +118,8 @@ export function OraclePanel({ t, history, loading }: Props) {
               {t.oracleBarTitle}
             </CardTitle>
             <CardDescription className="mt-1 text-xs text-muted-foreground">
-              Live SEP-40 tick history from Testnet feeds. Missing or halted feeds render as {t.unavailable} — never
-              guessed.
+              Live SEP-40 tick history for Real Blend Testnet assets. Missing or halted feeds render as {t.unavailable}{" "}
+              — never guessed. Demo oracles live inside Crash Lab (simulation).
             </CardDescription>
           </div>
 
@@ -166,7 +160,6 @@ export function OraclePanel({ t, history, loading }: Props) {
       </CardHeader>
 
       <CardContent className="space-y-6 pt-5">
-        {/* Top Metrics Strip */}
         <div className="grid gap-3 sm:grid-cols-4">
           <div className="rounded-lg border border-border bg-muted/30 p-3">
             <div className="text-[11px] text-muted-foreground">Guard Price ({selectedAsset})</div>
@@ -200,20 +193,17 @@ export function OraclePanel({ t, history, loading }: Props) {
           </div>
         </div>
 
-        {/* Real SEP-40 Tick History Chart */}
         <div className="rounded-lg border border-border bg-background p-4">
           <div className="mb-3 flex flex-wrap items-center justify-between gap-2 text-xs">
-            <span className="font-medium text-foreground">
-              {selectedAsset} Real Tick History (UTC)
-            </span>
+            <span className="font-medium text-foreground">{selectedAsset} Real Tick History (UTC)</span>
             <div className="flex items-center gap-4 text-[11px] text-muted-foreground">
               <span className="inline-flex items-center gap-1.5">
                 <span className="size-2 rounded-full bg-emerald-500" />
-                {report?.primarySourceName ?? "Primary"}
+                {report?.primarySourceName ?? "Reflector CEX/DEX"}
               </span>
               <span className="inline-flex items-center gap-1.5">
                 <span className="size-2 rounded-full bg-zinc-400" />
-                {report?.secondarySourceName ?? "Secondary"}
+                {report?.secondarySourceName ?? "RedStone SEP-40"}
               </span>
             </div>
           </div>
@@ -267,12 +257,13 @@ export function OraclePanel({ t, history, loading }: Props) {
             </div>
           ) : (
             <div className="flex h-44 items-center justify-center rounded-md border border-dashed border-border text-xs text-muted-foreground">
-              {loading ? "Loading verified Testnet ticks..." : `${t.unavailable} — no SEP-40 ticks returned for ${selectedAsset}`}
+              {loading
+                ? "Loading verified Testnet ticks..."
+                : `${t.unavailable} — no SEP-40 ticks returned for ${selectedAsset}`}
             </div>
           )}
         </div>
 
-        {/* Feed & Pool Oracle Rows */}
         <div className="overflow-x-auto rounded-lg border border-border">
           <table className="w-full text-left text-xs">
             <thead className="border-b border-border bg-muted/40 text-muted-foreground">

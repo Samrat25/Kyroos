@@ -403,3 +403,66 @@ test("TelegramAlerter sends alerts with deduplication and TTL job computes dry-r
   assert.deepEqual(extendedTags, ["persistent:Reserve(XLM)"]);
   assert.equal(persRes[1]?.action, "OK");
 });
+
+test("POST /api/demo/refresh-oracles requires Bearer auth and enforces Testnet-only guard", async () => {
+  const db = new KeeperDb(":memory:");
+  let called = 0;
+  const server = new KeeperFeedServer(
+    db,
+    () => ({
+      running: true,
+      mode: "DRY_RUN",
+      latestLedger: 200,
+      rpcEndpoint: "https://soroban-testnet.stellar.org",
+      lastRoundMs: 5,
+      uptimeSecs: 1,
+    }),
+    {
+      refreshDemoOracles: async () => {
+        called += 1;
+        return {
+          xlmPrice7: "1174000",
+          usdcPrice7: "10000000",
+          txA: "tx_a_hash",
+          txB: "tx_b_hash",
+        };
+      },
+    },
+    { apiToken: "refresh-test-token", corsOrigins: ["http://127.0.0.1:5173"] },
+  );
+
+  const port = await server.listen(0, "127.0.0.1");
+  try {
+    const unauth = await fetch(`http://127.0.0.1:${port}/api/demo/refresh-oracles`, { method: "POST" });
+    assert.equal(unauth.status, 401);
+    assert.equal(called, 0);
+
+    const prevNet = process.env.KYROOS_NETWORK;
+    process.env.KYROOS_NETWORK = "mainnet";
+    try {
+      const blockedMainnet = await fetch(`http://127.0.0.1:${port}/api/demo/refresh-oracles`, {
+        method: "POST",
+        headers: { authorization: "Bearer refresh-test-token" },
+      });
+      assert.equal(blockedMainnet.status, 403);
+      assert.equal(called, 0);
+    } finally {
+      if (prevNet === undefined) delete process.env.KYROOS_NETWORK;
+      else process.env.KYROOS_NETWORK = prevNet;
+    }
+
+    const ok = await fetch(`http://127.0.0.1:${port}/api/demo/refresh-oracles`, {
+      method: "POST",
+      headers: { authorization: "Bearer refresh-test-token" },
+    });
+    assert.equal(ok.status, 200);
+    const body = (await ok.json()) as { xlmPrice7: string; txA: string; txB: string };
+    assert.equal(body.xlmPrice7, "1174000");
+    assert.equal(body.txA, "tx_a_hash");
+    assert.equal(body.txB, "tx_b_hash");
+    assert.equal(called, 1);
+  } finally {
+    await server.close();
+    db.close();
+  }
+});

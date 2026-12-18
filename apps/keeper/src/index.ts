@@ -2,6 +2,7 @@ import { pathToFileURL } from "node:url";
 import {
   fetchLiveTestnetSnapshot,
   getTestnetConfig,
+  refreshDemoOracleTicks,
   syncTestnetDemoOracle,
   type LiveTestnetSnapshot,
 } from "@kyroos/sdk";
@@ -10,6 +11,7 @@ import { TelegramAlerter } from "./alerts.js";
 import { runContractTtlJob } from "./ttlJob.js";
 import {
   discoverInstalledSmartAccounts,
+  loadDemoOracleAdminKeypair,
   loadKeeperKeypair,
   simulateAndExecuteProtect,
 } from "./executor.js";
@@ -164,6 +166,36 @@ async function main() {
       setDemoCrashPaused: async (paused) => {
         db.setMeta("demo_crash_paused", paused ? "true" : "false");
         return { demoCrashPaused: paused };
+      },
+      refreshDemoOracles: async () => {
+        const net = (process.env.KYROOS_NETWORK ?? process.env.STELLAR_NETWORK ?? "testnet").toLowerCase();
+        if (net === "mainnet") {
+          throw new Error("Demo oracle refresh is strictly restricted to Stellar Testnet");
+        }
+        const adminKp = loadDemoOracleAdminKeypair();
+        if (!adminKp) {
+          throw new Error("Missing DEPLOYER_SECRET or DEMO_ORACLE_ADMIN_SECRET for demo oracle refresh");
+        }
+        const refreshed = await refreshDemoOracleTicks({
+          signerKeypair: adminKp,
+          rpcUrlOverride: status.rpcEndpoint,
+        });
+        const evt = {
+          actionId: `demo_refresh_${status.latestLedger}_${Date.now()}`,
+          smartAccount: cfg.kyroos.demoOracleA ?? cfg.kyroos.dualOracleGuard,
+          ledger: status.latestLedger,
+          kind: "DEMO_ORACLE_REFRESHED",
+          detail: `Refreshed DemoOracleA/B ticks: xlm7=${refreshed.xlmPrice7} usdc7=${refreshed.usdcPrice7} txA=${refreshed.txA} txB=${refreshed.txB}`,
+          createdAt: Date.now(),
+        };
+        db.appendEvent(evt);
+        feedServer.broadcast(evt);
+        return {
+          xlmPrice7: refreshed.xlmPrice7.toString(),
+          usdcPrice7: refreshed.usdcPrice7.toString(),
+          txA: refreshed.txA,
+          txB: refreshed.txB,
+        };
       },
     },
   );
