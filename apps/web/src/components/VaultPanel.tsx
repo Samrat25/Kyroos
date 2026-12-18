@@ -153,7 +153,7 @@ export function VaultPanel({
           `Repays ${stableAmount} ${stableKind} debt on ${stableKind === "kUSDC" ? t.demoPoolLabel : t.realBlendPoolLabel}`,
           "Direct owner action: executes immediately from your Smart Account buffer",
         ],
-        bounds: ["Bypass keeper/oracle halts — owner can always reduce debt"],
+        bounds: ["Direct owner transaction via BlendPool::submit(Repay) from your Smart Account"],
         worstCaseCost: "~0.02 XLM Soroban network fee",
         rawArgsJson: JSON.stringify({ account: activeSa, pool: selectedPoolId, repay_7: amt7.toString() }, null, 2),
         estimateFee: () => estimateVaultCallFee(session, selectedPoolId, "submit", [saVal, saVal, saVal, reqs]),

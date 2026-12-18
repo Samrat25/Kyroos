@@ -246,7 +246,7 @@ export function GuardPanel({
           ? "Immediately pauses keeper auto-protection on your Smart Account"
           : "Re-enables keeper protection under your saved caps",
       ],
-      bounds: ["Owner-only emergency toggle — works even if guard/pool is halted"],
+      bounds: ["Owner-only emergency toggle (`KyroosPolicy::set_paused`)" ],
       worstCaseCost: "~0.02 XLM Soroban network fee",
       rawArgsJson: JSON.stringify({ smart_account: activeSa, paused: nextPaused }, null, 2),
       estimateFee: () => estimateVaultCallFee(session, targetPolicy, "set_paused", callArgs),
@@ -318,8 +318,7 @@ export function GuardPanel({
     [myEvents],
   );
 
-  // Estimate only — explicitly marked as an estimate with assumed 5% liquidation discount
-  const estPenaltyAvoidedUsd = rescuedUsdTotal * 0.05;
+  // Blend V2 pool config does not expose a static liquidation discount scalar.
 
   return (
     <div className="space-y-5">
@@ -440,7 +439,7 @@ export function GuardPanel({
               <span>Protector: {targetProtector.slice(0, 10)}…</span>
               <span>Pool: {targetPool.slice(0, 10)}…</span>
               <span>SwapAdapter: {targetAdapter.slice(0, 10)}…</span>
-              <span>{t.keeperCostCapNote}</span>
+              <span>{t.keeperCostCapNote} No fee collection exists on chain.</span>
             </div>
           </div>
 
@@ -508,14 +507,16 @@ export function GuardPanel({
               <div className="flex items-center justify-between text-[11px] text-muted-foreground">
                 <span>{t.estPenaltyAvoidedLabel}</span>
                 <Badge variant="outline" className="text-[9px]">
-                  ESTIMATE
+                  UNAVAILABLE
                 </Badge>
               </div>
-              <div className="mt-1 text-lg font-semibold text-emerald-600 dark:text-emerald-400">
-                ${estPenaltyAvoidedUsd.toFixed(2)}
-              </div>
-              <div className="text-[10px] text-muted-foreground">
-                Formula: total_repaid_usd × 5.0% (assumed liquidation discount)
+              <div className="mt-1 text-lg font-semibold text-muted-foreground">{t.unavailable}</div>
+              <div className="mt-1 space-y-0.5 text-[10px] leading-relaxed text-muted-foreground">
+                <div>Formula: total_repaid_usd × pool_liquidation_discount</div>
+                <div>
+                  Inputs: total_repaid_usd=${rescuedUsdTotal.toFixed(2)}; pool_liquidation_discount={t.unavailable}{" "}
+                  (not exposed by Blend pool config)
+                </div>
               </div>
             </div>
           </div>

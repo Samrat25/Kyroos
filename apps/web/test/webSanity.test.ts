@@ -83,7 +83,9 @@ test("Lend & Borrow defaults borrow cap to 1.25 HF and Vault/Guard include requi
   assert.ok(vault.includes("t.xlmReserveUnusedLabel"));
   assert.ok(vault.includes("t.yieldNotEnabledLine"));
   assert.ok(guard.includes("t.feeTodoLabel"));
-  assert.ok(guard.includes("ESTIMATE"));
+  assert.ok(guard.includes("total_repaid_usd"));
+  assert.equal(guard.includes("0.05"), false);
+  assert.equal(guard.includes("5.0%"), false);
   assert.ok(oracle.includes("t.skewedOracleLabel"));
   assert.ok(oracle.includes("t.controlledPricesLabel"));
 });
