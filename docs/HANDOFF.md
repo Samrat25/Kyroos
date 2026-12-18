@@ -32,7 +32,7 @@
 
 1. **24h Continuous Dry-Run From Zero (`KEEPER_EXECUTE=false`):** Prior run reached `1,541s` (~25.7m) before shutdown; start a fresh continuous 24h dry-run and preserve SQLite shadow log export.
 2. **Manual Browser Wallet / Passkey Flow:** Test connecting a real browser wallet extension (Freighter/Varial, Lobstr, xBull) and biometric passkey end-to-end manually on Testnet `/app`.
-3. **Docker / Caddy Deployment Test (`deploy/keeper`):** Start Docker Desktop Linux Engine and verify `docker compose --env-file .env.production up -d --build` (keeper container healthcheck + Caddy reverse proxy/SSE).
+3. **Public-Domain Caddy TLS Issuance (`deploy/keeper`):** Docker Compose build, `keeper (healthy)` (`/api/health` at ledger `6310631`, SQLite `/data/kyroos-keeper.sqlite`), and `caddy:2-alpine` startup passed locally with `KEEPER_DOMAIN=localhost`; public DNS A-record ACME TLS certificate issuance requires a live VPS domain.
 4. **Stage 2 Mode B on Real External Blend Pool (`CCEBVD...`):** Unverified because external `mockOracle` fixes XLM at `$0.42` vs real guard `$0.1206` (`xlmBlendUsdc` depth & live Stage 2 unwind on `CCEBVD...` untested).
 5. **K-01 & K-02 Pre-Fix Failing Test Output:** Capture or re-verify fresh reproduction logs of the negative tests failing before the K-01 (`ActiveExecution`) and K-02 (`ProtectionRefused` rollback) fixes if required standalone outside prior commit `4a01476`.
 6. **Missing Band Address (`NOT_FOUND`):** `testnet.oracles.band` (`CBRV5ZEQSSCQ4FFO64OF46I3UASBVEJNE5C2MCFWVIXL4Z7DMD7PJJMF`) in `packages/math-vectors/networks.json` returned `NOT_FOUND` via Testnet `getLedgerEntries` — remove or update if Band integration is ever targeted.

@@ -1,0 +1,16 @@
+**/node_modules
+target
+.git
+.env
+.env.*
+!.env.example
+!.env.production.example
+deploy/keeper/.env.production
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm
+*.db
+*.db-wal
+*.db-shm
+dist
+docs/screens
