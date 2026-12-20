@@ -87,15 +87,41 @@ export function OraclePanel({ t, history, loading }: Props) {
           price: fmtUsd14(report.primaryPrice14, t.unavailable),
           age: report.ageSecs !== null ? `${report.ageSecs}s` : t.unavailable,
           spread: "Reference",
-          status: report.primaryPrice14 && report.primaryPrice14 > 0n ? "OK" : "UNAVAILABLE",
+          status: report.errorDetail?.includes("#1101")
+            ? "STALE"
+            : report.primaryPrice14 && report.primaryPrice14 > 0n
+              ? "OK"
+              : "UNAVAILABLE",
         },
         {
           source: report.secondarySourceName,
           price: fmtUsd14(report.secondaryPrice14, t.unavailable),
           age: report.ageSecs !== null ? `${report.ageSecs}s` : t.unavailable,
           spread: report.spreadBps !== null ? `${report.spreadBps} bps` : t.unavailable,
-          status: report.secondaryPrice14 && report.secondaryPrice14 > 0n ? "OK" : "UNAVAILABLE",
+          status:
+            report.errorDetail?.includes("#1102")
+              ? "STALE"
+              : report.secondaryPrice14 && report.secondaryPrice14 > 0n
+                ? "OK"
+                : "UNAVAILABLE",
         },
+        ...(report.tertiarySourceName
+          ? [
+              {
+                source: report.tertiarySourceName,
+                tag: "Informational",
+                price: fmtUsd14(report.tertiaryPrice14, t.unavailable),
+                age:
+                  report.tertiaryAgeSecs !== null && report.tertiaryAgeSecs !== undefined
+                    ? `${report.tertiaryAgeSecs}s`
+                    : t.unavailable,
+                spread: report.tertiaryRoundId
+                  ? `Round #${report.tertiaryRoundId} · Not in guard`
+                  : "Not in guard",
+                status: report.tertiaryStatus ?? "UNAVAILABLE",
+              },
+            ]
+          : []),
         {
           source: "Real Blend Pool Oracle",
           tag: t.skewedOracleLabel,
@@ -189,7 +215,13 @@ export function OraclePanel({ t, history, loading }: Props) {
             <div className="mt-1 text-lg font-medium break-words text-foreground">{report?.status ?? "UNAVAILABLE"}</div>
             {report?.errorDetail && report.status !== "OK" && (
               <div className="truncate text-[11px] text-amber-600 dark:text-amber-400" title={report.errorDetail}>
-                Fail-closed guard active
+                {report.errorDetail.includes("#1102")
+                  ? "RedStone feed stale (#1102)"
+                  : report.errorDetail.includes("#1101")
+                    ? "Reflector feed stale (#1101)"
+                    : report.errorDetail.includes("#1105")
+                      ? "Oracle divergence (#1105)"
+                      : "Fail-closed guard active"}
               </div>
             )}
           </div>

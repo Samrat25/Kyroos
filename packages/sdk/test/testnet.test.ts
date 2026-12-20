@@ -2,8 +2,10 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { Keypair, rpc, nativeToScVal } from "@stellar/stellar-sdk";
 import {
+  classifyOracleReportStatus,
   fetchLiveTestnetSnapshot,
   fetchTokenBalances7,
+  parseChainlinkRound18,
   buildScheduleVdaCsv,
   computePositionThresholds,
   deriveKyroosAccountSalt,
@@ -295,4 +297,28 @@ test("missing pool status and guard thresholds never default to active or 300 bp
   await assert.rejects(fetchLiveTestnetSnapshot(), /Pool status unavailable/);
   guardAvailable = false;
   await assert.rejects(fetchLiveTestnetSnapshot(), /Guard configuration unavailable/);
+});
+
+test("classifyOracleReportStatus maps #1101 and #1102 to STALE instead of UNAVAILABLE", () => {
+  const base = { pA14: 100n, pB14: 100n, spreadBps: 0, maxDevBps: 300n };
+  assert.equal(classifyOracleReportStatus({ ...base, guardErr: "HostError: Error(Contract, #1101)" }), "STALE");
+  assert.equal(classifyOracleReportStatus({ ...base, guardErr: "HostError: Error(Contract, #1102)" }), "STALE");
+  assert.equal(classifyOracleReportStatus({ ...base, guardErr: "HostError: Error(Contract, #1105)" }), "DIVERGENCE");
+  assert.equal(classifyOracleReportStatus({ ...base, guardErr: null }), "OK");
+  assert.equal(classifyOracleReportStatus({ ...base, pB14: null, guardErr: "HostError: Error(Contract, #1102)" }), "UNAVAILABLE");
+});
+
+test("parseChainlinkRound18 rescales 18-decimal answers to 14 decimals using integer math", () => {
+  const parsed = parseChainlinkRound18(
+    { answer: "999950585709853800", timestamp: "1797710609", round_id: "95" },
+    1797776380,
+  );
+  assert.deepEqual(parsed, {
+    price14: 99995058570985n,
+    tsSecs: 1797710609,
+    ageSecs: 65771,
+    roundId: "95",
+  });
+  assert.equal(parseChainlinkRound18({ answer: "0", timestamp: "1797710609" }, 1797776380), null);
+  assert.equal(parseChainlinkRound18(null, 1797776380), null);
 });

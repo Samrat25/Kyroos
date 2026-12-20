@@ -159,7 +159,10 @@ export function BlendPositionPanel({
     : tab === "repay" && snapshot && entered > snapshot.debtUsdc7 ? "This exceeds your debt."
     : tab === "repay" && snapshot && entered > snapshot.walletUsdcBalance7 ? "Add USDC in Vault before repaying this amount."
     : checkHealth && parsedMinHf7 !== minInitialHf7 ? "Set the minimum health factor between 1.05 and 2.00."
-    : actionBlocked ? "Waiting for valid prices. You can still supply or repay."
+    : actionBlocked
+      ? snapshot?.oracleStatus === "HALT_STALE"
+        ? "Oracle feed is stale on Testnet — borrow paused until feeds refresh. You can still supply or repay."
+        : "Waiting for valid prices. You can still supply or repay."
     : borrowBelowCap ? "This would put your loan below your minimum health factor. Try a smaller amount."
     : null;
 

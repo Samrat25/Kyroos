@@ -63,6 +63,7 @@ export interface TestnetConfig {
   oracles: {
     reflectorExternalCexDex: string;
     redstoneMultiFeedAdapter: string;
+    chainlinkProxy?: string;
   };
   soroswap: {
     router: string;
@@ -904,6 +905,11 @@ export interface OracleAssetReport {
   guardPrice14: bigint | null;
   blendPoolOracle14: bigint | null;
   simulationPoolOracle14: bigint | null;
+  tertiarySourceName?: string | null;
+  tertiaryPrice14?: bigint | null;
+  tertiaryAgeSecs?: number | null;
+  tertiaryRoundId?: string | null;
+  tertiaryStatus?: OracleRowStatus | null;
   ageSecs: number | null;
   spreadBps: number | null;
   status: OracleRowStatus;
@@ -969,7 +975,43 @@ function computeSpreadBpsBigInt(a14: bigint | null, b14: bigint | null): number 
   return Number((diff * 10_000n) / minP);
 }
 
-function classifyOracleReportStatus(input: {
+// Verified live on Stellar Testnet against networks.json testnet.oracles.chainlinkProxy (latest_round(data_id, 18)).
+const CHAINLINK_TESTNET_USDC_USD_FEED_ID =
+  "01a80ff216000332000000000000000000000000000000000000000000000000";
+
+export function parseChainlinkRound18(
+  raw: unknown,
+  nowSecs: number,
+): { price14: bigint; tsSecs: number; ageSecs: number; roundId: string | null } | null {
+  if (!raw || typeof raw !== "object") return null;
+  const obj = raw as { answer?: unknown; timestamp?: unknown; round_id?: unknown };
+  if (
+    typeof obj.answer !== "bigint" &&
+    typeof obj.answer !== "number" &&
+    typeof obj.answer !== "string"
+  ) {
+    return null;
+  }
+  const answer18 = BigInt(obj.answer);
+  if (answer18 <= 0n) return null;
+  const price14 = answer18 / 10_000n;
+  if (price14 <= 0n) return null;
+  if (
+    typeof obj.timestamp !== "bigint" &&
+    typeof obj.timestamp !== "number" &&
+    typeof obj.timestamp !== "string"
+  ) {
+    return null;
+  }
+  const rawTs = BigInt(obj.timestamp);
+  const tsSecs = Number(rawTs > 10_000_000_000n ? rawTs / 1000n : rawTs);
+  if (!Number.isSafeInteger(tsSecs) || tsSecs <= 0) return null;
+  const roundId =
+    obj.round_id !== undefined && obj.round_id !== null ? String(obj.round_id) : null;
+  return { price14, tsSecs, ageSecs: Math.max(0, nowSecs - tsSecs), roundId };
+}
+
+export function classifyOracleReportStatus(input: {
   pA14: bigint | null;
   pB14: bigint | null;
   spreadBps: number | null;
@@ -981,7 +1023,14 @@ function classifyOracleReportStatus(input: {
   }
   if (input.guardErr) {
     const low = input.guardErr.toLowerCase();
-    if (low.includes("#1103") || low.includes("#1104") || low.includes("stale") || low.includes("ticks")) {
+    if (
+      low.includes("#1101") ||
+      low.includes("#1102") ||
+      low.includes("#1103") ||
+      low.includes("#1104") ||
+      low.includes("stale") ||
+      low.includes("ticks")
+    ) {
       return "STALE";
     }
     if (low.includes("#1105") || low.includes("div") || low.includes("spread")) {
@@ -1034,6 +1083,7 @@ export async function fetchOracleTickHistory(rpcUrlOverride?: string): Promise<O
     simAXlmLastRaw,
     simAKusdcLastRaw,
     simBKusdcLastRaw,
+    chainlinkUsdcRaw,
   ] = await Promise.all([
     fetchLatestLedgerSeq(rpcUrl),
     simulateRead(server, cfg.kyroos.dualOracleGuard, "get_config"),
@@ -1072,6 +1122,12 @@ export async function fetchOracleTickHistory(rpcUrlOverride?: string): Promise<O
       : Promise.resolve(null),
     cfg.kyroos.simulationOracleB && cfg.tokens.kusdc
       ? simulateRead(server, cfg.kyroos.simulationOracleB, "lastprice", [kusdcArg]).catch(() => null)
+      : Promise.resolve(null),
+    cfg.oracles.chainlinkProxy
+      ? simulateRead(server, cfg.oracles.chainlinkProxy, "latest_round", [
+          xdr.ScVal.scvBytes(hexToBytes(CHAINLINK_TESTNET_USDC_USD_FEED_ID)),
+          xdr.ScVal.scvU32(18),
+        ]).catch(() => null)
       : Promise.resolve(null),
   ]);
 
@@ -1124,6 +1180,17 @@ export async function fetchOracleTickHistory(rpcUrlOverride?: string): Promise<O
   ]);
 
   const maxDevBps = guardBand(guardConfigRaw);
+  const rawMaxAge = (guardConfigRaw as { max_age_secs?: unknown } | null)?.max_age_secs;
+  const maxAgeSecs =
+    typeof rawMaxAge === "bigint" || typeof rawMaxAge === "number" || typeof rawMaxAge === "string"
+      ? Number(rawMaxAge)
+      : null;
+  const chainlinkUsdc = parseChainlinkRound18(chainlinkUsdcRaw, nowSecs);
+  const chainlinkUsdcStatus: OracleRowStatus = !chainlinkUsdc
+    ? "UNAVAILABLE"
+    : maxAgeSecs !== null && chainlinkUsdc.ageSecs > maxAgeSecs
+      ? "STALE"
+      : "OK";
   const refDec = refDecRaw !== null ? Number(refDecRaw) : null;
   const secDec = secDecRaw !== null ? Number(secDecRaw) : null;
   const blendDec = blendDecRaw !== null ? Number(blendDecRaw) : null;
@@ -1164,6 +1231,11 @@ export async function fetchOracleTickHistory(rpcUrlOverride?: string): Promise<O
     secLast: { price14: bigint; tsSecs: number } | null;
     blendPoolOracle14: bigint | null;
     simulationPoolOracle14: bigint | null;
+    tertiarySourceName?: string | null;
+    tertiaryPrice14?: bigint | null;
+    tertiaryAgeSecs?: number | null;
+    tertiaryRoundId?: string | null;
+    tertiaryStatus?: OracleRowStatus | null;
     primaryTicks: OracleTickEntry[];
     secondaryTicks: OracleTickEntry[];
   }): OracleAssetReport => {
@@ -1185,6 +1257,11 @@ export async function fetchOracleTickHistory(rpcUrlOverride?: string): Promise<O
       guardPrice14,
       blendPoolOracle14: params.blendPoolOracle14,
       simulationPoolOracle14: params.simulationPoolOracle14,
+      tertiarySourceName: params.tertiarySourceName ?? null,
+      tertiaryPrice14: params.tertiaryPrice14 ?? null,
+      tertiaryAgeSecs: params.tertiaryAgeSecs ?? null,
+      tertiaryRoundId: params.tertiaryRoundId ?? null,
+      tertiaryStatus: params.tertiaryStatus ?? null,
       ageSecs,
       spreadBps,
       status: !params.guardPair && !params.guardErr ? "UNAVAILABLE" : classifyOracleReportStatus({
@@ -1252,6 +1329,11 @@ export async function fetchOracleTickHistory(rpcUrlOverride?: string): Promise<O
         secLast: secUsdcLast,
         blendPoolOracle14: blendUsdcLast?.price14 ?? null,
         simulationPoolOracle14: null,
+        tertiarySourceName: cfg.oracles.chainlinkProxy ? "Chainlink Proxy (read-only)" : null,
+        tertiaryPrice14: chainlinkUsdc?.price14 ?? null,
+        tertiaryAgeSecs: chainlinkUsdc?.ageSecs ?? null,
+        tertiaryRoundId: chainlinkUsdc?.roundId ?? null,
+        tertiaryStatus: chainlinkUsdcStatus,
         primaryTicks: usdcPrimTicks,
         secondaryTicks: usdcSecTicks,
       }),
