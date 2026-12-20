@@ -1,7 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { Keypair } from "@stellar/stellar-sdk";
+import { Keypair, rpc, nativeToScVal } from "@stellar/stellar-sdk";
 import {
+  fetchLiveTestnetSnapshot,
+  fetchTokenBalances7,
   buildScheduleVdaCsv,
   computePositionThresholds,
   deriveKyroosAccountSalt,
@@ -264,4 +266,33 @@ test("syncTestnetSimulationOracle refuses shared mockOracle and halts cleanly wh
   );
   assert.equal(wrotePrice, true);
   assert.equal(synced.txHash, "mock-tx-hash");
+});
+
+test("failed balance reads never become zero balances", async (t) => {
+  t.mock.method(rpc.Server.prototype, "simulateTransaction", async () => { throw new Error("RPC offline"); });
+  await assert.rejects(fetchTokenBalances7(getTestnetConfig().tokens.xlmSac), /RPC offline/);
+});
+
+test("only a classic account without a USDC trustline has a known zero USDC balance", async (t) => {
+  let calls = 0;
+  t.mock.method(rpc.Server.prototype, "simulateTransaction", async () => {
+    if (++calls % 2 === 0) return { error: "HostError: Error(Contract, #13)" };
+    return { transactionData: {}, result: { retval: nativeToScVal(25n) } };
+  });
+  const classic = Keypair.random().publicKey();
+  assert.deepEqual(await fetchTokenBalances7(classic), { xlm7: 25n, usdc7: 0n });
+  await assert.rejects(fetchTokenBalances7(getTestnetConfig().tokens.xlmSac), /#13/);
+});
+
+test("missing pool status and guard thresholds never default to active or 300 bps", async (t) => {
+  t.mock.method(globalThis, "fetch", async () => Response.json({ result: { sequence: 42 } }));
+  let guardAvailable = true;
+  t.mock.method(rpc.Server.prototype, "simulateTransaction", async () => {
+    // A guard config can never stand in for a valid pool config.
+    const retval = nativeToScVal(guardAvailable ? { max_dev_bps: 250n } : null);
+    return { transactionData: {}, result: { retval } };
+  });
+  await assert.rejects(fetchLiveTestnetSnapshot(), /Pool status unavailable/);
+  guardAvailable = false;
+  await assert.rejects(fetchLiveTestnetSnapshot(), /Guard configuration unavailable/);
 });

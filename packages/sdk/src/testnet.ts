@@ -515,7 +515,39 @@ async function fetchLatestLedgerSeq(rpcUrl: string): Promise<number> {
   });
   if (!res.ok) throw new Error(`getLatestLedger HTTP ${res.status}`);
   const data = (await res.json()) as { result?: { sequence?: number } };
-  return data.result?.sequence ?? 0;
+  const sequence = data.result?.sequence;
+  if (!sequence || !Number.isSafeInteger(sequence) || sequence < 1) throw new Error("Latest ledger unavailable");
+  return sequence;
+}
+
+function reflectorAsset(symbol: "XLM" | "USDC"): xdr.ScVal {
+  return xdr.ScVal.scvVec([xdr.ScVal.scvSymbol("Other"), xdr.ScVal.scvSymbol(symbol)]);
+}
+
+function guardBand(raw: unknown): bigint {
+  const band = (raw as { max_dev_bps?: unknown } | null)?.max_dev_bps;
+  if (typeof band !== "bigint" || band < 0n) throw new Error("Guard configuration unavailable");
+  return band;
+}
+
+function tokenBalance(raw: unknown): bigint {
+  if (typeof raw !== "bigint" || raw < 0n) throw new Error("Token balance unavailable");
+  return raw;
+}
+
+async function readBlendUsdcBalance(server: rpc.Server, account: string): Promise<unknown> {
+  try {
+    return await simulateRead(server, getTestnetConfig().tokens.blendUsdc, "balance", [
+      Address.fromString(account).toScVal(),
+    ]);
+  } catch (err) {
+    // Stellar Asset Contract error 13 means this classic account has no trustline.
+    // It cannot hold this asset. Never turn an RPC failure or a custom token error into zero.
+    if (account.startsWith("G") && err instanceof Error && /Error\(Contract, #13\)/.test(err.message)) {
+      return 0n;
+    }
+    throw err;
+  }
 }
 
 async function fetchDiagnosticOraclePair(
@@ -530,7 +562,7 @@ async function fetchDiagnosticOraclePair(
   secondaryOracleId?: string,
   useStellarForPrimary = false,
 ): Promise<LiveOraclePair> {
-  const otherArg = xdr.ScVal.scvVec([xdr.ScVal.scvSymbol("Other"), xdr.ScVal.scvSymbol(symbol)]);
+  const otherArg = reflectorAsset(symbol);
   const stellarArg = encodeSep40StellarAsset(assetId);
   const primaryArg = useStellarForPrimary ? stellarArg : otherArg;
   const primaryId = primaryOracleId ?? cfg.oracles.reflectorExternalCexDex;
@@ -627,7 +659,7 @@ export async function fetchLiveTestnetSnapshot(
     usdcResRaw,
     poolCfgRaw,
   ] = await Promise.all([
-    simulateRead(server, guardId, "get_config", []).catch(() => null),
+    simulateRead(server, guardId, "get_config", []),
     simulateRead(server, guardId, "validate_price", [
       encodeSep40StellarAsset(cfg.tokens.xlmSac),
     ]).catch((e: Error) => e),
@@ -649,15 +681,17 @@ export async function fetchLiveTestnetSnapshot(
     simulateRead(server, poolId, "get_reserve", [
       Address.fromString(debtTokenId).toScVal(),
     ]),
-    simulateRead(server, poolId, "get_config", []).catch(() => ({ status: 0 })),
+    simulateRead(server, poolId, "get_config", []),
   ]);
 
   const refDecimals = refDecRaw !== null ? Number(refDecRaw) : null;
   const secDecimals = secDecRaw !== null ? Number(secDecRaw) : null;
   const mockDecimals = mockDecRaw !== null ? Number(mockDecRaw) : null;
-  const oracleMaxDevBps = BigInt(
-    (guardCfgRaw as { max_dev_bps?: bigint | number | string } | null)?.max_dev_bps ?? 300n,
-  );
+  const oracleMaxDevBps = guardBand(guardCfgRaw);
+  const poolStatus = (poolCfgRaw as { status?: number } | null)?.status;
+  if (typeof poolStatus !== "number" || !Number.isSafeInteger(poolStatus) || poolStatus < 0) {
+    throw new Error("Pool status unavailable");
+  }
 
   const [xlmDiag, usdcDiag] = await Promise.all([
     fetchDiagnosticOraclePair(
@@ -733,7 +767,6 @@ export async function fetchLiveTestnetSnapshot(
     xlmPrice.pMin14 !== null && xlmPrice.pMax14 !== null && xlmPrice.pMin14 > 0n
       ? Number(((xlmPrice.pMax14 - xlmPrice.pMin14) * 10_000n) / xlmPrice.pMin14)
       : null;
-  const poolStatus = Number((poolCfgRaw as { status?: number })?.status ?? 0);
   const xlmReserve = parseReserve(cfg.tokens.xlmSac, xlmResRaw as Record<string, unknown>);
   const usdcReserve = parseReserve(debtTokenId, usdcResRaw as Record<string, unknown>);
 
@@ -749,43 +782,49 @@ export async function fetchLiveTestnetSnapshot(
   if (accountAddress) {
     const addrVal = Address.fromString(accountAddress).toScVal();
     const [xlmBalRaw, usdcBalRaw, posRaw, ruleRaw] = await Promise.all([
-      simulateRead(server, cfg.tokens.xlmSac, "balance", [addrVal]).catch(() => 0n),
-      simulateRead(server, debtTokenId, "balance", [addrVal]).catch(() => 0n),
-      simulateRead(server, poolId, "get_positions", [addrVal]).catch(() => null),
+      simulateRead(server, cfg.tokens.xlmSac, "balance", [addrVal]),
+      debtTokenId === cfg.tokens.blendUsdc
+        ? readBlendUsdcBalance(server, accountAddress)
+        : simulateRead(server, debtTokenId, "balance", [addrVal]),
+      simulateRead(server, poolId, "get_positions", [addrVal]),
       accountAddress.startsWith("C")
         ? simulateRead(server, protectorId, "get_protector_rule", [addrVal]).catch(() => null)
         : Promise.resolve(null),
     ]);
 
-    walletXlmBalance7 = BigInt((xlmBalRaw as bigint | number | string) ?? 0n);
-    walletUsdcBalance7 = BigInt((usdcBalRaw as bigint | number | string) ?? 0n);
+    walletXlmBalance7 = tokenBalance(xlmBalRaw);
+    walletUsdcBalance7 = tokenBalance(usdcBalRaw);
 
-    if (posRaw && typeof posRaw === "object") {
-      const posObj = posRaw as {
-        collateral?: Record<number | string, bigint | string | number>;
-        liabilities?: Record<number | string, bigint | string | number>;
-      };
-      const bTokens = BigInt(posObj.collateral?.[xlmReserve.index] ?? 0);
-      const dTokens = BigInt(posObj.liabilities?.[usdcReserve.index] ?? 0);
-      collateralXlm7 = bTokens > 0n ? mulDivFloor(bTokens, xlmReserve.bRate12, SCALAR_12) : 0n;
-      debtUsdc7 = dTokens > 0n ? mulDivCeil(dTokens, usdcReserve.dRate12, SCALAR_12) : 0n;
-
-      if (debtUsdc7 > 0n) {
-        if (xlmPrice.pMin14 !== null && usdcPrice.pMax14 !== null) {
-          hf7 = computeHealthFactor7(
-            collateralXlm7,
-            xlmPrice.pMin14,
-            xlmReserve.cFactor7,
-            debtUsdc7,
-            usdcPrice.pMax14,
-            usdcReserve.lFactor7,
-          );
-        } else {
-          hf7 = null;
-        }
-      } else if (collateralXlm7 > 0n) {
-        hf7 = 999_000_000n;
+    if (!posRaw || typeof posRaw !== "object") throw new Error("Pool positions unavailable");
+    const posObj = posRaw as {
+      collateral?: Record<number | string, bigint | string | number>;
+      liabilities?: Record<number | string, bigint | string | number>;
+    };
+    for (const balances of [posObj.collateral, posObj.liabilities]) {
+      if (!balances || typeof balances !== "object" || Array.isArray(balances)) {
+        throw new Error("Incomplete pool positions");
       }
+    }
+    const bTokens = BigInt(posObj.collateral?.[xlmReserve.index] ?? 0);
+    const dTokens = BigInt(posObj.liabilities?.[usdcReserve.index] ?? 0);
+    collateralXlm7 = bTokens > 0n ? mulDivFloor(bTokens, xlmReserve.bRate12, SCALAR_12) : 0n;
+    debtUsdc7 = dTokens > 0n ? mulDivCeil(dTokens, usdcReserve.dRate12, SCALAR_12) : 0n;
+
+    if (debtUsdc7 > 0n) {
+      if (xlmPrice.pMin14 !== null && usdcPrice.pMax14 !== null) {
+        hf7 = computeHealthFactor7(
+          collateralXlm7,
+          xlmPrice.pMin14,
+          xlmReserve.cFactor7,
+          debtUsdc7,
+          usdcPrice.pMax14,
+          usdcReserve.lFactor7,
+        );
+      } else {
+        hf7 = null;
+      }
+    } else if (collateralXlm7 > 0n) {
+      hf7 = 999_000_000n;
     }
 
     if (typeof ruleRaw === "number") {
@@ -897,16 +936,16 @@ export async function fetchTokenBalancesAll7(
   const server = new rpc.Server(rpcUrl ?? cfg.sorobanRpc);
   const addrVal = Address.fromString(accountAddress).toScVal();
   const [xlmRaw, usdcRaw, kusdcRaw] = await Promise.all([
-    simulateRead(server, cfg.tokens.xlmSac, "balance", [addrVal]).catch(() => 0n),
-    simulateRead(server, cfg.tokens.blendUsdc, "balance", [addrVal]).catch(() => 0n),
+    simulateRead(server, cfg.tokens.xlmSac, "balance", [addrVal]),
+    readBlendUsdcBalance(server, accountAddress),
     cfg.tokens.kusdc
-      ? simulateRead(server, cfg.tokens.kusdc, "balance", [addrVal]).catch(() => 0n)
+      ? simulateRead(server, cfg.tokens.kusdc, "balance", [addrVal])
       : Promise.resolve(0n),
   ]);
   return {
-    xlm7: BigInt((xlmRaw as bigint | number | string) ?? 0n),
-    usdc7: BigInt((usdcRaw as bigint | number | string) ?? 0n),
-    kusdc7: BigInt((kusdcRaw as bigint | number | string) ?? 0n),
+    xlm7: tokenBalance(xlmRaw),
+    usdc7: tokenBalance(usdcRaw),
+    kusdc7: tokenBalance(kusdcRaw),
   };
 }
 
@@ -952,7 +991,7 @@ function classifyOracleReportStatus(input: {
   if (input.spreadBps !== null && BigInt(input.spreadBps) > input.maxDevBps) {
     return "DIVERGENCE";
   }
-  return input.guardErr ? "STALE" : "OK";
+  return input.guardErr ? "UNAVAILABLE" : "OK";
 }
 
 /**
@@ -972,7 +1011,7 @@ export async function fetchOracleTickHistory(rpcUrlOverride?: string): Promise<O
 
   const [
     latestLedger,
-    maxDevRaw,
+    guardConfigRaw,
     refDecRaw,
     secDecRaw,
     blendDecRaw,
@@ -996,16 +1035,16 @@ export async function fetchOracleTickHistory(rpcUrlOverride?: string): Promise<O
     simAKusdcLastRaw,
     simBKusdcLastRaw,
   ] = await Promise.all([
-    server.getLatestLedger().then((r) => r.sequence).catch(() => 0),
-    simulateRead(server, cfg.kyroos.dualOracleGuard, "max_dev_bps").catch(() => 300n),
-    simulateRead(server, cfg.oracles.reflectorExternalCexDex, "decimals").catch(() => 14),
-    simulateRead(server, cfg.kyroos.redstoneSep40Adapter, "decimals").catch(() => 14),
-    simulateRead(server, cfg.blendV2.mockOracle, "decimals").catch(() => 7),
-    cfg.kyroos.simulationOracleA ? simulateRead(server, cfg.kyroos.simulationOracleA, "decimals").catch(() => 7) : Promise.resolve(null),
-    cfg.kyroos.simulationOracleB ? simulateRead(server, cfg.kyroos.simulationOracleB, "decimals").catch(() => 7) : Promise.resolve(null),
-    simulateRead(server, cfg.oracles.reflectorExternalCexDex, "prices", [xlmArg, xdr.ScVal.scvU32(6)]).catch(() => null),
+    fetchLatestLedgerSeq(rpcUrl),
+    simulateRead(server, cfg.kyroos.dualOracleGuard, "get_config"),
+    simulateRead(server, cfg.oracles.reflectorExternalCexDex, "decimals").catch(() => null),
+    simulateRead(server, cfg.kyroos.redstoneSep40Adapter, "decimals").catch(() => null),
+    simulateRead(server, cfg.blendV2.mockOracle, "decimals").catch(() => null),
+    cfg.kyroos.simulationOracleA ? simulateRead(server, cfg.kyroos.simulationOracleA, "decimals").catch(() => null) : Promise.resolve(null),
+    cfg.kyroos.simulationOracleB ? simulateRead(server, cfg.kyroos.simulationOracleB, "decimals").catch(() => null) : Promise.resolve(null),
+    simulateRead(server, cfg.oracles.reflectorExternalCexDex, "prices", [reflectorAsset("XLM"), xdr.ScVal.scvU32(6)]).catch(() => null),
     simulateRead(server, cfg.kyroos.redstoneSep40Adapter, "prices", [xlmArg, xdr.ScVal.scvU32(6)]).catch(() => null),
-    simulateRead(server, cfg.oracles.reflectorExternalCexDex, "prices", [usdcArg, xdr.ScVal.scvU32(6)]).catch(() => null),
+    simulateRead(server, cfg.oracles.reflectorExternalCexDex, "prices", [reflectorAsset("USDC"), xdr.ScVal.scvU32(6)]).catch(() => null),
     simulateRead(server, cfg.kyroos.redstoneSep40Adapter, "prices", [usdcArg, xdr.ScVal.scvU32(6)]).catch(() => null),
     cfg.kyroos.simulationOracleA
       ? simulateRead(server, cfg.kyroos.simulationOracleA, "prices", [xlmArg, xdr.ScVal.scvU32(6)]).catch(() => null)
@@ -1019,9 +1058,9 @@ export async function fetchOracleTickHistory(rpcUrlOverride?: string): Promise<O
     cfg.kyroos.simulationOracleB && cfg.tokens.kusdc
       ? simulateRead(server, cfg.kyroos.simulationOracleB, "prices", [kusdcArg, xdr.ScVal.scvU32(6)]).catch(() => null)
       : Promise.resolve(null),
-    simulateRead(server, cfg.oracles.reflectorExternalCexDex, "lastprice", [xlmArg]).catch(() => null),
+    simulateRead(server, cfg.oracles.reflectorExternalCexDex, "lastprice", [reflectorAsset("XLM")]).catch(() => null),
     simulateRead(server, cfg.kyroos.redstoneSep40Adapter, "lastprice", [xlmArg]).catch(() => null),
-    simulateRead(server, cfg.oracles.reflectorExternalCexDex, "lastprice", [usdcArg]).catch(() => null),
+    simulateRead(server, cfg.oracles.reflectorExternalCexDex, "lastprice", [reflectorAsset("USDC")]).catch(() => null),
     simulateRead(server, cfg.kyroos.redstoneSep40Adapter, "lastprice", [usdcArg]).catch(() => null),
     simulateRead(server, cfg.blendV2.mockOracle, "lastprice", [xlmArg]).catch(() => null),
     simulateRead(server, cfg.blendV2.mockOracle, "lastprice", [usdcArg]).catch(() => null),
@@ -1084,7 +1123,7 @@ export async function fetchOracleTickHistory(rpcUrlOverride?: string): Promise<O
         }),
   ]);
 
-  const maxDevBps = BigInt((maxDevRaw as bigint | number | string) ?? 300n);
+  const maxDevBps = guardBand(guardConfigRaw);
   const refDec = refDecRaw !== null ? Number(refDecRaw) : null;
   const secDec = secDecRaw !== null ? Number(secDecRaw) : null;
   const blendDec = blendDecRaw !== null ? Number(blendDecRaw) : null;
@@ -1148,7 +1187,7 @@ export async function fetchOracleTickHistory(rpcUrlOverride?: string): Promise<O
       simulationPoolOracle14: params.simulationPoolOracle14,
       ageSecs,
       spreadBps,
-      status: classifyOracleReportStatus({
+      status: !params.guardPair && !params.guardErr ? "UNAVAILABLE" : classifyOracleReportStatus({
         pA14: pPrim,
         pB14: pSec,
         spreadBps,
@@ -1768,12 +1807,12 @@ export async function fetchTokenBalances7(
   const server = new rpc.Server(rpcUrl ?? cfg.sorobanRpc);
   const addrVal = Address.fromString(accountAddress).toScVal();
   const [xlmRaw, usdcRaw] = await Promise.all([
-    simulateRead(server, cfg.tokens.xlmSac, "balance", [addrVal]).catch(() => 0n),
-    simulateRead(server, cfg.tokens.blendUsdc, "balance", [addrVal]).catch(() => 0n),
+    simulateRead(server, cfg.tokens.xlmSac, "balance", [addrVal]),
+    readBlendUsdcBalance(server, accountAddress),
   ]);
   return {
-    xlm7: BigInt((xlmRaw as bigint | number | string) ?? 0n),
-    usdc7: BigInt((usdcRaw as bigint | number | string) ?? 0n),
+    xlm7: tokenBalance(xlmRaw),
+    usdc7: tokenBalance(usdcRaw),
   };
 }
 
@@ -2123,7 +2162,7 @@ export async function simulateProtectPermissionlessClient(params: {
   if (ruleId === undefined) {
     const rawRule = await simulateRead(server, cfg.kyroos.kyroosProtector, "get_protector_rule", [
       Address.fromString(params.smartAccount).toScVal(),
-    ]).catch(() => null);
+    ]);
     if (typeof rawRule !== "number") {
       return { simulated: false, error: "KyroosPolicy is not yet armed on this Personal Vault" };
     }
@@ -2220,7 +2259,11 @@ export async function simulateProtectPermissionlessClient(params: {
     return { simulated: false, error: errText };
   }
 
-  const retval = sim2.result?.retval ? (scValToNative(sim2.result.retval) as Record<string, unknown>) : undefined;
+  if (!sim2.result?.retval) return { simulated: false, error: "Missing protect result" };
+  const retval = scValToNative(sim2.result.retval) as Record<string, unknown> | null;
+  if (typeof retval?.hf_before_7 !== "bigint" || typeof retval.hf_after_7 !== "bigint") {
+    return { simulated: false, error: "Incomplete protect result" };
+  }
   return {
     simulated: true,
     refused: Boolean(retval?.refused),
