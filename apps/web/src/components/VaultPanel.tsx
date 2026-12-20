@@ -1,19 +1,14 @@
-import { useMemo, useState } from "react";
+import { useState } from "react";
 import { Address } from "@stellar/stellar-sdk";
-import { ArrowDownLeft, ArrowUpRight, Info, ShieldCheck, Vault } from "lucide-react";
+import { Vault } from "lucide-react";
+import { parseFixed7 } from "./amount";
+import { AmountField, More, NextStep, Review, Row, useDesk } from "./Desk";
 import {
-  computeStage1Repay,
   encodeBlendRequests,
   formatFixed7,
   getTestnetConfig,
   type LiveTestnetSnapshot,
 } from "@kyroos/sdk";
-import { Alert, AlertDescription } from "@/components/ui/alert";
-import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
-import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
 import type { TranslationDict } from "@/i18n";
 import {
   depositAssetToVaultWithWallet,
@@ -24,14 +19,6 @@ import {
   type ActiveSession,
 } from "@/wallet";
 import type { TxPreviewSpec } from "./TxPreviewModal";
-
-function parseFixed7(value: string): bigint {
-  const cleaned = value.trim();
-  if (!/^\d+(\.\d+)?$/.test(cleaned)) return 0n;
-  const [whole = "0", frac = ""] = cleaned.split(".");
-  const padded = (frac + "0000000").slice(0, 7);
-  return BigInt(whole) * 10_000_000n + BigInt(padded);
-}
 
 interface Props {
   t: TranslationDict;
@@ -56,10 +43,12 @@ export function VaultPanel({
 }: Props) {
   const cfg = getTestnetConfig();
   const activeSa = getActiveSmartAccountAddress(session);
+  const {words,c} = useDesk();
+  const [asset, setAsset] = useState<"USDC"|"XLM">("USDC");
   const [stableAction, setStableAction] = useState<"deposit" | "withdraw" | "repay">("deposit");
-  const [stableAmount, setStableAmount] = useState("50");
+  const [stableAmount, setStableAmount] = useState("");
   const [xlmAction, setXlmAction] = useState<"deposit" | "withdraw">("deposit");
-  const [xlmAmount, setXlmAmount] = useState("100");
+  const [xlmAmount, setXlmAmount] = useState("");
   const [withdrawDest, setWithdrawDest] = useState(session?.kind === "external" ? session.address : "");
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
@@ -69,27 +58,31 @@ export function VaultPanel({
   const stableBalance7 = balances7?.usdc7 ?? realSnapshot?.walletUsdcBalance7 ?? null;
   const xlmBalance7 = balances7?.xlm7 ?? realSnapshot?.walletXlmBalance7 ?? null;
 
-  const repayCapacity7 = useMemo(() => {
-    if (!realSnapshot || stableBalance7 === null || stableBalance7 <= 0n) return 0n;
-    const pCol = realSnapshot.xlmPrice.pMin14;
-    const pDebt = realSnapshot.usdcPrice.pMax14;
-    if (realSnapshot.debtUsdc7 <= 0n || !pCol || !pDebt || pCol <= 0n || pDebt <= 0n) {
-      return stableBalance7;
-    }
-    return computeStage1Repay(
-      realSnapshot.collateralXlm7,
-      pCol,
-      realSnapshot.xlmReserve.cFactor7,
-      realSnapshot.debtUsdc7,
-      pDebt,
-      realSnapshot.usdcReserve.lFactor7,
-      realSnapshot.policyState?.triggerHf7 ?? 13_000_000n,
-      stableBalance7,
-    );
-  }, [realSnapshot, stableBalance7]);
+  const stable = asset === "USDC";
+  const action = stable ? stableAction : xlmAction;
+  const amount = stable ? stableAmount : xlmAmount;
+  const balance = stable ? stableBalance7 : xlmBalance7;
+  const setAmount = stable ? setStableAmount : setXlmAmount;
+  const units = parseFixed7(amount);
+  const receiving = session?.kind === "smart-account" && action === "deposit";
+  const validDestination = () => {
+    const address = withdrawDest.trim();
+    if (!/^[GC]/.test(address) || address === activeSa) return false;
+    try { Address.fromString(address); return true; } catch { return false; }
+  };
+  const issue = amount && !units ? "Enter a positive amount with up to seven decimal places."
+    : !session ? null
+    : action !== "deposit" && !activeSa ? "Set up your smart account with a deposit first."
+    : action !== "deposit" && balance === null ? c.read
+    : action === "repay" && !realSnapshot?.debtUsdc7 ? "There is no debt to repay."
+    : !units ? "Enter an amount to continue."
+    : action !== "deposit" && balance !== null && units > balance ? "This exceeds your available balance."
+    : action === "repay" && realSnapshot && units > realSnapshot.debtUsdc7 ? "This exceeds your current debt."
+    : action === "withdraw" && !validDestination() ? "Enter a different Stellar wallet or contract address."
+    : null;
 
   const handleStableSubmit = () => {
-    if (!session) return;
+    if (!session || issue) return;
     const amt7 = parseFixed7(stableAmount);
     if (amt7 <= 0n) {
       setErrorMsg("Enter a positive USDC amount.");
@@ -107,16 +100,18 @@ export function VaultPanel({
         contractId: selectedTokenId,
         method: "transfer",
         summaryLines: [
+          ...(!activeSa ? ["Your wallet will first request approval to create a smart account on Testnet."] : []),
           `Moves ${stableAmount} Blend USDC (${selectedTokenId.slice(0, 6)}…) from your wallet into your own Smart Account`,
-          "Zero yield or lockup: funds stay idle for 0%-slippage Stage 1 debt repayment",
+          "This reserve earns no yield. Kavach uses it first when your signed rule allows repayment.",
         ],
         bounds: ["Non-custodial: only your signature or bounded policy can act on these funds"],
-        worstCaseCost: `${stableAmount} USDC + ~0.02 XLM Soroban fee`,
+        worstCaseCost: `${stableAmount} USDC plus network fees`,
         rawArgsJson: JSON.stringify({ from: session.address, to: activeSa ?? "auto", amount_7: amt7.toString() }, null, 2),
         onConfirm: async () => {
           try {
             const res = await depositAssetToVaultWithWallet(session, selectedTokenId, amt7, onProgress);
             onSessionUpdated(res.session);
+            setAmount("");
             onTxSuccess(`Deposited ${stableAmount} Blend USDC to Smart Account`, res.hash);
           } finally {
             onProgress(null);
@@ -143,18 +138,19 @@ export function VaultPanel({
           "Direct owner action: executes immediately from your Smart Account buffer",
         ],
         bounds: ["Direct owner transaction via BlendPool::submit(Repay) from your Smart Account"],
-        worstCaseCost: "~0.02 XLM Soroban network fee",
+        worstCaseCost: "Stellar network fees apply",
         rawArgsJson: JSON.stringify({ account: activeSa, pool: selectedPoolId, repay_7: amt7.toString() }, null, 2),
         estimateFee: () => estimateVaultCallFee(session, selectedPoolId, "submit", [saVal, saVal, saVal, reqs]),
         onConfirm: async () => {
           const res = await submitSessionContractCall(session, selectedPoolId, "submit", [saVal, saVal, saVal, reqs]);
+          setAmount("");
           onTxSuccess(`Repaid ${stableAmount} Blend USDC from vault`, res.hash);
         },
       });
       return;
     }
 
-    const dest = (withdrawDest.trim() || (session.kind === "external" ? session.address : "")).trim();
+    const dest = withdrawDest.trim();
     if (!dest.startsWith("G") && !dest.startsWith("C")) {
       setErrorMsg("Enter a valid destination Stellar address (G... or C...).");
       return;
@@ -163,19 +159,20 @@ export function VaultPanel({
       title: `Withdraw ${stableAmount} Blend USDC from Smart Account`,
       contractId: selectedTokenId,
       method: "transfer",
-      summaryLines: [`Transfers ${stableAmount} Blend USDC from your Smart Account back to ${dest.slice(0, 6)}...`],
+      summaryLines: [`Transfers ${stableAmount} Blend USDC from your Smart Account back to ${dest}`],
       bounds: ["Requires owner Wallet/Passkey authorization; keepers can NEVER withdraw"],
-      worstCaseCost: "~0.02 XLM Soroban network fee",
+      worstCaseCost: "Stellar network fees apply",
       rawArgsJson: JSON.stringify({ from: activeSa, to: dest, amount_7: amt7.toString() }, null, 2),
       onConfirm: async () => {
         const res = await withdrawTokenFromVault(session, selectedTokenId, dest, amt7);
+        setAmount("");
         onTxSuccess(`Withdrew ${stableAmount} Blend USDC`, res.hash);
       },
     });
   };
 
   const handleXlmSubmit = () => {
-    if (!session) return;
+    if (!session || issue) return;
     const amt7 = parseFixed7(xlmAmount);
     if (amt7 <= 0n) {
       setErrorMsg("Enter a positive XLM amount.");
@@ -193,16 +190,18 @@ export function VaultPanel({
         contractId: cfg.tokens.xlmSac,
         method: "transfer",
         summaryLines: [
+          ...(!activeSa ? ["Your wallet will first request approval to create a smart account on Testnet."] : []),
           `Moves ${xlmAmount} XLM into your Smart Account reserve`,
-          "Labeled: reserve (not yet used by Kyroos) during Stage 2 defense",
+          "Idle XLM stays outside Blend and is not used for automatic repayment.",
         ],
         bounds: ["Owner custody only"],
-        worstCaseCost: `${xlmAmount} XLM + ~0.02 XLM Soroban fee`,
+        worstCaseCost: `${xlmAmount} XLM plus network fees`,
         rawArgsJson: JSON.stringify({ from: session.address, to: activeSa ?? "auto", amount_7: amt7.toString() }, null, 2),
         onConfirm: async () => {
           try {
             const res = await depositAssetToVaultWithWallet(session, cfg.tokens.xlmSac, amt7, onProgress);
             onSessionUpdated(res.session);
+            setAmount("");
             onTxSuccess(`Deposited ${xlmAmount} XLM to Smart Account`, res.hash);
           } finally {
             onProgress(null);
@@ -216,7 +215,7 @@ export function VaultPanel({
       setErrorMsg("Activate your Smart Account before withdrawing XLM.");
       return;
     }
-    const dest = (withdrawDest.trim() || (session.kind === "external" ? session.address : "")).trim();
+    const dest = withdrawDest.trim();
     if (!dest.startsWith("G") && !dest.startsWith("C")) {
       setErrorMsg("Enter a valid destination Stellar address (G... or C...).");
       return;
@@ -225,230 +224,73 @@ export function VaultPanel({
       title: `Withdraw ${xlmAmount} XLM from Smart Account`,
       contractId: cfg.tokens.xlmSac,
       method: "transfer",
-      summaryLines: [`Withdraws ${xlmAmount} XLM from your Smart Account to ${dest.slice(0, 6)}...`],
+      summaryLines: [`Withdraws ${xlmAmount} XLM from your Smart Account to ${dest}`],
       bounds: ["Requires owner authorization; zero keeper withdrawal rights"],
-      worstCaseCost: "~0.02 XLM Soroban network fee",
+      worstCaseCost: "Stellar network fees apply",
       rawArgsJson: JSON.stringify({ from: activeSa, to: dest, amount_7: amt7.toString() }, null, 2),
       onConfirm: async () => {
         const res = await withdrawTokenFromVault(session, cfg.tokens.xlmSac, dest, amt7);
+        setAmount("");
         onTxSuccess(`Withdrew ${xlmAmount} XLM`, res.hash);
       },
     });
   };
 
-  return (
-    <div className="space-y-5">
-      <Card className="border-border bg-card">
-        <CardHeader className="pb-4">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div>
-              <CardTitle className="flex items-center gap-2 text-base font-semibold text-foreground">
-                <Vault className="size-4 text-emerald-600 dark:text-emerald-400" />
-                {t.tabVault} — Non-Custodial Smart Account
-              </CardTitle>
-              <CardDescription className="mt-1 text-xs text-muted-foreground">
-                {t.vaultOwnerStatement}
-              </CardDescription>
-            </div>
-            <Badge variant="outline" className="border-border bg-muted/50 text-[11px] text-muted-foreground">
-              No share token · Blend USDC (`{cfg.tokens.blendUsdc.slice(0, 6)}…`)
-            </Badge>
-          </div>
-          <div className="mt-3 flex items-center gap-2 rounded-lg border border-border bg-muted/30 px-3 py-2 text-xs text-muted-foreground">
-            <Info className="size-3.5 shrink-0 text-emerald-600 dark:text-emerald-400" />
-            <span>{t.yieldNotEnabledLine}</span>
-          </div>
-        </CardHeader>
-      </Card>
-
-      {errorMsg && (
-        <Alert variant="destructive">
-          <AlertDescription>{errorMsg}</AlertDescription>
-        </Alert>
-      )}
-
-      <div className="grid gap-5 lg:grid-cols-2">
-        {/* Bucket 1: Real Blend Testnet USDC Buffer */}
-        <Card className="border-border bg-card">
-          <CardHeader className="border-b border-border pb-4">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div>
-                <CardTitle className="text-sm font-semibold text-foreground">{t.emergencyBuffer} (Blend USDC)</CardTitle>
-                <CardDescription className="mt-0.5 text-xs text-muted-foreground">
-                  Idle Blend Testnet USDC held inside your Smart Account for Stage 1 defense
-                </CardDescription>
-              </div>
-              <Badge variant="outline" className="font-mono text-[10px] text-muted-foreground">
-                tokens.blendUsdc
-              </Badge>
-            </div>
-          </CardHeader>
-
-          <CardContent className="space-y-4 pt-5">
-            <div className="grid grid-cols-2 gap-3 tabular-nums">
-              <div className="rounded-lg border border-border bg-muted/30 p-3">
-                <div className="text-[11px] text-muted-foreground">Vault Balance (USDC)</div>
-                <div className="mt-1 text-xl font-semibold text-foreground">
-                  {stableBalance7 !== null ? `$${formatFixed7(stableBalance7, 2)}` : t.unavailable}
-                </div>
-              </div>
-              <div className="rounded-lg border border-border bg-muted/30 p-3">
-                <div className="text-[11px] text-muted-foreground">Stage 1 Repay Capacity</div>
-                <div className="mt-1 text-xl font-semibold text-emerald-600 dark:text-emerald-400">
-                  {stableBalance7 !== null ? `$${formatFixed7(repayCapacity7, 2)}` : t.unavailable}
-                </div>
-                <div className="text-[10px] text-muted-foreground">At current oracle price (0% slippage)</div>
-              </div>
-            </div>
-
-            <div className="grid grid-cols-3 gap-1.5 rounded-lg border border-border bg-muted/40 p-1">
-              <Button
-                type="button"
-                size="xs"
-                variant={stableAction === "deposit" ? "default" : "ghost"}
-                onClick={() => setStableAction("deposit")}
-              >
-                <ArrowDownLeft className="size-3" /> {t.depositLabel}
-              </Button>
-              <Button
-                type="button"
-                size="xs"
-                variant={stableAction === "withdraw" ? "default" : "ghost"}
-                onClick={() => setStableAction("withdraw")}
-              >
-                <ArrowUpRight className="size-3" /> {t.withdrawLabel}
-              </Button>
-              <Button
-                type="button"
-                size="xs"
-                variant={stableAction === "repay" ? "default" : "ghost"}
-                onClick={() => setStableAction("repay")}
-              >
-                <ShieldCheck className="size-3" /> {t.repayFromVault}
-              </Button>
-            </div>
-
-            <div className="space-y-3">
-              <div>
-                <Label className="text-xs text-muted-foreground">Amount (Blend USDC)</Label>
-                <Input
-                  value={stableAmount}
-                  onChange={(e) => setStableAmount(e.target.value)}
-                  className="mt-1 tabular-nums"
-                  placeholder="50"
-                />
-              </div>
-              {stableAction === "withdraw" && (
-                <div>
-                  <Label className="text-xs text-muted-foreground">Destination (G… or C…)</Label>
-                  <Input
-                    value={withdrawDest}
-                    onChange={(e) => setWithdrawDest(e.target.value)}
-                    className="mt-1 font-mono text-xs"
-                    placeholder="G..."
-                  />
-                </div>
-              )}
-              <Button
-                className="w-full bg-emerald-600 text-white hover:bg-emerald-700 dark:bg-emerald-500 dark:text-zinc-950"
-                disabled={!session}
-                onClick={handleStableSubmit}
-              >
-                {stableAction === "deposit"
-                  ? `${t.depositLabel} USDC`
-                  : stableAction === "repay"
-                    ? t.repayFromVault
-                    : `${t.withdrawLabel} USDC`}
-              </Button>
-            </div>
-
-            <div className="rounded-lg border border-border bg-muted/20 p-3 text-[11px] leading-relaxed text-muted-foreground">
-              <strong className="text-foreground">Withdrawals depend on:</strong> owner signature (Wallet popup or
-              Passkey), unencumbered Smart Account balance, and zero active <code className="text-foreground">protect()</code>{" "}
-              execution lock.
-            </div>
-          </CardContent>
-        </Card>
-
-        {/* Bucket 2: XLM Reserve */}
-        <Card className="border-border bg-card">
-          <CardHeader className="border-b border-border pb-4">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div>
-                <CardTitle className="text-sm font-semibold text-foreground">XLM Reserve</CardTitle>
-                <CardDescription className="mt-0.5 text-xs text-muted-foreground">
-                  Idle XLM inside your Smart Account outside Blend pools
-                </CardDescription>
-              </div>
-              <Badge variant="outline" className="border-amber-500/30 bg-amber-500/10 text-[10px] text-amber-600 dark:text-amber-400">
-                {t.xlmReserveUnusedLabel}
-              </Badge>
-            </div>
-          </CardHeader>
-
-          <CardContent className="space-y-4 pt-5">
-            <div className="rounded-lg border border-border bg-muted/30 p-3 tabular-nums">
-              <div className="text-[11px] text-muted-foreground">Idle Smart Account XLM</div>
-              <div className="mt-1 text-xl font-semibold text-foreground">
-                {xlmBalance7 !== null ? `${formatFixed7(xlmBalance7, 2)} XLM` : t.unavailable}
-              </div>
-              <div className="text-[10px] text-muted-foreground">
-                Stage 2 unwinds in-pool Blend collateral; idle Smart Account XLM is not sold or auto-supplied yet.
-              </div>
-            </div>
-
-            <div className="grid grid-cols-2 gap-1.5 rounded-lg border border-border bg-muted/40 p-1">
-              <Button
-                type="button"
-                size="xs"
-                variant={xlmAction === "deposit" ? "default" : "ghost"}
-                onClick={() => setXlmAction("deposit")}
-              >
-                <ArrowDownLeft className="size-3" /> {t.depositLabel} XLM
-              </Button>
-              <Button
-                type="button"
-                size="xs"
-                variant={xlmAction === "withdraw" ? "default" : "ghost"}
-                onClick={() => setXlmAction("withdraw")}
-              >
-                <ArrowUpRight className="size-3" /> {t.withdrawLabel} XLM
-              </Button>
-            </div>
-
-            <div className="space-y-3">
-              <div>
-                <Label className="text-xs text-muted-foreground">Amount (XLM)</Label>
-                <Input
-                  value={xlmAmount}
-                  onChange={(e) => setXlmAmount(e.target.value)}
-                  className="mt-1 tabular-nums"
-                  placeholder="100"
-                />
-              </div>
-              {xlmAction === "withdraw" && (
-                <div>
-                  <Label className="text-xs text-muted-foreground">Destination (G… or C…)</Label>
-                  <Input
-                    value={withdrawDest}
-                    onChange={(e) => setWithdrawDest(e.target.value)}
-                    className="mt-1 font-mono text-xs"
-                    placeholder="G..."
-                  />
-                </div>
-              )}
-              <Button variant="outline" className="w-full" disabled={!session} onClick={handleXlmSubmit}>
-                {xlmAction === "deposit" ? `${t.depositLabel} XLM` : `${t.withdrawLabel} XLM`}
-              </Button>
-            </div>
-
-            <div className="rounded-lg border border-border bg-muted/20 p-3 text-[11px] leading-relaxed text-muted-foreground">
-              <strong className="text-foreground">Withdrawals depend on:</strong> owner authorization, Soroban fee XLM,
-              and normal Smart Account state (keepers have no transfer permission on idle XLM).
-            </div>
-          </CardContent>
-        </Card>
+  const help = action === "withdraw" ? "Transfer funds out of your smart account. Check the full destination before signing."
+    : action === "repay" ? "Pay down your Blend loan now using the USDC in this vault."
+    : stable ? words.depositHint
+    : "Move XLM into your smart account. This does not supply it to Blend.";
+  return <div className="dash-grid">
+    <section className="dash-card">
+      <div className="dash-head">
+        <h2>{stable ? c.saved : "XLM"}</h2>
+        <select className="dash-selector" aria-label="Vault asset" value={asset} onChange={e=>{
+          setAsset(e.target.value === "XLM" ? "XLM":"USDC");
+          setErrorMsg(null);setStableAmount("");setXlmAmount("");setStableAction("deposit");setXlmAction("deposit");
+        }}>
+          <option>USDC</option><option>XLM</option>
+        </select>
       </div>
-    </div>
-  );
+      <div className="dash-tabs" role="group" aria-label={t.tabVault}>
+        {(["deposit","withdraw","repay"] as const).map(item => item === "repay" && !stable ? null :
+          <button key={item} aria-pressed={item === action} onClick={()=>{
+            if (item === action) return;
+            if (stable) setStableAction(item); else if (item !== "repay") setXlmAction(item);
+            setAmount(""); setErrorMsg(null); setWithdrawDest(session?.kind === "external" ? session.address : "");
+          }}>{words[item]}</button>)}
+      </div>
+      {receiving ? <>
+        <p className="dash-note">Send {stable ? "Blend Testnet USDC" : "Testnet XLM"} to this smart account from a Stellar wallet that supports contract addresses.</p>
+        <code>{activeSa}</code>
+        {stable && <p className="dash-note">Check the token contract before sending.<br/>{selectedTokenId}</p>}
+      </> : <>
+        <p className="dash-note">{help}</p>
+        {balance !== null && <Row label="Available in your vault">{formatFixed7(balance,7)} {asset}</Row>}
+        {action === "deposit" && session && !activeSa && <p className="dash-warning">Your first deposit also requests approval to create your smart account.</p>}
+        <AmountField id="vault-amount" value={amount} set={v=>{setAmount(v);setErrorMsg(null);}} symbol={asset}/>
+        {action === "withdraw" && <label className="dash-field">Destination address
+          <input value={withdrawDest} placeholder="G… or C…" autoComplete="off" onChange={e=>setWithdrawDest(e.target.value)}/>
+        </label>}
+        {balance !== null && !!units && !issue && <Row label="Balance after this action">{formatFixed7(action === "deposit" ? balance+units : balance-units,7)} {asset}</Row>}
+        {action === "withdraw" && stable && <p className="dash-warning">Withdrawing USDC leaves less available for automatic repayment.</p>}
+        {errorMsg && <p className="dash-warning">{errorMsg}</p>}
+        <Review label={words[action]+" "+asset} issue={issue} run={stable ? handleStableSubmit : handleXlmSubmit}/>
+      </>}
+    </section>
+    <aside className="dash-card">
+      <div className="dash-head"><h2>{session ? words.balances : words.reserveHelp}</h2><Vault size={22}/></div>
+      {session && <div>
+        <Row label={c.saved}>{stableBalance7 === null ? "—" : formatFixed7(stableBalance7, 2)+" USDC"}</Row>
+        <Row label="Idle XLM">{xlmBalance7 === null ? "—" : formatFixed7(xlmBalance7,2)+" XLM"}</Row>
+        <Row label={c.debt}>{realSnapshot ? formatFixed7(realSnapshot.debtUsdc7,2)+" USDC" : "—"}</Row>
+      </div>}
+      {stable ? <>
+        <p className="dash-note">Kavach uses available USDC first. Adding money alone does not switch on protection. You set and sign the rule in Guard.</p>
+        <p className="dash-note">{t.yieldNotEnabledLine}</p>
+        <p className="dash-warning">{c.risk}</p>
+      </> : <p className="dash-note">XLM {t.xlmReserveUnusedLabel}. Idle XLM is separate from the collateral you supply on Blend.</p>}
+      <NextStep view="vault"/>
+      <More title="Who can move funds?">{t.vaultOwnerStatement} Withdrawals need an owner signature, available funds and no repayment in progress.</More>
+    </aside>
+  </div>;
 }

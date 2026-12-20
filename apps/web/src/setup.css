@@ -1,0 +1,61 @@
+.ky-setup {--ky-blue:light-dark(#3548b4,#b7c5ff);font-family:"DM Sans","Plus Jakarta Sans",sans-serif}
+.ky-setup button {cursor:pointer}
+.ky-setup button:disabled:disabled {cursor:wait;opacity:.6}
+.ky-setup h1 {margin:0 0 26px}
+.ky-setup .ky-stage {position:relative;display:block}
+.ky-stage-copy {width:56%;position:relative}
+.ky-setup .ky-stage-image {position:absolute;inset:0 0 0 35%;z-index:-1;mask-image:linear-gradient(90deg,transparent,black 34%)}
+.ky-setup .ky-stage h2 {font-size:clamp(32px,3.15vw,52px)}
+.ky-setup .ky-stage p {max-width:44ch}
+.ky-setup .ky-progress {margin:32px 0 24px}
+.ky-setup .ky-overview {border-top:1px solid var(--border)}
+@media(max-width:900px) {
+  .ky-setup .ky-stage {display:flex;flex-direction:column-reverse}
+  .ky-setup .ky-stage-image {position:static;mask-image:none}
+  .ky-stage-copy {width:100%}
+}
+@media(max-width:600px) {
+  .ky-setup h1 {font-size:34px;margin:7px 0 18px}
+  .ky-setup .ky-stage h2 {font-size:29px}
+}
+.ky-progress {display:flex;gap:16px;margin:28px 0}
+.ky-progress li {display:flex;flex:1;align-items:center;gap:16px}
+.ky-progress li:last-child {flex:initial}
+.ky-progress li:not(:last-child):after {content:"";height:1px;flex:1;background:var(--border)}
+.ky-progress button,.ky-buttons button,.ky-peek,.ky-price-warning {display:flex;align-items:center;gap:9px}
+.ky-progress button {color:var(--muted-foreground);font-size:14px;font-weight:500}
+.ky-progress button:hover,.ky-progress [aria-current],.ky-progress .is-done,.ky-peek:hover,.ky-overview button:hover {color:var(--ky-blue)}
+.ky-progress button span {display:grid;place-items:center;width:30px;height:30px;font-size:13px;border-radius:50%;background:var(--muted);border:1px solid var(--border)}
+.ky-progress button[aria-current] span {background:var(--ky-blue);color:var(--background)}
+.ky-stage {display:grid;grid-template-columns:1.45fr 1fr;isolation:isolate;overflow:hidden;border:1px solid var(--border);border-radius:20px;background:var(--card)}
+.ky-stage-image {background:url("/kyroos-orbit.webp") center/cover;min-height:100%}
+.ky-stage-copy {padding:clamp(26px,3vw,54px)}
+.ky-index,.ky-overview button>span {font:12px ui-monospace,monospace;color:var(--ky-blue);letter-spacing:.08em}
+.ky-stage h2 {font-size:clamp(25px,2.55vw,44px);letter-spacing:-.05em;font-weight:530;margin:18px 0 12px;line-height:1.12}
+.ky-stage p,.ky-overview p {color:var(--muted-foreground);font-size:15px;line-height:1.55;max-width:49ch}
+.ky-buttons {display:flex;gap:10px;flex-wrap:wrap;margin:26px 0 20px}
+.ky-buttons button {background:var(--foreground);color:var(--background);font-size:14px;font-weight:550;padding:13px 17px;border-radius:28px;justify-content:center}
+.ky-buttons button+button {background:transparent;color:var(--foreground);box-shadow:inset 0 0 0 1px var(--input)}
+.ky-buttons button:hover {background:var(--ky-blue);color:var(--background)}
+.ky-peek,.ky-price-warning {font-size:14px;color:var(--muted-foreground)}
+.ky-balances {display:flex;gap:22px;flex-wrap:wrap;margin:20px 0;font-size:14px}
+.ky-balances dt {font-size:13px;color:var(--muted-foreground)}
+.ky-balances dd {font-size:18px;letter-spacing:-.03em}
+.ky-price-warning,.ky-stage .ky-warning {margin-top:15px;color:light-dark(#8c4a01,#f3bf81);font-size:14px}
+.ky-overview {margin-top:24px}
+.ky-overview button {display:flex;align-items:baseline;width:100%;border-bottom:1px solid var(--border);padding:17px 3px;text-align:left;gap:22px}
+.ky-overview strong {font-size:16px;font-weight:550}
+.ky-overview p {font-size:14px;max-width:none;margin-top:4px}
+.ky-overview svg {margin-left:auto;flex-shrink:0;align-self:center}
+@media(max-width:900px) {
+  .ky-stage {grid-template-columns:1fr}
+  .ky-stage-image {grid-row:1;height:clamp(130px,23vw,220px);background-position:50% 45%}
+}
+@media(max-width:640px) {
+  .ky-progress {gap:0;justify-content:space-between;margin:21px 0}
+  .ky-progress li,.ky-progress li:last-child {display:block;flex:1}
+  .ky-progress button {width:100%;font-size:12px;flex-direction:column;gap:6px}
+  .ky-buttons button {width:100%}
+  .ky-stage-copy {padding:24px 19px}
+  .ky-overview button {gap:12px}
+}

@@ -1,5 +1,5 @@
-import { lazy, Suspense, useCallback, useEffect, useState } from "react";
-import { ExternalLink, Landmark, Radio, Shield, Vault, Wallet } from "lucide-react";
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
+import { ExternalLink, Fingerprint, Wallet } from "lucide-react";
 import { toast } from "sonner";
 import {
   fetchLiveTestnetSnapshot,
@@ -11,13 +11,19 @@ import {
   type OracleHistorySnapshot,
 } from "@kyroos/sdk";
 import { Alert, AlertDescription } from "@/components/ui/alert";
-import { SidebarInset, SidebarProvider } from "@/components/ui/sidebar";
+import { Desk, PageTitle } from "./components/Desk";
+import { setupState } from "./components/setupState";
+import "./dashboard.css";
 import { TRANSLATIONS, type Locale } from "./i18n";
-import { AppSidebar, type NavView } from "./components/AppSidebar";
+import { SetupGuide } from "./components/SetupGuide";
+import { journeyCopy } from "./components/journeyCopy";
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "./components/ui/dialog";
+import { Button } from "./components/ui/button";
+import "./setup.css";
+import { type NavView } from "./components/AppSidebar";
 import { TopBar } from "./components/TopBar";
 import { TxPreviewModal, type TxPreviewSpec } from "./components/TxPreviewModal";
 
-const LandingPage = lazy(() => import("./components/LandingPage").then((m) => ({ default: m.LandingPage })));
 const OraclePanel = lazy(() => import("./components/OraclePanel").then((m) => ({ default: m.OraclePanel })));
 const PortfolioPanel = lazy(() => import("./components/PortfolioPanel").then((m) => ({ default: m.PortfolioPanel })));
 const VaultPanel = lazy(() => import("./components/VaultPanel").then((m) => ({ default: m.VaultPanel })));
@@ -43,26 +49,16 @@ import {
 
 const KEEPER_URL = (import.meta.env.VITE_KEEPER_URL as string | undefined) ?? "http://127.0.0.1:8787";
 
-function loadInitialTheme(): "dark" | "light" {
-  if (typeof window === "undefined") return "dark";
-  return localStorage.getItem("kyroos.theme") === "light" ? "light" : "dark";
+interface WorkspaceProps {
+  locale: Locale;
+  setLocale: (v: Locale) => void;
+  theme: "light" | "dark";
+  toggleTheme: () => void;
+  view: NavView;
+  launchApp: (v: NavView) => void;
 }
 
-function readRouteAppMode(): { inApp: boolean; initialView?: NavView } {
-  if (typeof window === "undefined") return { inApp: false };
-  const path = window.location.pathname;
-  const viewParam = new URLSearchParams(window.location.search).get("view") as NavView | null;
-  const validViews: NavView[] = ["oracle", "portfolio", "vault", "guard", "lend", "diagnostics"];
-  const safeView = viewParam && validViews.includes(viewParam) ? viewParam : undefined;
-  return { inApp: path.startsWith("/app"), initialView: safeView };
-}
-
-export function App() {
-  const initialRoute = readRouteAppMode();
-  const [locale, setLocale] = useState<Locale>("en");
-  const [theme, setTheme] = useState<"dark" | "light">(() => loadInitialTheme());
-  const [inApp, setInApp] = useState<boolean>(initialRoute.inApp);
-  const [view, setView] = useState<NavView>(initialRoute.initialView ?? "oracle");
+export function App({locale, setLocale, theme, toggleTheme, view, launchApp}: WorkspaceProps) {
   const [session, setSession] = useState<ActiveSession>(() => loadSavedSession());
   const [realSnapshot, setRealSnapshot] = useState<LiveTestnetSnapshot | null>(null);
   const [simulationSnapshot, setSimulationSnapshot] = useState<LiveTestnetSnapshot | null>(null);
@@ -71,24 +67,18 @@ export function App() {
   const [balancesAll7, setBalancesAll7] = useState<{ xlm7: bigint; usdc7: bigint; kusdc7: bigint } | null>(null);
   const [recentEvents, setRecentEvents] = useState<OnChainKyroosEvent[]>([]);
   const [keeperOnline, setKeeperOnline] = useState(false);
+  const [keeperMode, setKeeperMode] = useState("Unknown");
   const [keeperRoundMs, setKeeperRoundMs] = useState(0);
-  const [secsAgo, setSecsAgo] = useState(0);
   const [busyMsg, setBusyMsg] = useState<string | null>(null);
   const [txPreview, setTxPreview] = useState<TxPreviewSpec | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
 
+  const [chooser, setChooser] = useState(false);
+  const [confirmPasskey, setConfirmPasskey] = useState(false);
+  const copy = journeyCopy[locale];
   const t = TRANSLATIONS[locale]!;
   const activePositionAddr = getActivePositionAddress(session);
   const activeSa = getActiveSmartAccountAddress(session);
-
-  useEffect(() => {
-    const root = document.documentElement;
-    root.classList.remove("dark", "light");
-    root.classList.add(theme);
-    localStorage.setItem("kyroos.theme", theme);
-  }, [theme]);
-
-  const toggleTheme = () => setTheme((prev) => (prev === "dark" ? "light" : "dark"));
 
   const notifySuccess = (text: string, txHash?: string) => {
     toast.success(text, {
@@ -101,7 +91,10 @@ export function App() {
     });
   };
 
+  // A slow poll must not restore an older account or a superseded guard result.
+  const requests = useRef({ sent: 0, applied: 0 });
   const refreshLive = useCallback(async () => {
+    const request = ++requests.current.sent;
     try {
       const [realSnap, simSnap, hist, evs, bals] = await Promise.all([
         fetchLiveTestnetSnapshot(activePositionAddr, undefined, { simulationMode: false }).catch(() => null),
@@ -112,21 +105,33 @@ export function App() {
           ? fetchTokenBalancesAll7((activeSa ?? activePositionAddr)!).catch(() => null)
           : Promise.resolve(null),
       ]);
-      if (realSnap) setRealSnapshot(realSnap);
-      if (simSnap) setSimulationSnapshot(simSnap);
-      if (hist) setOracleHistory(hist);
+      if (request <= requests.current.applied) return;
+      requests.current.applied = request;
+      setRealSnapshot(realSnap);
+      setSimulationSnapshot(simSnap);
+      setOracleHistory(hist);
       setOracleLoading(false);
       setRecentEvents(evs);
-      if (bals) setBalancesAll7(bals);
-      setSecsAgo(0);
+      setBalancesAll7(bals);
     } catch {
+      if (request <= requests.current.applied) return;
+      requests.current.applied = request;
+      setRealSnapshot(null);
+      setSimulationSnapshot(null);
+      setOracleHistory(null);
+      setBalancesAll7(null);
+      setRecentEvents([]);
       setOracleLoading(false);
     }
 
     try {
       const r = await fetch(`${KEEPER_URL}/api/status`);
       if (r.ok) {
-        const data = (await r.json()) as { lastRoundMs?: number };
+        const data = (await r.json()) as { lastRoundMs?: number; mode?: string; executionEnabled?: boolean; simulationMode?: boolean };
+        if (request < requests.current.applied) return;
+        setKeeperMode(data.simulationMode ? "Simulation pool" :
+          data.mode === "LIVE" && data.executionEnabled ? "Testnet execution enabled" :
+          data.mode === "DRY_RUN" ? "Dry run, no submissions" : "Execution status unknown");
         setKeeperOnline(true);
         setKeeperRoundMs(data.lastRoundMs ?? 0);
       } else {
@@ -138,40 +143,25 @@ export function App() {
   }, [activePositionAddr, activeSa]);
 
   useEffect(() => {
-    const onPopState = () => {
-      const next = readRouteAppMode();
-      setInApp(next.inApp);
-      if (next.initialView) setView(next.initialView);
-    };
-    window.addEventListener("popstate", onPopState);
-    return () => window.removeEventListener("popstate", onPopState);
-  }, []);
-
-  useEffect(() => {
+    setRealSnapshot(null);
+    setSimulationSnapshot(null);
+    setBalancesAll7(null);
+    setRecentEvents([]);
     void refreshLive();
     const poll = setInterval(() => void refreshLive(), 5000);
-    const tick = setInterval(() => setSecsAgo((s) => s + 1), 1000);
     return () => {
+      requests.current.applied = requests.current.sent;
       clearInterval(poll);
-      clearInterval(tick);
     };
   }, [refreshLive]);
 
-  const launchApp = (targetView: NavView = "oracle") => {
-    setView(targetView);
-    setInApp(true);
-    if (typeof window !== "undefined") {
-      window.history.pushState(null, "", `/app?view=${targetView}`);
-    }
-  };
-
   const handleCreatePasskeyVault = async () => {
-    setBusyMsg("Creating Biometric Passkey & Deploying Smart Account v0.8.0...");
+    setConfirmPasskey(false);
+    setBusyMsg("Creating a passkey account on Stellar Testnet…");
     try {
       const res = await createAndFundPasskeyAccount("Kyroos Shield");
       setSession(res.session);
       notifySuccess("Passkey Smart Account deployed & funded on Testnet!", res.fundTxHash);
-      await refreshLive();
     } catch (err) {
       toast.error(err instanceof Error ? err.message : String(err));
     } finally {
@@ -184,7 +174,6 @@ export function App() {
       const ext = await connectExternalStellarWallet();
       setSession(ext);
       notifySuccess(`Connected Stellar Wallet ${ext.address.slice(0, 6)}...${ext.address.slice(-4)}`);
-      await refreshLive();
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       if (!msg.toLowerCase().includes("closed") && !msg.toLowerCase().includes("cancel")) {
@@ -211,6 +200,8 @@ export function App() {
     await disconnectWallet();
     setSession(null);
     setBalancesAll7(null);
+    setTxPreview(null);
+    launchApp("setup");
     toast.info("Disconnected session");
   };
 
@@ -220,65 +211,16 @@ export function App() {
     setTimeout(() => setCopiedId(null), 1500);
   };
 
-  const mobileTabs: Array<{ id: NavView; label: string; icon: typeof Radio }> = [
-    { id: "oracle", label: t.tabOracle, icon: Radio },
-    { id: "portfolio", label: t.tabPortfolio, icon: Wallet },
-    { id: "vault", label: t.tabVault, icon: Vault },
-    { id: "guard", label: t.tabGuard, icon: Shield },
-    { id: "lend", label: t.tabLend, icon: Landmark },
-  ];
-
-  if (!inApp) {
-    return (
-      <Suspense fallback={<div className="min-h-screen bg-background p-8 text-xs text-muted-foreground">Loading...</div>}>
-        <LandingPage
-          t={t}
-          locale={locale}
-          onLocaleChange={setLocale}
-          theme={theme}
-          onToggleTheme={toggleTheme}
-          snapshot={realSnapshot}
-          keeperOnline={keeperOnline}
-          onLaunchApp={launchApp}
-        />
-      </Suspense>
-    );
-  }
-
+  const state = setupState(!!session, activeSa, realSnapshot);
+  const desk = { locale, t, go: launchApp, connected: !!session, connect: () => setChooser(true), state };
   return (
-    <SidebarProvider>
-      <AppSidebar
-        view={view}
-        onSelectView={setView}
-        t={t}
-        session={session}
-        keeperOnline={keeperOnline}
-        busyMsg={busyMsg}
-        onFriendbotTopup={() => void handleFriendbotTopup()}
-        onDisconnect={() => void handleDisconnect()}
-      />
-
-      <SidebarInset className="min-h-screen min-w-0 overflow-x-hidden bg-background">
-        <TopBar
-          t={t}
-          locale={locale}
-          onLocaleChange={setLocale}
-          theme={theme}
-          onToggleTheme={toggleTheme}
-          session={session}
-          snapshot={realSnapshot}
-          keeperOnline={keeperOnline}
-          keeperRoundMs={keeperRoundMs}
-          secsAgo={secsAgo}
-          busyMsg={busyMsg}
-          copiedId={copiedId}
-          onCopy={copyAddr}
-          onConnectWallet={() => void handleConnectWallet()}
-          onCreatePasskeyVault={() => void handleCreatePasskeyVault()}
-          onOpenDiagnostics={() => setView("diagnostics")}
-        />
-
-        <main className="mx-auto flex w-full max-w-6xl flex-1 flex-col gap-6 p-4 pb-24 sm:p-6 lg:p-8 lg:pb-10">
+    <Desk.Provider value={desk}>
+      <div className="dash" lang={locale}>
+        <TopBar view={view} onLocaleChange={setLocale} theme={theme} onToggleTheme={toggleTheme}
+          session={session} busyMsg={busyMsg} copiedId={copiedId} onCopy={copyAddr}
+          onFriendbotTopup={() => void handleFriendbotTopup()} onDisconnect={() => void handleDisconnect()}/>
+        <main className="dash-main">
+          {view !== "setup" && <PageTitle view={view}/>}
           {busyMsg && (
             <Alert className="border-emerald-500/30 bg-emerald-500/10">
               <AlertDescription className="flex items-center justify-between text-xs text-emerald-700 dark:text-emerald-300">
@@ -286,6 +228,13 @@ export function App() {
                 <ExternalLink className="size-3.5 opacity-60" />
               </AlertDescription>
             </Alert>
+          )}
+
+          {view === "setup" && (
+            <SetupGuide locale={locale} connected={!!session} account={activeSa}
+              snapshot={realSnapshot} busy={!!busyMsg} navigate={launchApp}
+              connect={() => void handleConnectWallet()} passkey={() => setConfirmPasskey(true)}
+              refresh={() => void refreshLive()} />
           )}
 
           <Suspense
@@ -305,6 +254,7 @@ export function App() {
                 session={session}
                 realSnapshot={realSnapshot}
                 recentEvents={recentEvents}
+                keeperStatus={keeperOnline ? keeperMode : "Offline"}
               />
             )}
 
@@ -312,8 +262,8 @@ export function App() {
               <VaultPanel
                 t={t}
                 session={session}
-                balances7={balancesAll7}
-                realSnapshot={realSnapshot}
+                balances7={activeSa && realSnapshot?.accountAddress === activeSa ? balancesAll7 : null}
+                realSnapshot={activeSa && realSnapshot?.accountAddress === activeSa ? realSnapshot : null}
                 onSessionUpdated={setSession}
                 onProgress={setBusyMsg}
                 onRequestPreview={setTxPreview}
@@ -334,6 +284,7 @@ export function App() {
                 kusdcBalance7={balancesAll7?.kusdc7 ?? null}
                 recentEvents={recentEvents}
                 keeperOnline={keeperOnline}
+                keeperMode={keeperMode}
                 keeperRoundMs={keeperRoundMs}
                 onSessionUpdated={setSession}
                 onProgress={setBusyMsg}
@@ -372,35 +323,36 @@ export function App() {
             )}
           </Suspense>
 
-          <footer className="rounded-lg border border-border bg-card px-4 py-3 text-[11px] leading-relaxed text-muted-foreground">
-            {t.disclaimer}
+          <footer className="dash-foot">
+            <p>{t.disclaimer}</p>
+            <button className="dash-link" onClick={()=>launchApp("diagnostics")}>
+              {t.tabDiagnostics}<ExternalLink size={14}/>
+            </button>
           </footer>
         </main>
 
-        {/* Mobile 5-Section Navigation */}
-        <nav
-          aria-label="Mobile Navigation"
-          className="fixed inset-x-0 bottom-0 z-40 grid grid-cols-5 border-t border-border bg-card px-1 py-1.5 md:hidden"
-        >
-          {mobileTabs.map((item) => {
-            const Icon = item.icon;
-            const active = view === item.id;
-            return (
-              <button
-                key={item.id}
-                type="button"
-                onClick={() => setView(item.id)}
-                className={`flex flex-col items-center justify-center gap-0.5 py-1 text-[10px] font-medium ${
-                  active ? "text-emerald-600 dark:text-emerald-400" : "text-muted-foreground"
-                }`}
-              >
-                <Icon className="size-4" />
-                <span className="truncate">{item.label}</span>
-              </button>
-            );
-          })}
-        </nav>
-
+        <Dialog open={chooser} onOpenChange={setChooser}>
+          <DialogContent className="dash-dialog">
+            <DialogHeader><DialogTitle>{copy.guide[0]![0]}</DialogTitle>
+              <DialogDescription>{copy.guide[0]![1]}</DialogDescription></DialogHeader>
+            <button className="dash-pill" disabled={!!busyMsg} onClick={() => {setChooser(false); void handleConnectWallet();}}>
+              <Wallet size={17}/>{copy.connect}
+            </button>
+            <button className="dash-pill" disabled={!!busyMsg} onClick={() => {setChooser(false); setConfirmPasskey(true);}}>
+              <Fingerprint size={17}/>{copy.passkey}
+            </button>
+          </DialogContent>
+        </Dialog>
+        <Dialog open={confirmPasskey} onOpenChange={setConfirmPasskey}>
+          <DialogContent className="dash-dialog">
+            <DialogHeader><DialogTitle>{copy.passkey}</DialogTitle>
+              <DialogDescription>{copy.confirm}</DialogDescription></DialogHeader>
+            <DialogFooter>
+              <Button variant="outline" onClick={() => setConfirmPasskey(false)}>{copy.cancel}</Button>
+              <Button disabled={!!session || !!busyMsg} onClick={() => void handleCreatePasskeyVault()}>{copy.passkey}</Button>
+            </DialogFooter>
+          </DialogContent>
+        </Dialog>
         <TxPreviewModal
           preview={txPreview}
           onClose={() => {
@@ -409,7 +361,7 @@ export function App() {
           }}
           onAfterStep={() => void refreshLive()}
         />
-      </SidebarInset>
-    </SidebarProvider>
+      </div>
+    </Desk.Provider>
   );
 }

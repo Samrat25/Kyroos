@@ -1,11 +1,17 @@
-import { ArrowRight, KeyRound, Layers, Lock, Moon, Radio, ShieldCheck, Sun } from "lucide-react";
-import type { LiveTestnetSnapshot } from "@kyroos/sdk";
-import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { useEffect, useRef, useState } from "react";
+import { ArrowRight, ArrowUp, ArrowUpRight, ChevronDown, Globe2, LockKeyhole, Menu, Moon, Plus, Radio, Sun, Vault, X } from "lucide-react";
 import type { Locale, TranslationDict } from "@/i18n";
 import type { NavView } from "./AppSidebar";
+import { journeyCopy } from "./journeyCopy";
+import "./landing.css";
+
+const docs = ["https://docs.blend.capital/users/lending-borrowing/borrowing", "https://developers.stellar.org/docs"];
+const links = {
+  en: ["Home", "About us", "Contact", "Launch App", "Get in touch", "Questions about Kyroos? Email the team. Never send a secret key or a recovery phrase."],
+  bn: ["হোম","আমাদের সম্পর্কে","যোগাযোগ","অ্যাপ খুলুন","যোগাযোগ করুন","আমাদের ইমেল করুন। গোপন কী বা রিকভারি ফ্রেজ পাঠাবেন না।"],
+  hi: ["होम","हमारे बारे में","संपर्क","ऐप खोलें","संपर्क करें","हमें ईमेल करें। निजी कुंजी या रिकवरी वाक्यांश कभी न भेजें।"],
+};
+const icons = [LockKeyhole, Radio, Vault];
 
 interface Props {
   t: TranslationDict;
@@ -13,159 +19,140 @@ interface Props {
   onLocaleChange: (loc: Locale) => void;
   theme: "dark" | "light";
   onToggleTheme: () => void;
-  snapshot: LiveTestnetSnapshot | null;
-  keeperOnline: boolean;
-  onLaunchApp: (initialView?: NavView) => void;
+  onLaunchApp: (view?: NavView) => void;
 }
 
-export function LandingPage({
-  t,
-  locale,
-  onLocaleChange,
-  theme,
-  onToggleTheme,
-  snapshot,
-  keeperOnline,
-  onLaunchApp,
-}: Props) {
-  const xlmUsd = snapshot?.xlmPrice.pMin14 ? Number(snapshot.xlmPrice.pMin14) / 1e14 : null;
+function Spark({ className }: { className: string }) {
+  return <svg className={className} viewBox="0 0 64 64" aria-hidden="true">
+    <path fill="currentColor" d="M32 0C36 18 46 28 64 32C46 36 36 46 32 64C28 46 18 36 0 32C18 28 28 18 32 0Z" />
+  </svg>;
+}
 
+export function LandingPage({ t, locale, onLocaleChange, theme, onToggleTheme, onLaunchApp }: Props) {
+  const copy = journeyCopy[locale];
+  const [menu, setMenu] = useState(false);
+  const [resources, setResources] = useState(false);
+  const [step, setStep] = useState(0);
+  const header = useRef<HTMLElement>(null);
+  const docsButton = useRef<HTMLButtonElement>(null);
+  const hamburger = useRef<HTMLButtonElement>(null);
+
+  const close = () => { setMenu(false); setResources(false); };
+  useEffect(() => {
+    if (!resources && !menu) return;
+    const outside = (e: Event) => { if (!header.current?.contains(e.target as Node)) close(); };
+    const escape = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      if (resources) { setResources(false); docsButton.current?.focus(); }
+      else { close(); hamburger.current?.focus(); }
+    };
+    document.addEventListener("pointerdown", outside);
+    document.addEventListener("focusin", outside);
+    document.addEventListener("keydown", escape);
+    return () => {
+      document.removeEventListener("pointerdown", outside);
+      document.removeEventListener("focusin", outside);
+      document.removeEventListener("keydown", escape);
+    };
+  }, [resources, menu]);
+
+  const launch = () => onLaunchApp("overview");
+  const nav = links[locale];
   return (
-    <div className="min-h-screen bg-background text-foreground">
-      <header className="sticky top-0 z-30 border-b border-border bg-background/95 backdrop-blur">
-        <div className="mx-auto flex max-w-6xl items-center justify-between gap-3 px-4 py-3 sm:px-6">
-          <div className="flex items-center gap-2.5">
-            <div className="flex size-8 items-center justify-center rounded-md border border-border bg-card text-emerald-600 dark:text-emerald-400">
-              <ShieldCheck className="size-4" />
-            </div>
-            <div>
-              <div className="text-sm font-semibold tracking-tight text-foreground">{t.brand}</div>
-              <div className="text-[11px] text-muted-foreground">Liquidation Protection Layer · Stellar</div>
+    <div className="ky-home" id="top" lang={locale}>
+      <header className="ky-header" ref={header}>
+        <a className="ky-brand" href="#top" onClick={close} aria-label={copy.home}>
+          <img src="/kyroos.svg" width="32" height="32" alt="" />Kyroos
+        </a>
+        <nav id="ky-nav" aria-label={copy.menu} className={menu ? "ky-nav is-open" : "ky-nav"}>
+          {["top","about","contact"].map((id,i)=><a key={id} href={"#"+id} onClick={close}>{nav[i]}</a>)}
+          <div className="ky-resources">
+            <button type="button" ref={docsButton} onClick={() => setResources(!resources)} aria-expanded={resources} aria-controls="ky-docs">
+              {copy.nav[3]}<ChevronDown size={15} />
+            </button>
+            <div hidden={!resources} id="ky-docs">
+              {docs.map((url, i) => <a key={url} href={url} target="_blank" rel="noreferrer" onClick={close}>
+                {copy.resources[i]}<ArrowUpRight size={16} />
+              </a>)}
             </div>
           </div>
-
-          <div className="flex items-center gap-2">
-            <Badge variant="outline" className="hidden border-border bg-card text-[11px] text-muted-foreground sm:inline-flex tabular-nums">
-              <span className={`mr-1.5 size-1.5 rounded-full ${keeperOnline ? "bg-emerald-500" : "bg-amber-500"}`} />
-              {t.testnetBadge} {xlmUsd !== null ? `· XLM $${xlmUsd.toFixed(4)}` : ""}
-            </Badge>
-
-            <Button size="icon" variant="outline" className="size-8" onClick={onToggleTheme} aria-label="Toggle theme">
-              {theme === "dark" ? <Sun className="size-3.5" /> : <Moon className="size-3.5" />}
-            </Button>
-
-            <Select value={locale} onValueChange={(v) => onLocaleChange(v as Locale)}>
-              <SelectTrigger aria-label="Language" className="h-8 w-[96px] bg-card text-xs">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="en">English</SelectItem>
-                <SelectItem value="bn">বাংলা</SelectItem>
-                <SelectItem value="hi">हिन्दी</SelectItem>
-              </SelectContent>
-            </Select>
-
-            <Button
-              size="sm"
-              className="bg-emerald-600 text-white hover:bg-emerald-700 dark:bg-emerald-500 dark:text-zinc-950"
-              onClick={() => onLaunchApp("oracle")}
-            >
-              {t.launchAppLabel} <ArrowRight className="size-3.5" />
-            </Button>
+          <div className="ky-mobile-tools">
+            <button onClick={onToggleTheme}>{theme === "dark" ? <Sun size={16}/> : <Moon size={16}/>}{theme === "dark" ? t.themeLight : t.themeDark}</button>
+            <select aria-label={copy.lang} value={locale} onChange={e => onLocaleChange(e.target.value as Locale)}>
+              <option value="en">English</option><option value="hi">हिन्दी</option><option value="bn">বাংলা</option>
+            </select>
           </div>
+        </nav>
+        <div className="ky-actions">
+          <span className="ky-net"><i />Testnet</span>
+          <button className="ky-pill ky-start" onClick={launch}>{nav[3]}<ArrowUpRight size={17}/></button>
+          <button ref={hamburger} aria-label={copy.menu} aria-expanded={menu} aria-controls="ky-nav" className="ky-menu" onClick={() => menu ? close() : setMenu(true)}>
+            {menu ? <X/> : <Menu/>}
+          </button>
         </div>
       </header>
-
-      <main className="mx-auto max-w-6xl space-y-8 px-4 py-12 sm:px-6">
-        <section className="rounded-xl border border-border bg-card p-6 sm:p-10">
-          <div className="max-w-2xl space-y-4">
-            <div className="flex flex-wrap items-center gap-2">
-              <Badge variant="outline" className="border-emerald-500/30 bg-emerald-500/10 text-emerald-600 dark:text-emerald-400">
-                OpenZeppelin Smart Accounts v0.8.0
-              </Badge>
-              <Badge variant="outline" className="text-muted-foreground">
-                Protection Layer · Not a Lender
-              </Badge>
-            </div>
-
-            <h1 className="text-3xl font-bold tracking-tight text-foreground sm:text-4xl sm:leading-tight">
-              Automated Liquidation Defense Without Giving Up Custody
-            </h1>
-
-            <p className="text-sm leading-relaxed text-muted-foreground sm:text-base">
-              {t.subtitle}. Keep collateral and stable reserves inside your own Soroban Smart Account while bounded,
-              permissionless keepers stabilize your Health Factor within dual-oracle guardrails.
-            </p>
-
-            <div className="flex flex-wrap items-center gap-3 pt-2">
-              <Button
-                size="lg"
-                className="bg-emerald-600 text-white hover:bg-emerald-700 dark:bg-emerald-500 dark:text-zinc-950"
-                onClick={() => onLaunchApp("oracle")}
-              >
-                {t.launchAppLabel} <ArrowRight className="size-4" />
-              </Button>
-              <Button size="lg" variant="outline" onClick={() => onLaunchApp("guard")}>
-                Open Guard &amp; Crash Lab
-              </Button>
-              <Button size="lg" variant="ghost" onClick={() => onLaunchApp("portfolio")}>
-                {t.tabPortfolio}
-              </Button>
+      <main>
+        <section className="ky-hero" aria-labelledby="ky-title">
+          <div className="ky-art">
+            <img src="/kyroos-orbit.webp" alt="" width="2172" height="724" fetchPriority="high" />
+            <span className="ky-ticks" aria-hidden="true" />
+          </div>
+          <div className="ky-caption">
+            <h1 id="ky-title">{copy.hero[0]}<br/><span>{copy.hero[1]}</span></h1>
+            <div className="ky-orbit-link">
+              <Spark className="ky-star-a"/><Spark className="ky-star-b"/>
+              <button className="ky-pill" onClick={launch}>{nav[3]}<ArrowRight size={21} /></button>
             </div>
           </div>
         </section>
-
-        <section className="grid gap-4 md:grid-cols-3">
-          <Card className="border-border bg-card">
-            <CardHeader>
-              <KeyRound className="mb-1 size-5 text-emerald-600 dark:text-emerald-400" />
-              <CardTitle className="text-sm text-foreground">Zero-Custody Bounds</CardTitle>
-              <CardDescription className="text-xs text-muted-foreground">
-                Assets stay inside your Personal Smart Account (v0.8.0). KyroosPolicy locks destinations, swap bounds,
-                and short-window deadlines per call.
-              </CardDescription>
-            </CardHeader>
-          </Card>
-
-          <Card className="border-border bg-card">
-            <CardHeader>
-              <Layers className="mb-1 size-5 text-emerald-600 dark:text-emerald-400" />
-              <CardTitle className="text-sm text-foreground">Stage 1 Reserve-First + Mode B</CardTitle>
-              <CardDescription className="text-xs text-muted-foreground">
-                Repays debt from idle stablecoins first at 0% DEX slippage, then unwinds Blend collateral iteratively via
-                SoroswapRouterDirect if needed.
-              </CardDescription>
-            </CardHeader>
-          </Card>
-
-          <Card className="border-border bg-card">
-            <CardHeader>
-              <Radio className="mb-1 size-5 text-emerald-600 dark:text-emerald-400" />
-              <CardTitle className="text-sm text-foreground">Fail-Closed Dual Oracles</CardTitle>
-              <CardDescription className="text-xs text-muted-foreground">
-                Cross-checks Reflector SEP-40 TWAP against RedStone SEP-40. Halts automation on stale feeds or
-                cross-feed divergence.
-              </CardDescription>
-            </CardHeader>
-          </Card>
+        <section className="ky-section ky-tour" id="about">
+          <div>
+            <p className="ky-caption-label">{nav[1]}</p>
+            <h2>{copy.intro}</h2>
+            <p className="ky-body">{copy.detail}</p>
+            <button className="ky-text-link" onClick={launch}>{copy.setup} <ArrowRight size={18}/></button>
+          </div>
+          <div className="ky-steps">
+            {copy.guide.map(([title, body], i) => (
+              <div key={i} className={step === i ? "ky-step current" : "ky-step"}>
+                <button aria-expanded={step === i} aria-controls={"detail-" + i} onClick={() => setStep(step === i ? -1 : i)}>
+                  <span>0{i+1}</span>{title}<Plus size={21}/>
+                </button>
+                <p hidden={step !== i} id={"detail-" + i}>{body}</p>
+              </div>
+            ))}
+          </div>
         </section>
-
-        <Card className="border-border bg-card">
-          <CardContent className="flex flex-wrap items-center justify-between gap-4 px-5 py-4 text-xs text-muted-foreground">
-            <div className="flex items-start gap-2.5">
-              <Lock className="mt-0.5 size-4 shrink-0 text-emerald-600 dark:text-emerald-400" />
-              <span>
-                <strong className="text-foreground">Testnet Scope:</strong> Runs against both the shared Blend Testnet
-                pool (skewed external oracle) and Kyroos&apos;s Testnet simulation pool (controlled prices). Mainnet
-                execution stays disabled (<code className="text-foreground">KEEPER_EXECUTE=false</code>).
-              </span>
-            </div>
-            <Button size="sm" variant="outline" onClick={() => onLaunchApp("lend")}>
-              Open {t.tabLend} <ArrowRight className="size-3.5" />
-            </Button>
-          </CardContent>
-        </Card>
+        <section className="ky-section" id="protection">
+          <p className="ky-caption-label">{copy.nav[1]}</p>
+          <h2>{copy.protection}</h2>
+          <div className="ky-rules">
+            {icons.map((Icon,i) => <article key={i}>
+              <Icon strokeWidth={1.4} size={30}/><h3>{copy.rules[i]![0]}</h3><p>{copy.rules[i]![1]}</p>
+            </article>)}
+          </div>
+        </section>
+        <section className="ky-section ky-tour" id="faq">
+          <h2>{copy.nav[2]}</h2>
+          <div>{copy.faq.map(([q,a], i) => <details key={i}><summary>{q}<Plus size={20}/></summary><p>{a}</p></details>)}</div>
+        </section>
+        <section className="ky-section ky-tour" id="contact">
+          <h2>{nav[4]}</h2>
+          <div><p className="ky-body">{nav[5]}</p>
+            <a href="mailto:samratnatta993@gmail.com" className="ky-text-link">samratnatta993@gmail.com <ArrowUpRight size={17}/></a>
+          </div>
+        </section>
       </main>
+      <footer className="ky-footer">
+        <span>Kyroos Finance · Stellar Testnet</span>
+        <div>
+          <label><Globe2 size={16}/><select value={locale} aria-label={copy.lang} onChange={e => onLocaleChange(e.target.value as Locale)}>
+            <option value="en">English</option><option value="bn">বাংলা</option><option value="hi">हिन्दी</option>
+          </select></label>
+          <button onClick={onToggleTheme} aria-label={theme === "dark" ? t.themeLight : t.themeDark}>{theme === "dark" ? <Sun size={18}/> : <Moon size={18}/>}</button>
+          <a href="#top" aria-label={copy.home}><ArrowUp size={20}/></a>
+        </div>
+      </footer>
     </div>
   );
 }

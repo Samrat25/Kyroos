@@ -73,3 +73,14 @@ export function derivePriceBarState(input: {
     spreadPct,
   };
 }
+
+/** Supply and repay remain available during a price halt. */
+export function blocksLendingAction(
+  action: "supply" | "borrow" | "repay" | "withdraw",
+  debt7: bigint | undefined,
+  hasValidatedProjection: boolean,
+): boolean {
+  if (action === "borrow") return !hasValidatedProjection;
+  if (action === "withdraw") return debt7 === undefined || (debt7 > 0n && !hasValidatedProjection);
+  return false;
+}

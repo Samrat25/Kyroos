@@ -16,7 +16,6 @@ import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle }
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { Switch } from "@/components/ui/switch";
 import {
   buildVaultPreflightSteps,
   estimateVaultCallFee,
@@ -66,7 +65,6 @@ export function ArmShieldCard({
   const [smartAccount, setSmartAccount] = useState(activeSa ?? "");
   const [triggerHf, setTriggerHf] = useState("1.15");
   const [targetHf, setTargetHf] = useState("1.30");
-  const [stage2Enabled, setStage2Enabled] = useState(true);
   const [maxCostBps, setMaxCostBps] = useState("200");
   const [maxRepayUsd, setMaxRepayUsd] = useState("5000");
   const [dailyCapUsd, setDailyCapUsd] = useState("10000");
@@ -98,12 +96,12 @@ export function ArmShieldCard({
       smartAccount: smartAccount || cfg.kyroos.kyroosProtector,
       triggerHf7: parseFixed7(triggerHf),
       targetHf7: parseFixed7(targetHf),
-      maxCostBps: stage2Enabled && /^\d+$/.test(maxCostBps.trim()) ? BigInt(maxCostBps.trim()) : 1n,
+      maxCostBps: /^\d+$/.test(maxCostBps.trim()) ? BigInt(maxCostBps.trim()) : 0n,
       maxRepayPerAction7: parseFixed7(maxRepayUsd),
       dailyCap7: parseFixed7(dailyCapUsd),
       cooldownLedgers: Number(cooldownLedgers || "12"),
     };
-  }, [smartAccount, triggerHf, targetHf, stage2Enabled, maxCostBps, maxRepayUsd, dailyCapUsd, cooldownLedgers, cfg]);
+  }, [smartAccount, triggerHf, targetHf, maxCostBps, maxRepayUsd, dailyCapUsd, cooldownLedgers, cfg]);
 
   const errors = useMemo(() => validatePolicyDraft(draft), [draft]);
 
@@ -149,9 +147,7 @@ export function ArmShieldCard({
       summaryLines: [
         `Trigger when Safety Score reaches ${triggerHf} -> Restore to ${targetHf}`,
         `Stage 1: Repay from your $${snapshot ? formatFixed7(snapshot.walletUsdcBalance7, 2) : "0.00"} USDC Emergency Cash Buffer first (0% DEX swap fee)`,
-        stage2Enabled
-          ? `Stage 2 Backup: Iterative DEX unwind capped at ${maxCostBps} bps max cost & $${maxRepayUsd}/action`
-          : "Stage 2 Disabled (1 bps strict guard — Reserve-First USDC only)",
+        `Stage 2 can sell XLM collateral within the ${maxCostBps} bps cost limit. Repayment cap: ${maxRepayUsd} USDC per action.`,
         `Cooldown: ${cooldownLedgers} ledgers (~${Number(cooldownLedgers) * 5}s) · Daily cap: $${dailyCapUsd}`,
       ],
       bounds: [
@@ -161,8 +157,8 @@ export function ArmShieldCard({
       ],
       worstCaseCost:
         session.kind === "external"
-          ? `~0.04 XLM gas deducted from Wallet ${session.address.slice(0, 6)}...${stage2Enabled ? ` + max ${(Number(draft.maxCostBps) / 100).toFixed(2)}% DEX slippage if Stage 2 fires` : ""}`
-          : `~0.04 XLM network gas${stage2Enabled ? ` + max ${(Number(draft.maxCostBps) / 100).toFixed(2)}% DEX slippage if Stage 2 fires` : ""}`,
+          ? `~0.04 XLM fee from wallet ${session.address.slice(0, 6)}... + up to ${draft.maxCostBps} bps if Stage 2 runs`
+          : `~0.04 XLM network fee + up to ${draft.maxCostBps} bps if Stage 2 runs`,
       estimateFee: activeSa
         ? () =>
             estimateVaultCallFee(session, cfg.kyroos.kyroosProtector, "activate_policy", [
@@ -380,19 +376,14 @@ export function ArmShieldCard({
                 </strong>
               </div>
               <p className="mt-1 text-xs text-zinc-500">
-                0% DEX slippage · 0% forced collateral sale · 0% upfront fee.
+                Stage 1 repays from available USDC without a swap.
               </p>
             </div>
 
             <div className="space-y-3 rounded-lg border border-zinc-800 bg-[#141416] p-4">
               <div className="flex items-center justify-between gap-2">
                 <span className="text-sm font-semibold text-zinc-100">Stage 2: Mode B Swap Unwind</span>
-                <div className="flex items-center gap-2">
-                  <Label htmlFor="stage2-switch" className="text-[11px] text-zinc-400">
-                    {stage2Enabled ? "Enabled" : "Disabled"}
-                  </Label>
-                  <Switch id="stage2-switch" checked={stage2Enabled} onCheckedChange={setStage2Enabled} />
-                </div>
+                <span className="text-xs text-zinc-400">A cost cap cannot disable XLM sales.</span>
               </div>
 
               <div className="grid grid-cols-3 gap-2">
@@ -403,7 +394,6 @@ export function ArmShieldCard({
                   <Input
                     id="max-cost-bps"
                     value={maxCostBps}
-                    disabled={!stage2Enabled}
                     onChange={(e) => setMaxCostBps(e.target.value)}
                     className="h-8 border-zinc-800 bg-[#18181b] font-mono text-xs text-zinc-100"
                   />
