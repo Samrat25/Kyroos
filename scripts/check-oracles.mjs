@@ -110,10 +110,8 @@ async function getLedgerNowSecs() {
 async function inspectAsset(server, nowSecs, symbol, assetId) {
   console.log(`\n==================== ${symbol} (${assetId}) ====================`);
 
-  const poolOracleId = cfg.kyroos.simulationOracleA || cfg.blendV2.mockOracle;
-  const poolOracleLabel = cfg.kyroos.simulationOracleA
-    ? "Testnet simulation oracle (Kyroos-controlled)"
-    : "Blend MockOracle (shared)";
+  const poolOracleId = cfg.blendV2.mockOracle;
+  const poolOracleLabel = "Blend MockOracle (shared)";
 
   const [
     refDec,
@@ -268,15 +266,11 @@ async function main() {
   assertTestnetOnly({ networkPassphrase: cfg.networkPassphrase, rpcUrl: RPC_URL, env });
   const { ledgerSeq, nowSecs, closedAt } = await getLedgerNowSecs();
   console.log(`Kyroos Testnet Oracle Diagnostics`);
-  console.log(`RPC: ${RPC_URL}`);
   console.log(`Latest Ledger: ${ledgerSeq ?? "unknown"} (${closedAt}, nowSecs=${nowSecs})`);
   console.log(`DualOracleGuard: ${cfg.kyroos.dualOracleGuard}`);
   console.log(`Reflector CEX/DEX: ${cfg.oracles.reflectorExternalCexDex}`);
   console.log(`RedStone MultiFeed: ${cfg.oracles.redstoneMultiFeedAdapter}`);
   console.log(`RedStone SEP-40 Adapter: ${cfg.kyroos.redstoneSep40Adapter}`);
-  if (cfg.kyroos.simulationOracleA) {
-    console.log(`Testnet simulation oracle (Kyroos-controlled): ${cfg.kyroos.simulationOracleA}`);
-  }
   console.log(`Blend MockOracle (shared): ${cfg.blendV2.mockOracle}`);
 
   const server = new rpc.Server(RPC_URL);
@@ -287,7 +281,7 @@ async function main() {
   await inspectAsset(server, nowSecs, "USDC", cfg.tokens.blendUsdc);
 }
 
-main().catch((err) => {
-  console.error("check-oracles failed:", err instanceof Error ? err.message : String(err));
+main().catch(() => {
+  console.error("check-oracles failed. Check the Testnet RPC and contract availability.");
   process.exitCode = 1;
 });

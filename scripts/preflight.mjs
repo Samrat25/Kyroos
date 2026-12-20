@@ -156,6 +156,28 @@ export function evaluateLastRunCheck(latestRealRunJson, latestSimRunJson) {
       fix: "pwsh scripts/mentor-session.ps1 -Cleanup",
     };
   }
+  const halt = latestSimRunJson?.suddenDrop;
+  const vault = halt?.keeperHaltState?.vault;
+  const missing = [];
+  if (latestRealRunJson && latestRealRunJson.cleanup?.cleanedUp !== true) {
+    missing.push("real-pool cleanup");
+  }
+  if (latestSimRunJson && (
+    halt?.oracleStatus !== "HALT_DIVERGENCE" ||
+    vault?.state !== "PAUSED_ORACLE_HALT" ||
+    !latestSimRunJson.smartAccount ||
+    vault.smartAccount !== latestSimRunJson.smartAccount
+  )) {
+    missing.push("simulation guard and keeper halt for the same account");
+  }
+  if (missing.length) {
+    return {
+      name: "Last Session Run Result",
+      level: "WARN",
+      detail: `Missing evidence for ${missing.join(" and ")}`,
+      fix: "Review the saved run and the keeper log before claiming success.",
+    };
+  }
   const realInfo = latestRealRunJson
     ? `real=${latestRealRunJson.smartAccount?.slice(0, 6) ?? "?"} (cleanedUp=${Boolean(latestRealRunJson.cleanup?.cleanedUp)})`
     : "real=none";

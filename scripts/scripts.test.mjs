@@ -3,6 +3,18 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import { resolve } from "node:path";
 import test from "node:test";
+import { checkStageOneResult } from "./verify-blend-receipt.mjs";
+import { getTestnetConfig } from "../packages/sdk/dist/index.js";
+
+test("reserve-only proof requires matching Blend USDC repayment and improved health", () => {
+  const value = { stage1_repaid: 5n, stage2_repaid: 0n, stage2_swapped_col: 0n, hf_before_7: 1n, hf_after_7: 2n };
+  const request = { address: getTestnetConfig().tokens.blendUsdc, request_type: 5, amount: 5n };
+  checkStageOneResult(value, request);
+  assert.throws(() => checkStageOneResult(value, { ...request, amount: 6n }));
+  assert.throws(() => checkStageOneResult(value, { ...request, address: getTestnetConfig().tokens.xlmSac }));
+  assert.throws(() => checkStageOneResult({ ...value, stage2_swapped_col: 1n }, request));
+  assert.throws(() => checkStageOneResult({ ...value, hf_after_7: 1n }, request));
+});
 import {
   TESTNET_PASSPHRASE,
   assertTestnetOnly,
@@ -196,4 +208,15 @@ test("preflight evaluators classify PASS, WARN, and FAIL with fix commands clean
   const networks = JSON.parse(readFileSync(resolve(ROOT, "packages/math-vectors/networks.json"), "utf8"));
   const ids = collectNetworksContractIds(networks.testnet);
   assert.ok(ids.length >= 20);
+});
+
+test("preflight distinguishes a guard rejection from an observed keeper halt", () => {
+  const real = { smartAccount: "acct", cleanup: { cleanedUp: true } };
+  const vault = { smartAccount: "acct", state: "PAUSED_ORACLE_HALT" };
+  const suddenDrop = { oracleStatus: "HALT_DIVERGENCE", keeperHaltState: { vault } };
+  const sim = { smartAccount: "acct", suddenDrop };
+  assert.equal(evaluateLastRunCheck(real, sim).level, "PASS");
+  assert.equal(evaluateLastRunCheck({}, sim).level, "WARN");
+  assert.equal(evaluateLastRunCheck(real, { ...sim, smartAccount: "other" }).level, "WARN");
+  assert.equal(evaluateLastRunCheck(real, { ...sim, suddenDrop: { ...suddenDrop, keeperHaltState: null } }).level, "WARN");
 });
