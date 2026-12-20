@@ -1,16 +1,26 @@
-# UI Manual Signature Click-Through Checklist (Stellar Testnet)
+# Testnet wallet and signature checks
 
-> **Scope:** Read-only UI views (`/`, `/app?view=oracle`, `/app?view=portfolio`, `/app?view=vault`, `/app?view=guard`, `/app?view=lend`, `/app?view=diagnostics`) are verified directly via headless Chrome against live Testnet RPC + Keeper (`DRY_RUN`). Any transaction requiring a Freighter / WebAuthn passkey signature requires manual human approval in the browser and is tracked below.
+The automated pass read an existing public Testnet session. It checked seven blocked amount forms and canceled two rule previews. It did not open a signer, change a position, refresh a price or enable execution. No transaction hashes were generated. Earlier programmatic receipts do not prove browser signing.
 
-| Flow | Section & UI Control | Pool / Target | Expected Result | Status |
-| :--- | :--- | :--- | :--- | :--- |
-| **connect** | TopBar -> `Connect Wallet` / `Passkey Account` | Freighter `G...` or OZ Smart Account v0.8.0 `C...` | Connects Freighter public key or deploys/recovers `C...` WebAuthn account on Testnet (`VITE_RELAYER_URL`), populates address pill + balances. | **not verified** (manual browser wallet / biometric prompt) |
-| **arm** | Guard -> `Arm Protection` (`Sign Once`) | `KyroosPolicy` (`CADNNO...`) + `KyroosProtector` (`CBFCPY...`) for `CCEBVD...` | Shows decoded `KyroosAccountParams` (`triggerHf`, `targetHf`, `maxCostBps`, `cooldown`), prompts once for passkey/wallet approval, binds zero-signer `CallContract` rule on `C...` Smart Account. | **not verified** in UI (verified programmatically via virtual WebAuthn passkey in `verify-real-pool-stage1.mjs`) |
-| **vault deposit** | Vault -> Stable Buffer (`tokens.blendUsdc`) -> `Deposit` | Smart Account `C...` (`tokens.blendUsdc`) | Transfers chosen `Blend USDC` from wallet to user's own `C...` Smart Account (`walletUsdcBalance7` increases; buffer repay capacity updates). | **expected to work** (not manually clicked with Freighter/Passkey yet) |
-| **vault withdraw** | Vault -> Stable Buffer / XLM Reserve -> `Withdraw` | Smart Account `C...` (`blendUsdc` or `xlmSac`) | Transfers requested `USDC` or `XLM` back to owner wallet; blocked if destination empty or balance insufficient. | **expected to work** (sweep verified on-chain in `verify-real-pool-stage1.mjs`, manual UI popup unverified) |
-| **repay from vault** | Vault -> `Repay from vault` | Real Blend Pool (`CCEBVD...`) via Smart Account `C...` | Submits Blend `Repay` (`request_type = 5`) from user's idle Smart Account `Blend USDC` balance, reducing `debtUsdc7` and increasing Health Factor without selling XLM. | **expected to work** (verified programmatically via `submit` in cleanup path; manual UI click unverified) |
-| **supply** | Lend & Borrow -> Pool Selector (`Real Blend Pool`) -> `Supply` | Real Blend Pool (`CCEBVD...`) | Supplies `XLM` collateral (`request_type = 2`) into `CCEBVD...` from connected Smart Account/wallet; updates portfolio Collateral balance. | **not verified** in manual browser session (verified programmatically via `verify-real-pool-stage1.mjs`) |
-| **borrow** | Lend & Borrow -> `Borrow` (projected HF >= `1.25` cap) | Real Blend Pool (`CCEBVD...`) | Blocks borrow client-side if projected Guard HF `< 1.25`; when `>= 1.25`, borrows `Blend USDC` (`request_type = 4`) into wallet/Smart Account. | **not verified** in manual browser session (client `1.25` guard asserted in `webSanity.test.ts` and programmatic borrow verified in script) |
-| **repay** | Lend & Borrow -> `Repay` | Real Blend Pool (`CCEBVD...`) | Submits `Repay` (`request_type = 5`) reducing Blend USDC liability; collateral remains supplied. | **expected to work** (programmatic `Repay` verified on `CCEBVD...`; manual UI popup unverified) |
-| **withdraw** | Lend & Borrow -> `Withdraw` | Real Blend Pool (`CCEBVD...`) | Submits `WithdrawCollateral` (`request_type = 3`) returning XLM collateral to Smart Account/wallet when Health Factor remains safe (or 100% after `0` debt). | **expected to work** (programmatic full collateral withdraw verified on `CCEBVD...`; manual UI popup unverified) |
-| **Crash Lab refresh** | Guard -> Expand `Crash Lab (simulation)` -> `Refresh Simulation Oracle Prices` | `SimOracleA/B` (`CBOLLT...`, `CB2RLY...`) via Keeper `POST /api/simulation/refresh-oracles` | With Bearer token matching `KEEPER_API_TOKEN`, seeds 6 fresh ticks on `SimOracleA/B` (`401` rejected without token). | **expected to work** (Keeper `401` + `403` + `200` tested in `keeper.test.ts` + live UI click checked cleanly in headless browser without console errors) |
+For any separately authorized Testnet session, use an existing account and confirm the network and account shown in the wallet. Record the result, explorer link and change in balances or policy after each approved action. If a check requires a new deployment, funding, or a price write, stop at the review screen until independently authorized. Never paste private keys into a browser or evidence file.
+
+| Action | Check in the app | Current result |
+|---|---|---|
+| Connect or disconnect | Wallet menu. Check the public account pair and confirm sign-out clears the view | Not verified with wallet |
+| Passkey sign-in or provisioning | WebAuthn prompt and account mapping | Not verified. No deployment |
+| Supply XLM | Positions, Supply. Verify credited collateral against shares and reserve rate | Not verified. Blank amount blocked |
+| Borrow USDC | Positions, Borrow. Check projected HF and refusal when prices fail | Not verified. Blank amount blocked |
+| Repay USDC | Positions, Repay. Check debt and available USDC | Not verified. Blank amount blocked |
+| Withdraw collateral | Positions, Withdraw. Check destination, remaining collateral and required HF | Not verified. Blank amount blocked |
+| Deposit into vault | Vault & Wallet, Deposit. Check owner and smart account balance changes | Not verified. Blank amount blocked |
+| Withdraw from vault | Vault & Wallet, Withdraw. Verify the asset, destination and available funds | Not verified. Blank amount blocked |
+| Repay from vault | Vault & Wallet, Repay. Check the reserve and debt together | Not verified. Blank amount blocked |
+| Arm or update | Protection, Timing, Limits, Review. Check on-chain rule identity and watcher separately | Not verified. Review canceled. Operator registration requires Bearer authorization |
+| Pause or resume | Protection, signed rule. Verify paused state after confirmation | Not verified |
+| Revoke | Protection, Revoke. Verify the rule is no longer linked | Not verified. Review canceled |
+| Preview repayment | Protection or Advanced. Preview must stay read-only | Not verified end to end |
+| Simulation refresh | Advanced, Crash Lab. Isolated simulation contracts only | Not verified. Missing authentication returned 401. No update |
+| Faucet | Wallet menu, Testnet funding | Not verified. Funding prohibited in this run |
+| Receipt and rejection | Confirm pending state, cancellation or failure reason, and only valid transaction hashes linked to Stellar Expert | Not verified with signer |
+
+All seven empty inputs showed “Enter an amount to continue.” The disabled review action does not establish successful submission with a valid amount. No real-pool collateral sale, archival restoration or extended keeper soak was verified in this pass.
