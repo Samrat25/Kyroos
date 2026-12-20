@@ -34,6 +34,9 @@ const DiagnosticsPanel = lazy(() =>
 const BlendPositionPanel = lazy(() =>
   import("./components/BlendPositionPanel").then((m) => ({ default: m.BlendPositionPanel })),
 );
+const ActivityFeed = lazy(() =>
+  import("./components/ActivityFeed").then((m) => ({ default: m.ActivityFeed })),
+);
 
 import {
   connectExternalStellarWallet,
@@ -248,13 +251,25 @@ export function App({locale, setLocale, theme, toggleTheme, view, launchApp}: Wo
               <OraclePanel t={t} history={oracleHistory} loading={oracleLoading} />
             )}
 
-            {view === "portfolio" && (
+            {(view === "overview" || view === "portfolio") && (
               <PortfolioPanel
                 t={t}
                 session={session}
                 realSnapshot={realSnapshot}
                 recentEvents={recentEvents}
                 keeperStatus={keeperOnline ? keeperMode : "Offline"}
+              />
+            )}
+
+            {view === "activity" && (
+              <ActivityFeed
+                title={t.feedTitle}
+                smartAccountFilter={activeSa}
+                xlmUsdPrice={
+                  realSnapshot?.oracleStatus === "OK" && realSnapshot.xlmPrice.pMin14
+                    ? Number(realSnapshot.xlmPrice.pMin14) / 1e14
+                    : null
+                }
               />
             )}
 

@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Activity, Check, Copy, ExternalLink, LogOut, Menu, Moon, Settings2, Sun, Wallet } from "lucide-react";
+import { Activity, ChartPie, Check, CircleHelp, Copy, ExternalLink, LayoutDashboard, LogOut, Menu, Moon, Radio, Settings2, Shield, Sun, Vault, Wallet } from "lucide-react";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "./ui/dialog";
 import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetDescription } from "./ui/sheet";
 import { panels } from "./panels";
@@ -27,13 +27,38 @@ export function TopBar({view, onLocaleChange, theme, onToggleTheme, session, bus
   const [open, setOpen] = useState(false);
   const [menu,setMenu]=useState(false);
   const labels=panels[locale];
-  const title=view==="setup"?c.setup:labels[view==="portfolio"?"lend":view];
   const themeLabel = theme === "dark" ? t.themeLight : t.themeDark;
+  const navTabs = [
+    ["overview", LayoutDashboard, labels.overview],
+    ["lend", ChartPie, labels.lend],
+    ["guard", Shield, labels.guard],
+    ["vault", Vault, labels.vault],
+    ["oracle", Radio, labels.oracle],
+    ["setup", CircleHelp, c.setup],
+  ] as const;
+  const activeNav = view === "portfolio" ? "overview" : view;
   return <header className="dash-bar">
-    <div className="meter-heading">
-      <button className="meter-menu" aria-label={labels.menu} onClick={()=>setMenu(true)}><Menu size={22}/></button>
-      <h1>{title}</h1>
+    <div className="flex items-center gap-3">
+      <button className="md:hidden" aria-label={labels.menu} onClick={()=>setMenu(true)}><Menu size={22}/></button>
+      <a className="dash-brand" href="/" aria-label={c.home}>
+        <img width="28" height="28" src="/kyroos.svg" alt="" />
+        Kyroos
+      </a>
     </div>
+    <nav className="dash-nav" aria-label={labels.menu}>
+      {navTabs.map(([id, Icon, label]) => (
+        <button
+          key={id}
+          type="button"
+          data-view={id}
+          aria-current={activeNav === id ? "page" : undefined}
+          onClick={() => go(id)}
+        >
+          <Icon size={18} />
+          <span>{label}</span>
+        </button>
+      ))}
+    </nav>
     <Sheet open={menu} onOpenChange={setMenu}>
       <SheetContent side="left" className="meter-drawer">
         <SheetHeader className="sr-only"><SheetTitle>Kyroos</SheetTitle><SheetDescription>{labels.menu}</SheetDescription></SheetHeader>
