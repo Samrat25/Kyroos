@@ -165,7 +165,7 @@ export function DiagnosticsPanel({ t, realSnapshot, oracleHistory, keeperOnline,
   const recentErrors = diag?.recentErrors ?? [];
 
   return (
-    <div className="space-y-5">
+    <div className="min-w-0 space-y-5 [overflow-wrap:anywhere]">
       <Card className="border-border bg-card">
         <CardHeader className="border-b border-border pb-4">
           <div className="flex flex-wrap items-center justify-between gap-3">
@@ -274,13 +274,13 @@ export function DiagnosticsPanel({ t, realSnapshot, oracleHistory, keeperOnline,
             Configured Stellar Testnet Contracts ({contractEntries.filter((e) => Boolean(e[1])).length})
           </CardTitle>
         </CardHeader>
-        <CardContent className="grid gap-2 p-4 sm:grid-cols-2">
+        <CardContent className="grid min-w-0 grid-cols-1 gap-2 p-4 sm:grid-cols-2">
           {contractEntries
             .filter((entry): entry is [string, string] => Boolean(entry[1]))
             .map(([label, id]) => (
               <div
                 key={label}
-                className="flex items-center justify-between gap-2 rounded-md border border-border bg-muted/20 px-3 py-2 text-xs"
+                className="flex min-w-0 items-center justify-between gap-2 rounded-md border border-border bg-muted/20 px-3 py-2 text-xs"
               >
                 <div className="min-w-0">
                   <div className="font-medium text-foreground">{label}</div>

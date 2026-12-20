@@ -13,10 +13,12 @@ import {
 import {
   buildScheduleVdaCsv,
   computePositionThresholds,
+  computeHealthFactor7,
   formatFixed7,
   type LiveTestnetSnapshot,
   type OnChainKyroosEvent,
 } from "@kyroos/sdk";
+import { matchingRule } from "./health";
 import { NextStep, Row, useDesk } from "./Desk";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -38,7 +40,7 @@ export function PortfolioPanel({ t, session, realSnapshot: data, recentEvents: e
   const smart = getActiveSmartAccountAddress(session);
   const realSnapshot = activeAddr && activeAddr === data?.accountAddress ? data : null;
   const recentEvents = useMemo(()=>smart ? events.filter(e=>e.smartAccount === smart) : [], [events,smart]);
-  const [whatIfDropPct, setWhatIfDropPct] = useState(15);
+  const [whatIfDropPct, setWhatIfDropPct] = useState(0);
 
   const metrics = useMemo(() => {
     const xlmP = realSnapshot?.xlmPrice.pMin14 ?? null;
@@ -51,7 +53,7 @@ export function PortfolioPanel({ t, session, realSnapshot: data, recentEvents: e
       usdcPrice14: usdcP,
       cFactor7: realSnapshot.xlmReserve.cFactor7,
       lFactor7: realSnapshot.usdcReserve.lFactor7,
-      triggerHf7: realSnapshot.policyState?.triggerHf7 ?? 11_500_000n,
+      triggerHf7: matchingRule(realSnapshot)?.triggerHf7 ?? 10_000_000n,
     });
   }, [realSnapshot]);
 
@@ -64,13 +66,13 @@ export function PortfolioPanel({ t, session, realSnapshot: data, recentEvents: e
     const shockedXlm14 = (xlmP * BigInt(100 - whatIfDropPct)) / 100n;
     const cFactor = realSnapshot.xlmReserve.cFactor7;
     const lFactor = realSnapshot.usdcReserve.lFactor7;
-    const liabDenom = (realSnapshot.debtUsdc7 * usdcP * 10_000_000n) / (lFactor > 0n ? lFactor : 10_000_000n);
-    const projectedHf7 = liabDenom > 0n ? (realSnapshot.collateralXlm7 * shockedXlm14 * cFactor) / liabDenom : 999_000_000n;
-    const trigHf7 = realSnapshot.policyState?.triggerHf7 ?? 11_500_000n;
+    if(cFactor<=0n || lFactor<=0n)return null;
+    const projectedHf7 = computeHealthFactor7(realSnapshot.collateralXlm7,shockedXlm14,cFactor,realSnapshot.debtUsdc7,usdcP,lFactor);
+    const rule=matchingRule(realSnapshot);
     return {
       shockedUsd: (Number(shockedXlm14) / 1e14).toFixed(4),
       projectedHf7,
-      breachesTrigger: projectedHf7 <= trigHf7,
+      breachesTrigger: rule && !rule.paused && projectedHf7 <= rule.triggerHf7,
       breachesLiq: projectedHf7 <= 10_000_000n,
     };
   }, [realSnapshot, whatIfDropPct]);
@@ -115,9 +117,9 @@ export function PortfolioPanel({ t, session, realSnapshot: data, recentEvents: e
       new Date().toISOString(),
       "Real Blend Pool (Testnet)",
       activeAddr ?? "NONE",
-      realSnapshot?.ledgerSequence ?? 0,
-      realSnapshot ? formatFixed7(realSnapshot.collateralXlm7, 7) : "0",
-      realSnapshot ? formatFixed7(realSnapshot.debtUsdc7, 7) : "0",
+      realSnapshot?.ledgerSequence ?? "UNAVAILABLE",
+      realSnapshot ? formatFixed7(realSnapshot.collateralXlm7, 7) : "UNAVAILABLE",
+      realSnapshot ? formatFixed7(realSnapshot.debtUsdc7, 7) : "UNAVAILABLE",
       realSnapshot && smart ? formatFixed7(realSnapshot.walletUsdcBalance7, 7) : "UNAVAILABLE",
       hfDisplay,
       metrics && realSnapshot?.debtUsdc7 ? (Number(metrics.liquidationXlmPrice14) / 1e14).toFixed(6) : "UNAVAILABLE",
@@ -134,7 +136,8 @@ export function PortfolioPanel({ t, session, realSnapshot: data, recentEvents: e
   };
 
   const handleExportVdaCsv = () => {
-    const xlmP = realSnapshot?.xlmPrice.pMin14 ? Number(realSnapshot.xlmPrice.pMin14) / 1e14 : 0;
+    if(!metrics || !realSnapshot?.xlmPrice.pMin14) return;
+    const xlmP = Number(realSnapshot.xlmPrice.pMin14) / 1e14;
     const csv = buildScheduleVdaCsv(recentEvents, xlmP);
     const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
     const url = URL.createObjectURL(blob);
@@ -196,8 +199,8 @@ export function PortfolioPanel({ t, session, realSnapshot: data, recentEvents: e
     </div>
     {realSnapshot && <>
       {/* Position History Chart + What-If Slider */}
-      <div className="grid gap-4 lg:grid-cols-3">
-        <Card className="border-border bg-card lg:col-span-2">
+      <div className="grid min-w-0 grid-cols-1 gap-4">
+        <Card className="border-border bg-card min-w-0">
           <CardHeader className="pb-2">
             <CardTitle className="text-sm font-semibold text-foreground">On-Chain Position History</CardTitle>
             <CardDescription className="text-xs text-muted-foreground">
@@ -234,6 +237,7 @@ export function PortfolioPanel({ t, session, realSnapshot: data, recentEvents: e
           </CardContent>
         </Card>
 
+        <details className="dash-more"><summary>Price simulation without repayment</summary>
         <Card className="border-border bg-card">
           <CardHeader className="pb-2">
             <CardTitle className="flex items-center gap-1.5 text-sm font-semibold text-foreground">
@@ -250,7 +254,7 @@ export function PortfolioPanel({ t, session, realSnapshot: data, recentEvents: e
               <span className="font-semibold text-foreground">-{whatIfDropPct}% XLM</span>
             </div>
             <Slider
-              aria-label="XLM price drop" value={[whatIfDropPct]}
+              disabled={!whatIf} aria-label="XLM price drop" value={[whatIfDropPct]}
               onValueChange={(vals) => setWhatIfDropPct(vals[0] ?? 0)}
               min={0}
               max={60}
@@ -283,7 +287,7 @@ export function PortfolioPanel({ t, session, realSnapshot: data, recentEvents: e
               </div>
             )}
           </CardContent>
-        </Card>
+        </Card></details>
       </div>
       <div className="dash-actions">
         <Button variant="outline" onClick={handleExportPortfolioCsv}><Download size={15}/>{t.exportPortfolioCsv}</Button>

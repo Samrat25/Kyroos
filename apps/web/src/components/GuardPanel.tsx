@@ -65,6 +65,7 @@ interface Props {
   onRequestPreview: (spec: TxPreviewSpec) => void;
   onTxSuccess: (msg: string, hash?: string) => void;
   onRefreshLive: () => void;
+  advanced?: boolean;
 }
 
 export function GuardPanel({
@@ -82,7 +83,7 @@ export function GuardPanel({
   onProgress: _onProgress,
   onRequestPreview,
   onTxSuccess,
-  onRefreshLive,
+  onRefreshLive, advanced,
 }: Props) {
   const cfg = getTestnetConfig();
   const activeSa = getActiveSmartAccountAddress(session);
@@ -211,9 +212,9 @@ export function GuardPanel({
                     Address.fromString(vaultId).toScVal(),
                     encodedParams,
                   ]);
-                  await registerAccountWithKeeper(vaultId, `Wallet Vault (${readySession.address.slice(0, 6)})`);
+                  const warning = await registerAccountWithKeeper(vaultId, `Wallet Vault (${readySession.address.slice(0, 6)})`);
                   setEdits({}); setLimits(false);
-                  onTxSuccess("Rule signed. Check keeper status in Guard.", res.hash);
+                  onTxSuccess("Rule signed. "+(warning ?? "Check keeper status in Protection."), res.hash);
                   return { hash: res.hash };
                 },
               },
@@ -226,9 +227,9 @@ export function GuardPanel({
                 Address.fromString(session.address).toScVal(),
                 encodedParams,
               ]);
-              await registerAccountWithKeeper(session.address, "WebAuthn Vault");
+              const warning = await registerAccountWithKeeper(session.address, "WebAuthn Vault");
               setEdits({}); setLimits(false);
-              onTxSuccess("Rule signed. Check keeper status in Guard.", res.hash);
+              onTxSuccess("Rule signed. "+(warning ?? "Check keeper status in Protection."), res.hash);
             }
           : undefined,
     });
@@ -325,11 +326,14 @@ export function GuardPanel({
         return;
       }
       setRefreshMsg(`Refreshed simulation oracle ticks (XLM=${body.xlmPrice7}): A=${body.txA?.slice(0, 8)}… B=${body.txB?.slice(0, 8)}…`);
-      onTxSuccess("Refreshed SimOracleA & SimOracleB ticks", body.txA);
+      if (!body.txA || !body.txB) { setRefreshMsg("Missing simulation receipts. Check diagnostics."); return; }
+      onTxSuccess("Simulation oracle A refreshed", body.txA);
+      onTxSuccess("Simulation oracle B refreshed", body.txB);
       onRefreshLive();
     } catch (err) {
       setRefreshMsg(err instanceof Error ? err.message : String(err));
     } finally {
+      setKeeperTokenInput("");
       setRefreshBusy(false);
     }
   };
@@ -345,6 +349,7 @@ export function GuardPanel({
 
   return (
     <div className="dash-stack">
+      {!advanced && <>
       <div className="dash-grid">
         <section className="dash-card">
           <div className="dash-tabs" role="group" aria-label="Rule setup">
@@ -356,7 +361,7 @@ export function GuardPanel({
             <p className="dash-note">{words.choose}</p>
             <div className="dash-presets">
               {([[words.early,"1.25","1.45"],[words.balanced,"1.15","1.30"],[words.late,"1.10","1.21"]] as const).map(([name,start,end])=>
-                <button key={name} aria-pressed={triggerHf===start && targetHf===end}
+                <button key={name} aria-pressed={parseFixed7(triggerHf)===parseFixed7(start) && parseFixed7(targetHf)===parseFixed7(end)}
                   onClick={()=>setEdits(prev=>({...prev,trigger:start,target:end}))}>
                   {name}<small>{start} → {end}</small>
                 </button>)}
@@ -485,6 +490,8 @@ export function GuardPanel({
         </CardContent>
       </Card>}
 
+      </>}
+      {advanced && <>
       {/* Isolated Crash Lab (simulation): Simulation Pool, kUSDC, Stale Banner & Oracle Refresh */}
       <Collapsible open={showCrashLab} onOpenChange={setShowCrashLab}>
         <Card className="border-border bg-card">
@@ -582,7 +589,7 @@ export function GuardPanel({
               {refreshMsg && <div className="text-[11px] text-muted-foreground">{refreshMsg}</div>}
             </div>
 
-            <CrashLab t={t} session={session} onTxSuccess={onTxSuccess} />
+            <CrashLab t={t} session={session} />
           </CollapsibleContent>
         </Card>
       </Collapsible>
@@ -603,6 +610,7 @@ export function GuardPanel({
           </CollapsibleContent>
         </Card>
       </Collapsible>
+      </>}
     </div>
   );
 }

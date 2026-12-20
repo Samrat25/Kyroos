@@ -11,7 +11,7 @@ import {
   type OracleHistorySnapshot,
 } from "@kyroos/sdk";
 import { Alert, AlertDescription } from "@/components/ui/alert";
-import { Desk, PageTitle } from "./components/Desk";
+import { Desk } from "./components/Desk";
 import { setupState } from "./components/setupState";
 import "./dashboard.css";
 import { TRANSLATIONS, type Locale } from "./i18n";
@@ -20,7 +20,11 @@ import { journeyCopy } from "./components/journeyCopy";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "./components/ui/dialog";
 import { Button } from "./components/ui/button";
 import "./setup.css";
-import { type NavView } from "./components/AppSidebar";
+import { Overview, DropSimulator, ActionTimeline, OraclePills, useAccountReads, WalletCard } from "./components/Overview";
+import { TxToast } from "./components/TxToast";
+import { ageSeconds,ttlThreshold } from "./components/health";
+import "./meter.css";
+import { AppNavigation, type NavView } from "./components/AppSidebar";
 import { TopBar } from "./components/TopBar";
 import { TxPreviewModal, type TxPreviewSpec } from "./components/TxPreviewModal";
 
@@ -34,9 +38,6 @@ const DiagnosticsPanel = lazy(() =>
 const BlendPositionPanel = lazy(() =>
   import("./components/BlendPositionPanel").then((m) => ({ default: m.BlendPositionPanel })),
 );
-const ActivityFeed = lazy(() =>
-  import("./components/ActivityFeed").then((m) => ({ default: m.ActivityFeed })),
-);
 
 import {
   connectExternalStellarWallet,
@@ -46,7 +47,6 @@ import {
   getActivePositionAddress,
   getActiveSmartAccountAddress,
   loadSavedSession,
-  stellarExpertTxUrl,
   type ActiveSession,
 } from "./wallet";
 
@@ -63,7 +63,10 @@ interface WorkspaceProps {
 
 export function App({locale, setLocale, theme, toggleTheme, view, launchApp}: WorkspaceProps) {
   const [session, setSession] = useState<ActiveSession>(() => loadSavedSession());
-  const [realSnapshot, setRealSnapshot] = useState<LiveTestnetSnapshot | null>(null);
+  const [now,setNow]=useState(Date.now);
+  const [eventError,setEventError]=useState(false);
+  const [watching,setWatching]=useState(false);
+  const [raw, setRealSnapshot] = useState<LiveTestnetSnapshot | null>(null);
   const [simulationSnapshot, setSimulationSnapshot] = useState<LiveTestnetSnapshot | null>(null);
   const [oracleHistory, setOracleHistory] = useState<OracleHistorySnapshot | null>(null);
   const [oracleLoading, setOracleLoading] = useState(true);
@@ -83,16 +86,19 @@ export function App({locale, setLocale, theme, toggleTheme, view, launchApp}: Wo
   const activePositionAddr = getActivePositionAddress(session);
   const activeSa = getActiveSmartAccountAddress(session);
 
-  const notifySuccess = (text: string, txHash?: string) => {
-    toast.success(text, {
-      action: txHash
-        ? {
-            label: "Stellar Expert",
-            onClick: () => window.open(stellarExpertTxUrl(txHash), "_blank", "noreferrer"),
-          }
-        : undefined,
-    });
-  };
+  const ageLimit=raw?.oracleMaxAgeSecs??null;
+  const age=raw ? ageSeconds(raw,now):null;
+  const expired=!!raw && now-raw.fetchedAt>30000;
+  const realSnapshot=expired || !raw || raw.accountAddress!==activePositionAddr ? null :
+    raw.oracleStatus==="OK" && ageLimit!==null && age!==null && age>ageLimit ?
+      {...raw, oracleStatus:"HALT_STALE" as const} : raw;
+  const advanced=view==="diagnostics";
+  useEffect(()=>{
+    const clock=setInterval(()=>setNow(Date.now()),1000);
+    return ()=>clearInterval(clock);
+  },[]);
+
+  const notifySuccess = TxToast.confirmed;
 
   // A slow poll must not restore an older account or a superseded guard result.
   const requests = useRef({ sent: 0, applied: 0 });
@@ -101,10 +107,10 @@ export function App({locale, setLocale, theme, toggleTheme, view, launchApp}: Wo
     try {
       const [realSnap, simSnap, hist, evs, bals] = await Promise.all([
         fetchLiveTestnetSnapshot(activePositionAddr, undefined, { simulationMode: false }).catch(() => null),
-        fetchLiveTestnetSnapshot(activePositionAddr, undefined, { simulationMode: true }).catch(() => null),
+        advanced ? fetchLiveTestnetSnapshot(activePositionAddr, undefined, { simulationMode: true }).catch(() => null) : null,
         fetchOracleTickHistory().catch(() => null),
-        fetchOnChainKyroosEvents(activePositionAddr).catch(() => []),
-        activeSa || activePositionAddr
+        activeSa ? fetchOnChainKyroosEvents(activeSa,undefined,15_000,"blend").catch(()=>null) : [],
+        advanced && activeSa
           ? fetchTokenBalancesAll7((activeSa ?? activePositionAddr)!).catch(() => null)
           : Promise.resolve(null),
       ]);
@@ -114,7 +120,8 @@ export function App({locale, setLocale, theme, toggleTheme, view, launchApp}: Wo
       setSimulationSnapshot(simSnap);
       setOracleHistory(hist);
       setOracleLoading(false);
-      setRecentEvents(evs);
+      setEventError(evs===null);
+      setRecentEvents(evs??[]);
       setBalancesAll7(bals);
     } catch {
       if (request <= requests.current.applied) return;
@@ -130,12 +137,13 @@ export function App({locale, setLocale, theme, toggleTheme, view, launchApp}: Wo
     try {
       const r = await fetch(`${KEEPER_URL}/api/status`);
       if (r.ok) {
-        const data = (await r.json()) as { lastRoundMs?: number; mode?: string; executionEnabled?: boolean; simulationMode?: boolean };
+        const data = (await r.json()) as { running?:boolean; latestLedger?:number; watchedAccounts?:{smartAccount:string}[]; lastRoundMs?: number; mode?: string; executionEnabled?: boolean; simulationMode?: boolean };
         if (request < requests.current.applied) return;
         setKeeperMode(data.simulationMode ? "Simulation pool" :
           data.mode === "LIVE" && data.executionEnabled ? "Testnet execution enabled" :
           data.mode === "DRY_RUN" ? "Dry run, no submissions" : "Execution status unknown");
-        setKeeperOnline(true);
+        setWatching(!!activeSa && !!data.watchedAccounts?.some(w=>w.smartAccount===activeSa));
+        setKeeperOnline(data.running===true && !!data.latestLedger && data.simulationMode===false);
         setKeeperRoundMs(data.lastRoundMs ?? 0);
       } else {
         setKeeperOnline(false);
@@ -143,10 +151,10 @@ export function App({locale, setLocale, theme, toggleTheme, view, launchApp}: Wo
     } catch {
       setKeeperOnline(false);
     }
-  }, [activePositionAddr, activeSa]);
+  }, [activePositionAddr, activeSa,advanced]);
 
   useEffect(() => {
-    setRealSnapshot(null);
+    setOracleLoading(true);
     setSimulationSnapshot(null);
     setBalancesAll7(null);
     setRecentEvents([]);
@@ -215,15 +223,34 @@ export function App({locale, setLocale, theme, toggleTheme, view, launchApp}: Wo
   };
 
   const state = setupState(!!session, activeSa, realSnapshot);
+  const reads=useAccountReads(session,realSnapshot?.protectorRuleId??null,KEEPER_URL,keeperOnline&&keeperMode.startsWith("Dry run"));
+  const data={session, s:session?realSnapshot:null,events:recentEvents,online:keeperOnline,
+    mode:!keeperOnline?"Keeper offline":keeperMode, live:keeperOnline && watching && keeperMode==="Testnet execution enabled",
+    now,loading:oracleLoading,eventError,...reads};
   const desk = { locale, t, go: launchApp, connected: !!session, connect: () => setChooser(true), state };
   return (
     <Desk.Provider value={desk}>
       <div className="dash" lang={locale}>
+        <aside className="meter-side"><AppNavigation view={view}/></aside>
         <TopBar view={view} onLocaleChange={setLocale} theme={theme} onToggleTheme={toggleTheme}
           session={session} busyMsg={busyMsg} copiedId={copiedId} onCopy={copyAddr}
           onFriendbotTopup={() => void handleFriendbotTopup()} onDisconnect={() => void handleDisconnect()}/>
         <main className="dash-main">
-          {view !== "setup" && <PageTitle view={view}/>}
+          {!oracleLoading && !realSnapshot && <div role="alert" className="rpc-warning">
+            {expired?"Last Testnet read expired.":"Testnet data unavailable. Check RPC connectivity."}
+            <button onClick={()=>void refreshLive()}>{copy.refresh}</button>
+          </div>}
+          {view==="overview" && <Overview data={data}/>}
+          {view==="activity" && <ActionTimeline data={data}/>}
+          {(view==="lend"||view==="portfolio") && <div className="position-tabs">
+            <button aria-pressed={view==="lend"} onClick={()=>launchApp("lend")}>{t.tabLend}</button>
+            <button aria-pressed={view==="portfolio"} onClick={()=>launchApp("portfolio")}>{t.tabPortfolio}</button>
+          </div>}
+          {view==="portfolio"&&<DropSimulator data={data}/>}
+          {view==="oracle"&&<OraclePills s={realSnapshot} now={now}/>}
+          {view==="vault"&&!!session&&<WalletCard {...data}/>}
+          {view==="guard"&&realSnapshot?.oracleStatus!=="OK"&&<OraclePills s={realSnapshot} now={now}/>}
+
           {busyMsg && (
             <Alert className="border-emerald-500/30 bg-emerald-500/10">
               <AlertDescription className="flex items-center justify-between text-xs text-emerald-700 dark:text-emerald-300">
@@ -248,10 +275,10 @@ export function App({locale, setLocale, theme, toggleTheme, view, launchApp}: Wo
             }
           >
             {view === "oracle" && (
-              <OraclePanel t={t} history={oracleHistory} loading={oracleLoading} />
+              <OraclePanel t={t} now={now} history={oracleHistory && now-oracleHistory.fetchedAt<=30000 ? oracleHistory : null} loading={oracleLoading} />
             )}
 
-            {(view === "overview" || view === "portfolio") && (
+            {view === "portfolio" && (
               <PortfolioPanel
                 t={t}
                 session={session}
@@ -261,23 +288,11 @@ export function App({locale, setLocale, theme, toggleTheme, view, launchApp}: Wo
               />
             )}
 
-            {view === "activity" && (
-              <ActivityFeed
-                title={t.feedTitle}
-                smartAccountFilter={activeSa}
-                xlmUsdPrice={
-                  realSnapshot?.oracleStatus === "OK" && realSnapshot.xlmPrice.pMin14
-                    ? Number(realSnapshot.xlmPrice.pMin14) / 1e14
-                    : null
-                }
-              />
-            )}
-
             {view === "vault" && (
               <VaultPanel
                 t={t}
                 session={session}
-                balances7={activeSa && realSnapshot?.accountAddress === activeSa ? balancesAll7 : null}
+                balances7={null}
                 realSnapshot={activeSa && realSnapshot?.accountAddress === activeSa ? realSnapshot : null}
                 onSessionUpdated={setSession}
                 onProgress={setBusyMsg}
@@ -289,8 +304,8 @@ export function App({locale, setLocale, theme, toggleTheme, view, launchApp}: Wo
               />
             )}
 
-            {view === "guard" && (
-              <GuardPanel
+            {(view === "guard" || advanced) && (
+              <GuardPanel advanced={advanced}
                 t={t}
                 session={session}
                 realSnapshot={realSnapshot}
@@ -328,22 +343,29 @@ export function App({locale, setLocale, theme, toggleTheme, view, launchApp}: Wo
             )}
 
             {view === "diagnostics" && (
+              <>
+              {activeSa && <section className="dash-card">
+                <h2>Storage lifetime</h2>
+                <p>{reads.ttl===null ? "Unable to verify every storage entry." :
+                  "Shortest remaining lifetime across checked entries · "+reads.ttl+" ledgers."}</p>
+                <p className="dash-note">Readiness requires more than {ttlThreshold} ledgers. If low, ask the keeper operator to extend the affected entries on Testnet. This screen is read-only.</p>
+              </section>}
               <DiagnosticsPanel
                 t={t}
                 realSnapshot={realSnapshot}
                 oracleHistory={oracleHistory}
                 keeperOnline={keeperOnline}
                 onRefreshLive={() => void refreshLive()}
-              />
+              /></>
             )}
           </Suspense>
 
-          <footer className="dash-foot">
+          {view !== "overview" && <footer className="dash-foot">
             <p>{t.disclaimer}</p>
             <button className="dash-link" onClick={()=>launchApp("diagnostics")}>
               {t.tabDiagnostics}<ExternalLink size={14}/>
             </button>
-          </footer>
+          </footer>}
         </main>
 
         <Dialog open={chooser} onOpenChange={setChooser}>

@@ -530,16 +530,20 @@ export async function disconnectWallet(): Promise<void> {
   saveSession(null);
 }
 
-export async function registerAccountWithKeeper(smartAccount: string, label = "Kyroos SA"): Promise<void> {
-  if (!smartAccount.startsWith("C")) return;
+export async function registerAccountWithKeeper(smartAccount: string, label = "Kyroos SA"): Promise<string | null> {
+  if (!smartAccount.startsWith("C")) return "A smart account is required.";
   try {
-    await fetch(`${KEEPER_URL}/api/accounts`, {
+    const response = await fetch(`${KEEPER_URL}/api/accounts`, {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ smartAccount, label }),
     });
+    if (response.ok) return null;
+    return response.status === 401
+      ? "Direct keeper registration requires operator authorization. Check account discovery."
+      : "Keeper registration failed (HTTP " + response.status + ").";
   } catch {
-    // Keeper might be stopped; Discovery via Soroban getEvents also picks up active accounts
+    return "Keeper unreachable. Check account discovery when it reconnects.";
   }
 }
 

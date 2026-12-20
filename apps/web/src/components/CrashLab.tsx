@@ -1,35 +1,28 @@
 import { useState } from "react";
-import { ExternalLink, Flame, Zap } from "lucide-react";
+import { Flame, Zap } from "lucide-react";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import type { TranslationDict } from "@/i18n";
-import { getActiveSmartAccountAddress, stellarExpertTxUrl, triggerKeeperProtectCheck, type ActiveSession } from "@/wallet";
+import { simulateProtectPermissionlessClient } from "@kyroos/sdk";
+import { getActiveSmartAccountAddress, type ActiveSession } from "@/wallet";
 import { CrashSimulator, type SimulationScenarioId } from "./CrashSimulator";
 
 interface Props {
   t: TranslationDict;
   session: ActiveSession;
-  onTxSuccess: (msg: string, hash?: string) => void;
 }
 
-const SCENARIO_OUTCOMES: Record<SimulationScenarioId, string> = {
-  B: "Scenario B Replay Complete: Stage 1 Reserve-First USDC repaid debt with 0 XLM sold (collateral intact).",
-  C: "Scenario C Replay Complete: With $0 reserve, Stage 2 executed bounded Mode B Withdraw-Swap-Repay chunks.",
-  D: "Scenario D Replay Complete: Blend Status 3 (On Ice) froze flash loans; Mode B iterative unwind stayed live.",
-  E: "Scenario E Replay Complete: Simulated 604 bps swap impact triggered thin-pool refusal (#1304), keeping XLM untouched.",
-  G: "Scenario G Replay Complete: DualOracleGuard halted fail-closed on spread > 200 bps (#1105); zero rescues dispatched.",
-};
 
-export function CrashLab({ t, session, onTxSuccess }: Props) {
+export function CrashLab({ t, session }: Props) {
   const [protectLog, setProtectLog] = useState<string | null>(null);
-  const [protectTx, setProtectTx] = useState<string | null>(null);
   const [scenario, setScenario] = useState<SimulationScenarioId>("B");
+  const [replay, setReplay] = useState(0);
   const [busy, setBusy] = useState(false);
 
   const runSimulatedCrash = () => {
-    setProtectTx(null);
-    setProtectLog(SCENARIO_OUTCOMES[scenario]);
+    setReplay(previous => previous + 1);
+    setProtectLog(`Simulation ${scenario} · Reset to preset inputs. See calculated results below. No transaction.`);
   };
 
   const runLiveProtectProbe = async () => {
@@ -40,26 +33,21 @@ export function CrashLab({ t, session, onTxSuccess }: Props) {
     }
     setBusy(true);
     setProtectLog("Running live KyroosProtector::protect() simulation on Stellar Testnet...");
-    setProtectTx(null);
     try {
-      const res = await triggerKeeperProtectCheck(activeSa, false);
-      const via = res.source === "static-rpc" ? "Direct Browser RPC Sim" : "5s Keeper";
-      if (res.executed && res.txHash) {
-        setProtectTx(res.txHash);
-        setProtectLog(`[${via}] Confirmed on Stellar Testnet! Stage 1/2 protection executed.`);
-        onTxSuccess("Live Testnet protection confirmed!", res.txHash);
-      } else if (res.simulated) {
+      const res = await simulateProtectPermissionlessClient({smartAccount:activeSa});
+      const via = "Read-only Blend preview";
+      if (res.simulated) {
         if (res.refused) {
-          setProtectLog(`[${via}] Refused Stage 2 swap due to thin-pool slippage guard (collateral kept intact).`);
+          setProtectLog(`[${via}] Contract preview refused the action. No transaction.`);
         } else {
           const beforeStr = res.hfBefore7 ? (Number(res.hfBefore7) / 1e7).toFixed(2) : "—";
           const afterStr = res.hfAfter7 ? (Number(res.hfAfter7) / 1e7).toFixed(2) : "—";
-          setProtectLog(`[${via}] Simulation succeeded: HF ${beforeStr} -> ${afterStr} ready for rescue!`);
+          setProtectLog(`[${via}] Simulation succeeded: HF ${beforeStr} -> ${afterStr} (preview only)`);
         }
       } else {
         setProtectLog(
           res.healthy
-            ? `[${via}] On-chain invariant #1205 HealthyPosition — Safety Score is above your Trigger HF.`
+            ? `[${via}] On-chain invariant #1205 HealthyPosition — Health factor is above your Trigger HF.`
             : res.error
               ? `[${via}] On-chain response: ${res.error}`
               : `[${via}] Simulation completed.`,
@@ -77,8 +65,8 @@ export function CrashLab({ t, session, onTxSuccess }: Props) {
       <Card className="border-border bg-card py-3.5">
         <CardContent className="flex flex-wrap items-center justify-between gap-3 px-4">
           <div className="text-xs text-zinc-400">
-            <strong className="text-zinc-100">Public Crash Lab:</strong> Select Scenarios B, C, D, E, G below or probe
-            live Testnet <code className="text-zinc-200">protect()</code>.
+            <strong className="text-zinc-100">Crash Lab simulation</strong> Select Scenarios B, C, D, E, G below or probe
+            the Blend Testnet position with <code className="text-zinc-200">protect()</code>.
           </div>
           <div className="flex flex-wrap items-center gap-2">
             <Button
@@ -95,7 +83,7 @@ export function CrashLab({ t, session, onTxSuccess }: Props) {
               onClick={runLiveProtectProbe}
               disabled={busy}
             >
-              <Zap className="size-3.5" /> {busy ? "Checking On-Chain..." : "Trigger Live Protect Check"}
+              <Zap className="size-3.5" /> {busy ? "Checking On-Chain..." : "Preview Blend repayment (read-only)"}
             </Button>
           </div>
         </CardContent>
@@ -105,22 +93,13 @@ export function CrashLab({ t, session, onTxSuccess }: Props) {
         <Alert className="border-zinc-700 bg-[#18181b] text-zinc-200">
           <AlertTitle className="flex items-center justify-between text-xs font-semibold text-zinc-100">
             <span>Crash &amp; Testnet Probe Output</span>
-            {protectTx && (
-              <a
-                href={stellarExpertTxUrl(protectTx)}
-                target="_blank"
-                rel="noreferrer"
-                className="inline-flex items-center gap-1 font-normal text-emerald-400 hover:underline"
-              >
-                Stellar Expert Tx <ExternalLink className="size-3" />
-              </a>
-            )}
+
           </AlertTitle>
           <AlertDescription className="text-xs text-zinc-400">{protectLog}</AlertDescription>
         </Alert>
       )}
 
-      <CrashSimulator title={t.simTitle} activeScenario={scenario} onScenarioChange={setScenario} />
+      <CrashSimulator key={replay} title={t.simTitle} activeScenario={scenario} onScenarioChange={id=>{setScenario(id);setProtectLog(null)}} />
     </div>
   );
 }

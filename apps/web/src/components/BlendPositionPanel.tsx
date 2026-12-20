@@ -312,8 +312,8 @@ export function BlendPositionPanel({
     <aside className="dash-card">
       <div className="dash-head"><h2>{snapshot ? words.position : c.nav[0]}</h2><Landmark size={21}/></div>
       {snapshot ? <div>
-        <Row label={words.collateral}>{formatFixed7(snapshot.collateralXlm7,2)} XLM</Row>
-        <Row label={c.debt}>{formatFixed7(snapshot.debtUsdc7,2)} USDC</Row>
+        <Row label={words.collateral}><span data-truth="collateral">{formatFixed7(snapshot.collateralXlm7,7)}</span> XLM</Row>
+        <Row label={c.debt}><span data-truth="debt">{formatFixed7(snapshot.debtUsdc7,7)}</span> USDC</Row>
         <Row label={t.healthFactorSub}>{health}</Row>
         <Row label={c.saved}>{formatFixed7(snapshot.walletUsdcBalance7,2)} USDC</Row>
       </div> : <ol className="dash-list">

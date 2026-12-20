@@ -94,7 +94,7 @@ export function LandingPage({ t, locale, onLocaleChange, theme, onToggleTheme, o
       <main>
         <section className="ky-hero" aria-labelledby="ky-title">
           <div className="ky-art">
-            <img src="/kyroos-orbit.webp" alt="" width="2172" height="724" fetchPriority="high" />
+            <img src="/kyroos-orbit.webp" alt="" width="2172" height="724" />
             <span className="ky-ticks" aria-hidden="true" />
           </div>
           <div className="ky-caption">

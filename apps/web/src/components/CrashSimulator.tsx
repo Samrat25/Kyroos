@@ -39,7 +39,7 @@ const SCENARIO_PRESETS: Record<
 > = {
   B: {
     label: "Scenario B · Reserve-First Crash",
-    note: "Nov–Dec 2026 drawdown (-32%) absorbed first by $2,000 idle USDC reserve.",
+    note: "Simulated drawdown with a configurable USDC reserve.",
     reserveUsd: 2000,
     leverageX: 2.63,
     triggerHf: 1.15,
@@ -57,7 +57,7 @@ const SCENARIO_PRESETS: Record<
   },
   C: {
     label: "Scenario C · Stage 2 Iterative Unwind",
-    note: "$0 USDC reserve forces bounded Mode B Withdraw-Swap-Repay chunks.",
+    note: "Explore a reserve shortfall. Swap costs use the preset assumption.",
     reserveUsd: 0,
     leverageX: 2.63,
     triggerHf: 1.15,
@@ -74,8 +74,8 @@ const SCENARIO_PRESETS: Record<
     ],
   },
   D: {
-    label: "Scenario D · Pool On Ice Survival",
-    note: "Blend Status 3 disables flash_loan; direct vault Mode B unwind completes safely.",
+    label: "Scenario D · Pool stress",
+    note: "Price trajectory only. Pool restrictions and Status 3 execution are not modeled.",
     reserveUsd: 500,
     leverageX: 2.4,
     triggerHf: 1.15,
@@ -93,7 +93,7 @@ const SCENARIO_PRESETS: Record<
   },
   E: {
     label: "Scenario E · Thin DEX Slippage Refusal",
-    note: "Simulated 604 bps impact exceeds 200 bps cap; Stage 2 refuses swap cleanly.",
+    note: "Simulated 604 bps impact exceeds the 200 bps cap.",
     reserveUsd: 250,
     leverageX: 2.6,
     triggerHf: 1.15,
@@ -110,8 +110,8 @@ const SCENARIO_PRESETS: Record<
     ],
   },
   G: {
-    label: "Scenario G · Dual-Oracle Halt",
-    note: "Abrupt >200 bps spread fails DualOracleGuard closed (#1105); zero rescues run.",
+    label: "Scenario G · Sudden price drop",
+    note: "Single price path. This chart cannot verify divergence between two oracles.",
     reserveUsd: 1500,
     leverageX: 2.5,
     triggerHf: 1.18,
@@ -176,9 +176,9 @@ export function CrashSimulator({ title, activeScenario, onScenarioChange }: Prop
     <Card className="border-border bg-card py-5">
       <CardHeader className="px-5 pb-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <CardTitle className="text-sm font-semibold text-zinc-100">{title}</CardTitle>
+          <CardTitle className="text-sm font-semibold text-zinc-100">Simulation · {title}</CardTitle>
           <Badge variant="outline" className="border-emerald-500/30 bg-emerald-500/10 text-emerald-400">
-            +${edge.toFixed(0)} vs Unprotected
+            {edge >= 0 ? "+" : "−"}${Math.abs(edge).toFixed(0)} vs Unprotected
           </Badge>
         </div>
       </CardHeader>

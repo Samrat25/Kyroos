@@ -1,3 +1,4 @@
+import { TxToast } from "./TxToast";
 import { useEffect, useState } from "react";
 import { CheckCircle2, ChevronDown, ChevronUp, ExternalLink, FileCheck2, ShieldAlert } from "lucide-react";
 import { formatFixed7 } from "@kyroos/sdk";
@@ -81,6 +82,7 @@ export function TxPreviewModal({ preview, onClose, onAfterStep }: Props) {
   const handleRun = async () => {
     if (!preview || busy) return;
     setBusy(true);
+    const notice = TxToast.pending();
     setStepError(null);
     setStepStatus("Check your wallet or passkey request, then wait for Testnet confirmation.");
     try {
@@ -104,9 +106,11 @@ export function TxPreviewModal({ preview, onClose, onAfterStep }: Props) {
         onClose();
       }
     } catch (err) {
+      TxToast.failed(formatWalletError(err));
       setStepError(formatWalletError(err));
       setStepStatus(null);
     } finally {
+      TxToast.dismiss(notice);
       setBusy(false);
     }
   };

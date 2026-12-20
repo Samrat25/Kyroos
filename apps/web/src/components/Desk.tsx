@@ -1,8 +1,8 @@
 import { createContext, useContext, type ReactNode } from "react";
-import { ArrowRight, ArrowUpRight, ChevronDown } from "lucide-react";
+import { ArrowRight, ChevronDown } from "lucide-react";
 import type { Locale, TranslationDict } from "@/i18n";
 import { journeyCopy } from "./journeyCopy";
-import { panels } from "./panels";
+
 import type { NavView } from "./AppSidebar";
 import type { setupState } from "./setupState";
 
@@ -77,30 +77,6 @@ export function useDesk() {
   const ctx = useContext(Desk);
   if (!ctx) throw new Error("Missing dashboard context");
   return {...ctx, words:dictionary[ctx.locale], c:journeyCopy[ctx.locale]};
-}
-
-export function PageTitle({view}: {view: NavView}) {
-  const {locale, words, go, c} = useDesk();
-  const labels = panels[locale];
-  const title = view === "setup" ? c.setup : labels[view === "portfolio" ? "overview" : view];
-  const subtitle =
-    view === "overview" || view === "portfolio" || view === "activity"
-      ? words.portfolio
-      : words[view];
-  return (
-    <section className="dash-banner">
-      <div className="dash-art" aria-hidden="true" />
-      <div className="dash-intro">
-        <button type="button" className="dash-kicker" onClick={() => go("setup")}>
-          <span>0{["setup", "lend", "vault", "guard"].indexOf(view) + 1 || 1}</span>
-          {c.setup}
-          <ArrowUpRight size={14} />
-        </button>
-        <h1>{title}</h1>
-        <p>{subtitle}</p>
-      </div>
-    </section>
-  );
 }
 
 export function Token({symbol}: {symbol:"XLM"|"USDC"}) {

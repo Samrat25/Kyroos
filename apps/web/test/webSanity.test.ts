@@ -39,7 +39,7 @@ test("Web SPA has full en/hi/bn translation parity, 5 sidebar sections, Light+Da
   assert.notEqual(TRANSLATIONS.hi.tabPortfolio, TRANSLATIONS.en.tabPortfolio);
   assert.equal(TRANSLATIONS.en.simulationPoolLabel, "Testnet simulation pool");
   assert.equal(TRANSLATIONS.en.xlmReserveUnusedLabel, "reserve (not yet used by Kyroos)");
-  assert.equal(TRANSLATIONS.en.feeStatusLabel, "No Kyroos fee");
+  assert.equal(TRANSLATIONS.en.feeStatusLabel, "fee: TODO (owner decides)");
 
   const preWallet = readFileSync(resolve(import.meta.dirname, "../src/components/PreWalletHook.tsx"), "utf8");
   assert.equal(preWallet.toLowerCase().includes("whipsaw"), false);
