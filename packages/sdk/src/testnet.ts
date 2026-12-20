@@ -291,6 +291,7 @@ export interface LiveTestnetSnapshot {
   oracleStatus: OracleStatusKind;
   oracleSpreadBps: number | null;
   oracleMaxDevBps: bigint;
+  oracleMaxAgeSecs?: number | null;
   blendPoolOracleXlm14: bigint | null;
   blendPoolOracleUsdc14: bigint | null;
   blendPoolOracleSynced: boolean;
@@ -689,6 +690,7 @@ export async function fetchLiveTestnetSnapshot(
   const secDecimals = secDecRaw !== null ? Number(secDecRaw) : null;
   const mockDecimals = mockDecRaw !== null ? Number(mockDecRaw) : null;
   const oracleMaxDevBps = guardBand(guardCfgRaw);
+  const ageLimit = Number((guardCfgRaw as { max_age_secs?: unknown } | null)?.max_age_secs);
   const poolStatus = (poolCfgRaw as { status?: number } | null)?.status;
   if (typeof poolStatus !== "number" || !Number.isSafeInteger(poolStatus) || poolStatus < 0) {
     throw new Error("Pool status unavailable");
@@ -866,6 +868,7 @@ export async function fetchLiveTestnetSnapshot(
     oracleStatus,
     oracleSpreadBps,
     oracleMaxDevBps,
+    oracleMaxAgeSecs: Number.isSafeInteger(ageLimit) && ageLimit > 0 ? ageLimit : null,
     blendPoolOracleXlm14,
     blendPoolOracleUsdc14,
     blendPoolOracleSynced,
@@ -896,6 +899,8 @@ export interface OracleTickEntry {
 }
 
 export interface OracleAssetReport {
+  primaryAgeSecs?: number | null;
+  secondaryAgeSecs?: number | null;
   asset: OracleAssetSymbol;
   assetId: string;
   primarySourceName: string;
@@ -927,6 +932,7 @@ export interface SimulationGuardStatusSummary {
 }
 
 export interface OracleHistorySnapshot {
+  maxAgeSecs?: number | null;
   ledgerSequence: number;
   maxDevBps: bigint;
   assets: Record<OracleAssetSymbol, OracleAssetReport>;
@@ -1252,6 +1258,8 @@ export async function fetchOracleTickHistory(rpcUrlOverride?: string): Promise<O
       assetId: params.assetId,
       primarySourceName: params.primarySourceName,
       secondarySourceName: params.secondarySourceName,
+      primaryAgeSecs: tsRef > 0 ? Math.max(0, nowSecs - tsRef) : null,
+      secondaryAgeSecs: tsSec > 0 ? Math.max(0, nowSecs - tsSec) : null,
       primaryPrice14: pPrim,
       secondaryPrice14: pSec,
       guardPrice14,
@@ -1296,6 +1304,7 @@ export async function fetchOracleTickHistory(rpcUrlOverride?: string): Promise<O
   return {
     ledgerSequence: latestLedger,
     maxDevBps,
+    maxAgeSecs,
     simulationGuardStatus: {
       status: simXlmReport.status,
       ageSecs: simXlmReport.ageSecs,
@@ -2371,6 +2380,7 @@ export async function fetchOnChainKyroosEvents(
   smartAccountFilter?: string | null,
   rpcUrlOverride?: string,
   lookbackLedgers = 15_000,
+  scope: "all" | "blend" = "all",
 ): Promise<OnChainKyroosEvent[]> {
   const cfg = getTestnetConfig();
   const rpcUrl = rpcUrlOverride ?? cfg.sorobanRpc;
@@ -2392,8 +2402,8 @@ export async function fetchOnChainKyroosEvents(
             contractIds: [
               cfg.kyroos.kyroosProtector,
               cfg.kyroos.kyroosPolicy,
-              ...(cfg.kyroos.simulationKyroosProtector ? [cfg.kyroos.simulationKyroosProtector] : []),
-              ...(cfg.kyroos.simulationKyroosPolicy ? [cfg.kyroos.simulationKyroosPolicy] : []),
+              ...(scope === "all" && cfg.kyroos.simulationKyroosProtector ? [cfg.kyroos.simulationKyroosProtector] : []),
+              ...(scope === "all" && cfg.kyroos.simulationKyroosPolicy ? [cfg.kyroos.simulationKyroosPolicy] : []),
             ],
           },
         ],
@@ -2401,6 +2411,7 @@ export async function fetchOnChainKyroosEvents(
       },
     }),
   });
+  if (!res.ok && scope === "blend") throw new Error("Testnet event history unavailable");
   if (!res.ok) return [];
   const json = (await res.json()) as {
     result?: {
@@ -2415,6 +2426,7 @@ export async function fetchOnChainKyroosEvents(
     };
   };
 
+  if (scope === "blend" && !json.result?.events) throw new Error("Testnet events missing");
   const out: OnChainKyroosEvent[] = [];
   for (const ev of json.result?.events ?? []) {
     try {
