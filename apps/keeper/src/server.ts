@@ -11,6 +11,7 @@ export interface KeeperStatusSnapshot {
   uptimeSecs: number;
   keeperPublicKey?: string | null;
   executionEnabled?: boolean;
+  simulationMode?: boolean;
   simulationCrashPaused?: boolean;
   watchedCount?: number;
   contracts?: Record<string, string>;
@@ -294,16 +295,16 @@ export class KeeperFeedServer {
       void (async () => {
         try {
           const body = await this.readJsonBody(req);
-          const result = await this.handlers.protectAccount!({
-            smartAccount: String(body.smartAccount ?? ""),
-            dryRun: Boolean(body.dryRun),
-          });
+          const state = this.getStatus();
+          const dryRun = body.dryRun !== false || state.mode !== "LIVE" || state.executionEnabled !== true;
+          const result = await this.handlers.protectAccount!({ smartAccount: String(body.smartAccount ?? ""), dryRun });
+          const json = JSON.stringify(result, (_, value) => typeof value === "bigint" ? value.toString() : value);
           structuredLog("info", reqId, "http.protect", "Handled manual protect request", {
             smartAccount: String(body.smartAccount ?? ""),
-            dryRun: Boolean(body.dryRun),
+            dryRun,
           });
           res.writeHead(200, { "content-type": "application/json" });
-          res.end(JSON.stringify(result));
+          res.end(json);
         } catch (err) {
           const msg = err instanceof Error ? err.message : String(err);
           structuredLog("error", reqId, "http.protect", msg);

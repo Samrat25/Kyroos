@@ -262,7 +262,13 @@ export async function simulateAndExecuteProtect(opts: {
   };
 
   const retval = finalSim.result?.retval ? scValToNative(finalSim.result.retval) : undefined;
-  if (opts.dryRun || !opts.keeperKeypair) {
+  if (!retval || typeof retval.hf_after_7 !== "bigint" || typeof retval.hf_before_7 !== "bigint") {
+    return { simulated: false, executed: false, error: "Missing protect result", resources };
+  }
+  if (resources.cpuInstructions > 400_000_000 || rpc.Api.isSimulationRestore(finalSim)) {
+    return { simulated: false, executed: false, error: "CPU limit exceeded or archival recovery required", resources };
+  }
+  if (opts.dryRun !== false || !opts.keeperKeypair) {
     return { simulated: true, executed: false, result: retval, resources };
   }
 
@@ -274,7 +280,7 @@ export async function simulateAndExecuteProtect(opts: {
     executed: true,
     txHash: res.hash,
     ledger: res.ledger,
-    result: res.returnValue ?? retval,
+    result: res.returnValue,
     resources,
   };
 }
@@ -342,7 +348,7 @@ export async function discoverInstalledSmartAccounts(
         params,
       }),
     });
-    if (!res.ok) break;
+    if (!res.ok) throw new Error("Policy event lookup failed");
     const payload = (await res.json()) as {
       result?: {
         latestLedger?: number;
@@ -350,6 +356,7 @@ export async function discoverInstalledSmartAccounts(
         events?: Array<{ ledger?: number; pagingToken?: string; topic?: string[]; value?: string }>;
       };
     };
+    if (!Array.isArray(payload.result?.events)) throw new Error("Policy events unavailable");
     if (typeof payload.result?.latestLedger === "number") {
       latestLedger = payload.result.latestLedger;
     }

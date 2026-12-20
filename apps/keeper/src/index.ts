@@ -16,7 +16,7 @@ import {
   loadSimulationOracleAdminKeypair,
   simulateAndExecuteProtect,
 } from "./executor.js";
-import { fetchLiveTestnetOraclePrices, type LiveOracleRead } from "./oracleFeed.js";
+import type { LiveOracleRead } from "./oracleFeed.js";
 import { DualRpcPool, HttpSorobanRpcProvider } from "./rpcPool.js";
 import { KeeperFeedServer, structuredLog, type KeeperStatusSnapshot } from "./server.js";
 import { buildDeterministicActionId, evaluateVaultDecisions } from "./stateMachine.js";
@@ -46,7 +46,10 @@ async function main() {
     process.env.STELLAR_RPC_BACKUP_URL ?? process.env.SOROBAN_RPC_SECONDARY ?? primaryRpc;
   const dryRun = process.env.KEEPER_EXECUTE !== "true";
   const simulationMode = process.env.KEEPER_SIMULATION_MODE === "true";
-  const keeperKeypair = loadKeeperKeypair();
+  const keeperKeypair = dryRun ? null : loadKeeperKeypair();
+  if (!dryRun && !keeperKeypair) throw new Error("Execution requested without a configured keeper signer");
+  const discoveryPolicy = simulationMode ? cfg.kyroos.simulationKyroosPolicy : cfg.kyroos.kyroosPolicy;
+  if (!discoveryPolicy) throw new Error("Missing policy for the selected Testnet pool");
 
   const db = new KeeperDb(dbPath);
   const rpcPool = new DualRpcPool([
@@ -75,13 +78,14 @@ async function main() {
     uptimeSecs: 0,
     keeperPublicKey: keeperKeypair?.publicKey() ?? null,
     executionEnabled: Boolean(keeperKeypair && !dryRun),
+    simulationMode,
     simulationCrashPaused: isSimulationCrashPaused(),
     watchedCount: db.getWatchedAccounts().length,
     contracts: definedContracts,
     xlmPrice: { reflectorUsd: null, redstoneUsd: null, divergenceBps: null, status: "UNAVAILABLE" },
   };
 
-  let lastOracle: LiveOracleRead = {
+  const unavailableOracle: LiveOracleRead = {
     xlmRedstone14: null,
     xlmReflector14: null,
     usdcRedstone14: null,
@@ -92,6 +96,7 @@ async function main() {
     source: "unavailable",
   };
 
+  let lastOracle = unavailableOracle;
   let feedServer: KeeperFeedServer;
   feedServer = new KeeperFeedServer(
     db,
@@ -106,8 +111,9 @@ async function main() {
         if (!smartAccount || !smartAccount.startsWith("C")) {
           throw new Error("Expected a C... Smart Account address");
         }
-        const snap = await fetchLiveTestnetSnapshot(smartAccount, status.rpcEndpoint);
-        const resolvedRule = ruleId ?? snap.protectorRuleId ?? null;
+        const snap = await fetchLiveTestnetSnapshot(smartAccount, status.rpcEndpoint, { simulationMode });
+        const resolvedRule = snap.protectorRuleId ?? null;
+        if (ruleId != null && ruleId !== resolvedRule) throw new Error("Rule does not match the Testnet protector");
         db.upsertWatchedAccount(smartAccount, resolvedRule, label ?? "User Smart Account");
         const evt = {
           actionId: `register_${smartAccount.slice(0, 8)}_${snap.ledgerSequence}`,
@@ -130,8 +136,9 @@ async function main() {
         if (!smartAccount || !smartAccount.startsWith("C")) {
           throw new Error("Expected a C... Smart Account address");
         }
-        const snap = await fetchLiveTestnetSnapshot(smartAccount, status.rpcEndpoint);
-        const ruleId = snap.protectorRuleId ?? db.getWatchedAccounts().find((a) => a.smartAccount === smartAccount)?.ruleId;
+        const snap = await fetchLiveTestnetSnapshot(smartAccount, status.rpcEndpoint, { simulationMode });
+        if (snap.oracleStatus !== "OK") throw new Error("Price guard unavailable");
+        const ruleId = snap.protectorRuleId;
         if (ruleId === null || ruleId === undefined) {
           throw new Error("KyroosPolicy is not yet activated on this Smart Account");
         }
@@ -140,16 +147,27 @@ async function main() {
           snap.ledgerSequence,
           snap.policyState?.cooldownLedgers ?? 12,
         );
+        const preview = dryRun || reqDryRun !== false;
+        if (!preview && (!snap.policyState?.enabled || snap.policyState.paused)) {
+          throw new Error("Active policy required");
+        }
+        if (!preview && !db.tryReserveAction(actionId, smartAccount, snap.ledgerSequence)) {
+          throw new Error("Protection already requested for this cooldown window");
+        }
         const res = await simulateAndExecuteProtect({
           rpcUrl: status.rpcEndpoint,
-          keeperKeypair,
+          keeperKeypair: preview ? null : keeperKeypair,
           smartAccount,
           contextRuleId: ruleId,
           actionIdHex: actionId,
-          dryRun: reqDryRun || dryRun,
+          dryRun: preview,
+          simulationTrack: simulationMode,
+        }).catch((err) => {
+          if (!preview) db.markAction(actionId, "UNKNOWN");
+          throw err;
         });
+        if (!preview && !res.executed) db.markAction(actionId, "FAILED");
         if (res.executed && res.txHash) {
-          db.tryReserveAction(actionId, smartAccount, res.ledger ?? snap.ledgerSequence);
           db.markAction(actionId, "CONFIRMED", res.txHash);
           const evt = {
             actionId,
@@ -169,6 +187,7 @@ async function main() {
         return { simulationCrashPaused: paused };
       },
       refreshSimulationOracles: async () => {
+        if (!simulationMode || dryRun) throw new Error("Oracle writes are disabled for this keeper");
         const net = (process.env.KYROOS_NETWORK ?? process.env.STELLAR_NETWORK ?? "testnet").toLowerCase();
         if (net === "mainnet") {
           throw new Error("Simulation oracle refresh is strictly restricted to Stellar Testnet");
@@ -210,8 +229,9 @@ async function main() {
   );
 
   let lastLoggedLedger = 0;
-  let lastDiscoveryLedger = Number(db.getMeta("last_discovery_ledger") ?? "0") || 0;
-  let lastDiscoveryCursor = db.getMeta("last_discovery_cursor");
+  const discoveryKey = `discovery:${discoveryPolicy}`;
+  let lastDiscoveryLedger = Number(db.getMeta(discoveryKey + ":ledger") ?? "0") || 0;
+  let lastDiscoveryCursor = db.getMeta(discoveryKey + ":cursor");
   let ttlCheckCounter = 0;
   let pollInFlight = false;
 
@@ -229,6 +249,7 @@ async function main() {
       const startFrom = lastDiscoveryLedger > 0 ? lastDiscoveryLedger : Math.max(1, latestLedger - 2000);
       const discovery = await discoverInstalledSmartAccounts(provider.url, startFrom, {
         cursor: lastDiscoveryCursor,
+        policyIds: [discoveryPolicy],
       }).catch(() => null);
       if (discovery) {
         for (const item of discovery.accounts) {
@@ -239,10 +260,10 @@ async function main() {
         }
         if (discovery.nextCursor) {
           lastDiscoveryCursor = discovery.nextCursor;
-          db.setMeta("last_discovery_cursor", discovery.nextCursor);
+          db.setMeta(discoveryKey + ":cursor", discovery.nextCursor);
         }
         lastDiscoveryLedger = Math.max(latestLedger - 5, 1);
-        db.setMeta("last_discovery_ledger", String(lastDiscoveryLedger));
+        db.setMeta(discoveryKey + ":ledger", String(lastDiscoveryLedger));
       }
 
       let baseSnap: LiveTestnetSnapshot | null = null;
@@ -271,35 +292,10 @@ async function main() {
           status: ok ? "OK" : "UNAVAILABLE",
           source: ok ? "live-testnet-rpc" : "unavailable",
         };
-      } catch (snapErr) {
-        const snapMsg = snapErr instanceof Error ? snapErr.message : String(snapErr);
-        try {
-          lastOracle = await fetchLiveTestnetOraclePrices(provider.url, simulationMode);
-        } catch (fallbackErr) {
-          const fbMsg = fallbackErr instanceof Error ? fallbackErr.message : String(fallbackErr);
-          structuredLog("warn", roundReqId, "keeper.oracle", `Oracle snapshot fallback failed: ${fbMsg}`, {
-            ledger: latestLedger,
-            snapMsg,
-          });
-          db.recordError({
-            reqId: roundReqId,
-            scope: "keeper.oracle",
-            message: fbMsg,
-            detail: snapMsg,
-            ledger: latestLedger,
-            createdAt: Date.now(),
-          });
-          lastOracle = {
-            xlmRedstone14: null,
-            xlmReflector14: null,
-            usdcRedstone14: null,
-            usdcReflector14: null,
-            redstoneTsSecs: null,
-            reflectorTsSecs: null,
-            status: "UNAVAILABLE",
-            source: "unavailable",
-          };
-        }
+      } catch {
+        // Raw spot prices cannot replace a failed guard validation.
+        lastOracle = unavailableOracle;
+        structuredLog("warn", roundReqId, "keeper.oracle", "Testnet snapshot unavailable", { ledger: latestLedger });
       }
 
       if (process.env.KEEPER_SYNC_SIMULATION_ORACLE === "true" && keeperKeypair) {
@@ -364,8 +360,18 @@ async function main() {
           if (snap.protectorRuleId !== null) {
             db.upsertWatchedAccount(acct.smartAccount, snap.protectorRuleId, acct.label);
             ruleByAccount.set(acct.smartAccount, snap.protectorRuleId);
-          } else if (acct.ruleId !== null) {
-            ruleByAccount.set(acct.smartAccount, acct.ruleId);
+          }
+          if (snap.debtUsdc7 > 0n && snap.hf7 === null) {
+            db.upsertSnapshot({
+              smartAccount: acct.smartAccount,
+              ledger: latestLedger,
+              hf7: "unavailable",
+              state: "PAUSED_ORACLE_HALT",
+              pRef14: (snap.xlmPrice.pRef14 ?? 0n).toString(),
+              pSec14: (snap.xlmPrice.pSec14 ?? 0n).toString(),
+              timestamp: Date.now(),
+            });
+            continue;
           }
           if (snap.hf7 === null || snap.debtUsdc7 === 0n) {
             db.upsertSnapshot({
@@ -382,11 +388,13 @@ async function main() {
           vaultsForEval.push({
             smartAccount: acct.smartAccount,
             hf7: snap.hf7,
+            guardOk: snap.oracleStatus === "OK" && lastOracle.status === "OK",
+            reserveUsdc7: snap.walletUsdcBalance7,
             triggerHf7: snap.policyState?.triggerHf7 ?? 11_500_000n,
             warnMargin7: 600_000n,
             lastActionLedger: snap.policyState?.lastActionLedger ?? 0,
             cooldownLedgers: snap.policyState?.cooldownLedgers ?? 12,
-            paused: snap.policyState?.paused ?? false,
+            paused: !snap.policyState?.enabled || snap.policyState.paused,
             estSwapCostBps: 50n,
             maxCostBps: snap.policyState?.maxCostBps ?? 200n,
           });
@@ -405,7 +413,7 @@ async function main() {
           tsSec: lastOracle.redstoneTsSecs,
           nowSecs,
           maxAgeSecs: 21_600,
-          maxDevBps: 300n,
+          maxDevBps: baseSnap?.oracleMaxDevBps ?? 0n,
         },
         latestLedger,
       );
@@ -452,7 +460,8 @@ async function main() {
         }
 
         if (dec.shouldAct && ruleByAccount.has(dec.smartAccount)) {
-          if (db.tryReserveAction(dec.actionId, dec.smartAccount, latestLedger)) {
+          const recordId = dryRun ? `preview:${dec.actionId}` : dec.actionId;
+          if (db.tryReserveAction(recordId, dec.smartAccount, latestLedger)) {
             const ruleId = ruleByAccount.get(dec.smartAccount)!;
             const execRes = await simulateAndExecuteProtect({
               rpcUrl: provider.url,
@@ -462,6 +471,9 @@ async function main() {
               actionIdHex: dec.actionId,
               dryRun,
               simulationTrack: simulationMode,
+            }).catch((err) => {
+              db.markAction(recordId, dryRun ? "FAILED" : "UNKNOWN");
+              throw err;
             });
             if (execRes.executed && execRes.txHash) {
               const pRes = execRes.result as
@@ -499,7 +511,7 @@ async function main() {
               db.appendEvent(evt);
               feedServer.broadcast(evt);
             } else {
-              db.markAction(dec.actionId, execRes.simulated ? "CONFIRMED" : "FAILED");
+              db.markAction(recordId, execRes.simulated ? "SIMULATED" : "FAILED");
             }
           }
         }

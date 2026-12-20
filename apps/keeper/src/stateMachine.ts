@@ -8,6 +8,8 @@ export const MAX_ACCOUNTS_PER_LEDGER = 2;
 export interface MonitoredVault {
   smartAccount: string;
   hf7: bigint;
+  guardOk?: boolean;
+  reserveUsdc7?: bigint;
   triggerHf7: bigint;
   warnMargin7: bigint;
   lastActionLedger: number;
@@ -109,14 +111,14 @@ export function evaluateVaultDecisions(
     const effTrigger = computeStaggeredTrigger7(v.smartAccount, v.triggerHf7);
     const actionId = buildDeterministicActionId(v.smartAccount, currentLedger, v.cooldownLedgers);
 
-    if (!oracleCheck.ok) {
+    if (!oracleCheck.ok || v.guardOk === false) {
       decisions.push({
         smartAccount: v.smartAccount,
         nextState: "PAUSED_ORACLE_HALT",
         effectiveTrigger7: effTrigger,
         shouldAct: false,
         actionId,
-        reason: oracleCheck.reason,
+        reason: oracleCheck.ok ? "GuardUnavailable" : oracleCheck.reason,
       });
       continue;
     }
@@ -148,7 +150,8 @@ export function evaluateVaultDecisions(
       continue;
     }
 
-    if (v.estSwapCostBps > v.maxCostBps) {
+    // A swap limit must not prevent a reserve-first repayment.
+    if (v.hf7 <= v.triggerHf7 && (v.reserveUsdc7 ?? 0n) === 0n && v.estSwapCostBps > v.maxCostBps) {
       decisions.push({
         smartAccount: v.smartAccount,
         nextState: "REFUSED_THIN_POOL",
@@ -160,7 +163,9 @@ export function evaluateVaultDecisions(
       continue;
     }
 
-    if (v.hf7 <= effTrigger) {
+    // The staggered band gives early warning. Only the owner's actual trigger
+    // permits execution, otherwise #1205 would consume the deduplication slot.
+    if (v.hf7 <= v.triggerHf7) {
       if (actedThisLedger >= MAX_ACCOUNTS_PER_LEDGER) {
         decisions.push({
           smartAccount: v.smartAccount,
@@ -206,7 +211,7 @@ export function evaluateVaultDecisions(
         effectiveTrigger7: effTrigger,
         shouldAct: true,
         actionId,
-        reason: `HF ${v.hf7} <= staggered trigger ${effTrigger}`,
+        reason: `HF ${v.hf7} <= policy trigger ${v.triggerHf7}`,
       });
       continue;
     }

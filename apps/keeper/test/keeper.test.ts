@@ -58,6 +58,14 @@ test("State machine enforces oracle halt, thin pool refusal, 400M CPU cap, and c
     maxDevBps: 200n,
   };
 
+  const [blocked] = evaluateVaultDecisions([{
+    smartAccount: "acct", guardOk: false, hf7: 10_500_000n, triggerHf7: 11_500_000n,
+    warnMargin7: 500_000n, lastActionLedger: 0, cooldownLedgers: 12, paused: false,
+    estSwapCostBps: 50n, maxCostBps: 200n,
+  }], baseOracle, 100);
+  assert.equal(blocked?.nextState, "PAUSED_ORACLE_HALT");
+  assert.equal(blocked?.shouldAct, false);
+
   // Oracle divergence -> PAUSED_ORACLE_HALT
   const halted = evaluateVaultDecisions(
     [
@@ -154,11 +162,55 @@ test("State machine enforces oracle halt, thin pool refusal, 400M CPU cap, and c
   assert.ok(computeStaggeredTrigger7("CA_ACT_1", 11_500_000n) >= 11_500_000n);
 });
 
+test("keeper preserves reserve repayment under a tight swap cap and waits for the owner's trigger", () => {
+  const oracle = { pRef14: 100n, pSec14: 100n, tsRef: 100, tsSec: 100, nowSecs: 101, maxAgeSecs: 60, maxDevBps: 200n };
+  const vault = {
+    smartAccount: "acct", hf7: 11_500_000n, triggerHf7: 11_500_000n, guardOk: true,
+    warnMargin7: 500_000n, lastActionLedger: 0, cooldownLedgers: 12, paused: false,
+    reserveUsdc7: 20_000_000n, estSwapCostBps: 50n, maxCostBps: 1n,
+  };
+  assert.equal(evaluateVaultDecisions([vault], oracle, 100)[0]?.shouldAct, true);
+  assert.equal(evaluateVaultDecisions([{ ...vault, hf7: vault.triggerHf7 + 1n }], oracle, 100)[0]?.nextState, "WARN");
+  assert.equal(evaluateVaultDecisions([{ ...vault, reserveUsdc7: 0n }], oracle, 100)[0]?.nextState, "REFUSED_THIN_POOL");
+});
+
+test("manual protection defaults to preview and preserves exact integer amounts over HTTP", async () => {
+  const db = new KeeperDb(":memory:");
+  const seen: Array<boolean | undefined> = [];
+  let live = false;
+  const server = new KeeperFeedServer(db, () => ({
+    running: true, latestLedger: 100, rpcEndpoint: "https://soroban-testnet.stellar.org",
+    mode: live ? "LIVE" : "DRY_RUN", executionEnabled: live, lastRoundMs: 0, uptimeSecs: 1,
+  }), { protectAccount: async ({ dryRun }) => {
+    seen.push(dryRun);
+    return { result: { stage1_repaid: 9007199254740993n } };
+  } }, { apiToken: "test-only" });
+  const port = await server.listen(0);
+  try {
+    for (const [enabled, dryRun] of [[false, false], [true, undefined], [true, null], [true, false]] as const) {
+      live = enabled;
+      const response = await fetch(`http://127.0.0.1:${port}/api/protect`, {
+        method: "POST", headers: { authorization: "Bearer test-only", "content-type": "application/json" },
+        body: JSON.stringify({ smartAccount: "test-account", dryRun }),
+      });
+      assert.equal(response.status, 200);
+      assert.deepEqual(await response.json(), { result: { stage1_repaid: "9007199254740993" } });
+    }
+    assert.deepEqual(seen, [true, true, true, false]);
+  } finally {
+    await server.close();
+    db.close();
+  }
+});
+
 test("KeeperDb SQLite idempotency + local REST feed server", async () => {
   const db = new KeeperDb(":memory:");
   const aid = buildDeterministicActionId("CUSER1", 100, 12);
   assert.equal(db.tryReserveAction(aid, "CUSER1", 100), true);
   assert.equal(db.tryReserveAction(aid, "CUSER1", 101), false); // blocks double-submit
+
+  db.markAction(aid, "SIMULATED");
+  assert.throws(() => db.markAction(aid, "CONFIRMED"), /transaction hash/);
 
   db.upsertSnapshot({
     smartAccount: "CUSER1",

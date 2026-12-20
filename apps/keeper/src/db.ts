@@ -242,7 +242,8 @@ export class KeeperDb {
     return info.changes > 0;
   }
 
-  markAction(actionId: string, status: "CONFIRMED" | "FAILED" | "REFUSED", txHash?: string): void {
+  markAction(actionId: string, status: "CONFIRMED" | "SIMULATED" | "FAILED" | "REFUSED" | "UNKNOWN", txHash?: string): void {
+    if (status === "CONFIRMED" && !txHash) throw new Error("Confirmation requires a transaction hash");
     const stmt = this.db.prepare("UPDATE actions SET status = ?, tx_hash = ? WHERE action_id = ?");
     stmt.run(status, txHash ?? null, actionId);
   }
