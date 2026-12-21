@@ -1,6 +1,6 @@
 # Dashboard data and verification
 
-This inventory groups controls that use the same source. It covers the landing page and the active app routes on Stellar Testnet. The 52 groups below consist of 30 real or local controls, 4 simulations, 4 unavailable values and 14 unverified flows. “Real” describes the source, not an assurance that every state has been tested. The keeper ran in dry run. No transaction was signed.
+This inventory groups controls that use the same source. It covers the landing page and the active app routes on Stellar Testnet. The 52 groups below consist of 30 real or local controls, 4 simulations, 4 unavailable values and 14 unverified flows. “Real” describes the source, not an assurance that every state has been tested. The keeper ran in dry run. The browser test did not sign. See the [separate Testnet receipts](UI_CLICKTHROUGH.md) for the authorized account run.
 
 | UI element | Data source | Pool or classification | How verified |
 |---|---|---|---|
@@ -21,7 +21,7 @@ This inventory groups controls that use the same source. It covers the landing p
 | 15 Presets, timing, limits, review navigation | Editable draft, parseFixed7, validatePolicyDraft | Real · local | Opened and canceled review. Presets are choices |
 | 16 Protection shield | Policy binding, pause, keeper mode and watched account, price health, TTL, debt and pool status | Real · Blend | Dry run halted. Unit checks for stale, missing TTL and dry run |
 | 17 Readiness and its five links | Guard OK, funded smart account, matching enabled unpaused rule, running real-pool keeper and storage check | Real · Blend | Inspected five checks and captured ring. Online does not imply execution |
-| 18 Storage lifetime | getLedgerEntries on smart account, guard, policy, protector, swap adapter and applicable policy keys | Real · Stellar | Minimum remaining ledgers compared with 15 × 17,280. Below threshold at capture. No extension or restore |
+| 18 Storage lifetime | getLedgerEntries on smart account, guard, policy, protector, swap adapter and applicable policy keys | Real · Stellar | Minimum remaining ledgers compared with 15 × 17,280. Smart account instance extended. No archival restore |
 | 19 Latest action and history | RPC getEvents restricted to real policy and protector, filtered to this account | Real · Blend | Checked query scope, activity page and empty/error paths in source |
 | 20 Skips and reasons | /api/shadow-logs?pool=testnet, testnetShadowLogs filtered by smart account | Real · keeper | Read live rows and checked advancing ledger |
 | 21 Historical HF, tx link and chart | Event HF fields and tx hash | Real · Blend | Reviewed optional fields. No new execution event generated |
@@ -30,7 +30,7 @@ This inventory groups controls that use the same source. It covers the landing p
 | 24 Chainlink USDC reference | Informational round and timestamp in fetchOracleTickHistory | Real · Stellar | Checked read-only wiring. Excluded from repayment decisions |
 | 25 Blend Testnet pool reference | Shared pool mock oracle lastprice, read only | Real · Blend pool diagnostic | Compared source and preflight. Synthetic pool value, never a substitute for a guard price |
 | 26 Borrow limits, projected HF, liquidation estimate | computeMaxAdditionalBorrow7, computed post-action balances, computePositionThresholds | Real · Blend | Traced factors, prices and blocked states. Estimates only |
-| 27 Amount inputs, shortcuts and review gates | parseFixed7, selected account, limits and price checks | Real · local | Seven blank amounts blocked. Two policy previews canceled |
+| 27 Amount inputs, shortcuts and review gates | parseFixed7, selected account, limits and price checks | Real · local | Seven blank amounts blocked. Three policy previews canceled |
 | 28 Offline banner and refresh | Snapshot fetch, 30-second cutoff, account identity | Real · local | Inspected expiry and rejection of superseded reads |
 | 29 Keeper round, diagnostics, errors and registry | /api/status, /api/diagnostics and networks.json | Real · Testnet | HTTP checks and contract presence preflight |
 | 30 Portfolio CSV and event export | Account snapshot and buildScheduleVdaCsv | Real · local | Source traced. Event export uses current price, not historical valuation. Files not reconciled |
@@ -56,6 +56,10 @@ This inventory groups controls that use the same source. It covers the landing p
 | 50 Refresh simulation prices | /api/simulation/refresh-oracles | Unverified · simulation | Unauthenticated 401. No controlled price update |
 | 51 Faucet | Friendbot funding | Unverified · Stellar | Excluded by no-mint instruction |
 | 52 Repayment preview, signed confirmation, TxToast and receipt links | simulateProtectPermissionlessClient, wallet submission, Stellar Expert | Unverified · Blend | Reviewed read-only preview and hash validation. No signed success tested |
+
+### Market workspace
+
+Launch App opens Lend & Borrow. The asset and provider buttons change the historical series only. Each point comes from the selected SEP-40 feed in fetchOracleTickHistory. High and low span the returned ticks. The guard readout uses the validated lower price and is unavailable on a guard halt. The chart does not set repayment or borrowing terms. Position, vault, protection, activity and portfolio controls reuse the existing Testnet flows.
 
 ## Reproduce the checks
 
