@@ -14,7 +14,7 @@ export function AppNavigation({view,close}: {view: NavView;close?:()=>void}) {
   const active=view==="portfolio"?"lend":view;
   const select=(v:NavView)=>{close?.();go(v);};
   return <nav className="side-list" aria-label="Kyroos">
-    <a className="dash-brand" href="/" aria-label={c.home}><img width="30" height="30" src="/kyroos.svg" alt=""/>Kyroos</a>
+    <a className="dash-brand" href="/" aria-label={c.home}><img width="30" height="30" src="/kyroos-k.png" alt=""/>Kyroos</a>
     {items.map(([id,Icon])=><button key={id} title={names[id]} data-view={id} aria-current={active===id?"page":undefined} onClick={()=>select(id)}><Icon size={19}/>{id==="lend"?t.tabLend:names[id]}</button>)}
     <div className="side-end">
       <button title={c.setup} aria-current={view==="setup"?"page":undefined} onClick={()=>select("setup")}><CircleHelp size={18}/>{c.setup}</button>

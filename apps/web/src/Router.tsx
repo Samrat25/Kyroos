@@ -67,7 +67,7 @@ export function Router() {
 
   return (
     <Suspense fallback={<div role="status" className="grid min-h-screen place-items-center bg-background">
-      <img className="animate-pulse invert dark:invert-0" width="48" height="48" src="/kyroos.svg" alt="Kyroos" />
+      <img className="animate-pulse rounded-xl" width="48" height="48" src="/kyroos-k.png" alt="Kyroos" />
     </div>}>
       <Workspace locale={locale} setLocale={setLocale} theme={theme} toggleTheme={toggleTheme} view={view} launchApp={launchApp} />
     </Suspense>

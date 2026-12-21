@@ -9,8 +9,8 @@ import type { setupState } from "./setupState";
 const dictionary = {
   en: {
     timing:"Timing", limits:"Limits", early:"Earlier", balanced:"Balanced", late:"Later",
-    when:"When should Kavach act?", howMuch:"How much can Kavach use?", setLimits:"Set spending limits",
-    choose:"A lower health factor means more risk. Choose when to start repaying and the health factor to aim for.",
+    when:"When should Clutch act?", howMuch:"How much can Clutch use?", setLimits:"Set spending limits",
+    choose:"Clutch can repay part of your loan automatically. Set the health factor that triggers repayment and the target to aim for.",
     maxima:"Set the most you’ll allow for one repayment and across a day. The daily limit must cover at least one repayment.",
     once:"Per repayment", day:"Per day", cost:"Cost cap (basis points)", wait:"Wait between actions (ledgers)",
     ledger:"100 basis points equals 1%. A ledger is one update of the Stellar network.",
@@ -24,14 +24,14 @@ const dictionary = {
     supply:"Supply", borrow:"Borrow", repay:"Repay", withdraw:"Withdraw", deposit:"Deposit", collateral:"Collateral", position:"Your position",
     portfolio:"See what you’ve supplied, what you owe and how your loan is protected.",
     lend:"Supply XLM as collateral to borrow USDC on Blend. You can repay or withdraw here.",
-    vault:"Set aside USDC in your smart account so Kavach can repay your loan when risk rises.",
-    guard:"Choose when Kavach can act and how much of your reserve it can use.",
+    vault:"Set aside USDC in your smart account so Clutch can repay your loan when risk rises.",
+    guard:"Set when Clutch can automatically repay your loan and how much USDC it can use.",
     oracle:"Compare the prices used by Kyroos with the Blend Testnet pool.",
     diagnostics:"Check the network connection, keeper and price feeds." },
   bn: {
     timing:"সময়", limits:"সীমা", early:"আগে", balanced:"মাঝামাঝি", late:"পরে",
-    when:"কাভাচ কখন কাজ করবে?", howMuch:"কাভাচ কতটা ব্যবহার করতে পারবে?", setLimits:"খরচের সীমা ঠিক করুন",
-    choose:"হেলথ ফ্যাক্টর কমলে ঝুঁকি বাড়ে। কখন পরিশোধ শুরু হবে ও কতটা সুরক্ষা চান তা ঠিক করুন।",
+    when:"Clutch কখন কাজ করবে?", howMuch:"Clutch কতটা ব্যবহার করতে পারবে?", setLimits:"খরচের সীমা ঠিক করুন",
+    choose:"Clutch স্বয়ংক্রিয়ভাবে ঋণের কিছু অংশ পরিশোধ করতে পারে। কোন হেলথ ফ্যাক্টরে পরিশোধ শুরু হবে এবং লক্ষ্য কত হবে তা ঠিক করুন।",
     maxima:"একবারে এবং দিনে সর্বোচ্চ কত পরিশোধ করা যাবে তা ঠিক করুন। দৈনিক সীমা একবারের সীমার চেয়ে কম হতে পারবে না।",
     once:"প্রতি পরিশোধে", day:"প্রতি দিন", cost:"খরচের সীমা (বেসিস পয়েন্ট)", wait:"বিরতি (লেজার)",
     ledger:"১০০ বেসিস পয়েন্ট মানে ১%। একটি লেজার হল Stellar নেটওয়ার্কের একটি আপডেট।",
@@ -46,12 +46,12 @@ const dictionary = {
     portfolio:"আপনার জামানত, ঋণ ও সুরক্ষার অবস্থা দেখুন।",
     lend:"Blend থেকে USDC ঋণ নিতে XLM জামানত রাখুন। এখানেই ঋণ পরিশোধ বা জামানত তোলা যাবে।",
     vault:"ঝুঁকি বাড়লে ঋণ শোধ করতে আপনার স্মার্ট অ্যাকাউন্টে USDC রাখুন।",
-    guard:"কখন এবং কতটা USDC কাভাচ ব্যবহার করতে পারবে তা ঠিক করুন।",
+    guard:"কখন এবং কতটা USDC Clutch ব্যবহার করতে পারবে তা ঠিক করুন।",
     oracle:"Kyroos ও Blend টেস্টনেটের দাম তুলনা করুন।", diagnostics:"নেটওয়ার্ক, কিপার এবং মূল্য দেখুন।" },
   hi: {
     timing:"समय", limits:"सीमाएँ", early:"पहले", balanced:"संतुलित", late:"बाद में",
-    when:"कवच कब काम करे?", howMuch:"कवच कितना खर्च कर सकता है?", setLimits:"खर्च की सीमा तय करें",
-    choose:"हेल्थ फ़ैक्टर कम होने पर जोखिम बढ़ता है। तय करें कि भुगतान कब शुरू हो और लक्ष्य क्या हो।",
+    when:"Clutch कब काम करे?", howMuch:"Clutch कितना खर्च कर सकता है?", setLimits:"खर्च की सीमा तय करें",
+    choose:"Clutch आपके ऋण का कुछ हिस्सा अपने आप चुका सकता है। तय करें कि किस हेल्थ फ़ैक्टर पर भुगतान शुरू हो और लक्ष्य क्या हो।",
     maxima:"एक बार और पूरे दिन के भुगतान की सीमा तय करें। दैनिक सीमा एक भुगतान की सीमा से कम नहीं हो सकती।",
     once:"प्रति भुगतान", day:"प्रति दिन", cost:"लागत सीमा (बेसिस पॉइंट)", wait:"भुगतान के बीच अंतर (लेजर)",
     ledger:"100 बेसिस पॉइंट का मतलब 1% है। लेजर Stellar नेटवर्क का एक अपडेट है।",
@@ -66,7 +66,7 @@ const dictionary = {
     portfolio:"अपनी गिरवी राशि, बकाया ऋण और सुरक्षा की स्थिति देखें।",
     lend:"Blend पर USDC उधार लेने के लिए XLM गिरवी रखें। यहीं से कर्ज चुकाएँ या XLM निकालें।",
     vault:"जोखिम बढ़ने पर ऋण चुकाने के लिए अपने स्मार्ट खाते में USDC रखें।",
-    guard:"तय करें कि कवच कब और कितनी राशि खर्च कर सकता है।",
+    guard:"तय करें कि Clutch कब और कितनी राशि खर्च कर सकता है।",
     oracle:"Kyroos और Blend टेस्टनेट की कीमतों की तुलना करें।", diagnostics:"नेटवर्क, कीपर और कीमतें जाँचें।" },
 };
 export const Desk = createContext<{
@@ -79,8 +79,8 @@ export function useDesk() {
   return {...ctx, words:dictionary[ctx.locale], c:journeyCopy[ctx.locale]};
 }
 
-export function Token({symbol}: {symbol:"XLM"|"USDC"}) {
-  return <span className="dash-token"><svg aria-hidden="true" width="25" height="25" viewBox="0 0 32 32">
+export function TokenIcon({symbol,size=25}: {symbol:"XLM"|"USDC";size?:number}) {
+  return <svg aria-hidden="true" width={size} height={size} viewBox="0 0 32 32">
     {symbol === "XLM" ? <>
       <circle cx="16" cy="16" r="16" fill="#f5f5f6"/>
       <path d="M7.5 17a8.6 8.6 0 0 1 15.3-6.3M24.5 15a8.6 8.6 0 0 1-15.3 6.3M5 18.5 27 8M5 24l22-10.5" fill="none" stroke="#121215" strokeWidth="2"/>
@@ -88,7 +88,11 @@ export function Token({symbol}: {symbol:"XLM"|"USDC"}) {
       <circle cx="16" cy="16" r="16" fill="#2775ca"/>
       <path d="M12 6a10.8 10.8 0 0 0 0 20m8-20a10.8 10.8 0 0 1 0 20M20 13c-.8-4-8-3.4-8 .1 0 4.1 8 1.5 8 5.8 0 3.6-7.1 4-8 .1M16 8v3m0 10v3" fill="none" stroke="white" strokeWidth="1.8"/>
     </>}
-  </svg>{symbol}</span>;
+  </svg>;
+}
+
+export function Token({symbol}: {symbol:"XLM"|"USDC"}) {
+  return <span className="dash-token"><TokenIcon symbol={symbol}/>{symbol}</span>;
 }
 
 export function AmountField({id, value, set, symbol}: {id:string; value:string; set:(v:string)=>void; symbol:"XLM"|"USDC"}) {

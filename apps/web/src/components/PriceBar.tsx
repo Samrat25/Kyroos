@@ -139,7 +139,7 @@ export function PriceBar({
           Spread: <strong className="text-zinc-200">{s.devBps !== null ? `${s.devBps} bps` : "Unavailable"}</strong>
         </span>
         <span>
-          Max Guard Band: <strong className="text-zinc-200">{maxDevBps.toString()} bps</strong>
+          Max price difference: <strong className="text-zinc-200">{maxDevBps.toString()} bps</strong>
         </span>
       </CardFooter>
     </Card>

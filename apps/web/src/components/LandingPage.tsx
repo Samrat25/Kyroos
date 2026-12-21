@@ -24,6 +24,29 @@ interface Props {
 }
 
 
+function OrbitEmblem(){
+  return <svg className="ky-emblem" viewBox="0 0 320 180" aria-hidden="true">
+    <defs>
+      <linearGradient id="orbit-line" x1="0" x2=".95" y1="0" y2=".25">
+        <stop stopColor="#9564fb" stopOpacity=".5"/><stop offset=".5" stopColor="#faedff"/>
+        <stop offset="1" stopColor="#f29cf1" stopOpacity=".65"/>
+      </linearGradient>
+      <clipPath id="orbit-core"><circle cx="160" cy="90" r="46"/></clipPath>
+    </defs>
+    <g className="ky-emblem-spin">
+      {Array.from({length:15},(_,i)=><ellipse key={i} cx="160" cy="90" rx={124-i*2} ry={40+i*.7}
+        transform={`rotate(${-24+i*2.4} 160 90)`} fill="none" stroke="url(#orbit-line)" strokeWidth=".8" opacity={i%7===0?.94:.42}/>)}
+      <circle cx="160" cy="90" r="63" stroke="#9ebaff" strokeOpacity=".65" strokeDasharray="1 5" fill="none"/>
+    </g>
+    <image href="/kyroos-k.png" x="114" y="44" width="92" height="92" clipPath="url(#orbit-core)"/>
+    <circle cx="160" cy="90" r="46" fill="none" stroke="#f3d7ff" strokeWidth="1.2"/>
+    <g transform="rotate(-24 160 90)">
+      <path d="M36 90a124 40 0 0 0 248 0" fill="none" stroke="url(#orbit-line)" strokeWidth="1.5"/>
+      <circle cx="262" cy="113" r="3" fill="white"/>
+    </g>
+  </svg>;
+}
+
 export function LandingPage({ t, locale, onLocaleChange, theme, onToggleTheme, onLaunchApp }: Props) {
   const copy = journeyCopy[locale];
   const [menu, setMenu] = useState(false);
@@ -58,7 +81,7 @@ export function LandingPage({ t, locale, onLocaleChange, theme, onToggleTheme, o
     <div className="ky-home" id="top" lang={locale}>
       <header className="ky-header" ref={header}>
         <a className="ky-brand" href="#top" onClick={close} aria-label={copy.home}>
-          <img src="/kyroos.svg" width="32" height="32" alt="" />Kyroos
+          <img src="/kyroos-k.png" width="32" height="32" alt="" />Kyroos
         </a>
         <nav id="ky-nav" aria-label={copy.menu} className={menu ? "ky-nav is-open" : "ky-nav"}>
           {["top","about","contact"].map((id,i)=><a key={id} href={"#"+id} onClick={close}>{nav[i]}</a>)}
@@ -99,6 +122,7 @@ export function LandingPage({ t, locale, onLocaleChange, theme, onToggleTheme, o
           <aside className="ky-rail">
             <div className="ky-invite">
               <span>BLEND V2 &nbsp; / &nbsp; STELLAR TESTNET</span>
+              <OrbitEmblem/>
               <p>{copy.intro}</p>
               <button className="ky-pill" onClick={launch}>{nav[3]}<ArrowRight size={20}/></button>
             </div>

@@ -199,7 +199,7 @@ export function OraclePanel({ t, history, loading, now }: Props) {
         </div> : <>
         <div className="grid gap-3 grid-cols-2 lg:grid-cols-4">
           <div className="rounded-lg border border-border bg-muted/30 p-3">
-            <div className="text-[11px] text-muted-foreground">Guard Price ({selectedAsset})</div>
+            <div className="text-[11px] text-muted-foreground">Oracle price ({selectedAsset})</div>
             <div className="mt-1 text-lg font-medium break-words text-foreground tabular-nums">
               {report ? fmtUsd14(report.guardPrice14, t.unavailable) : t.unavailable}
             </div>

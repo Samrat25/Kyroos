@@ -2,7 +2,7 @@ import { useState } from "react";
 import { Address } from "@stellar/stellar-sdk";
 import { Vault } from "lucide-react";
 import { parseFixed7 } from "./amount";
-import { AmountField, More, NextStep, Review, Row, useDesk } from "./Desk";
+import { AmountField, TokenIcon, More, NextStep, Review, Row, useDesk } from "./Desk";
 import {
   encodeBlendRequests,
   formatFixed7,
@@ -43,7 +43,7 @@ export function VaultPanel({
 }: Props) {
   const cfg = getTestnetConfig();
   const activeSa = getActiveSmartAccountAddress(session);
-  const {words,c} = useDesk();
+  const {words,c,locale} = useDesk();
   const [asset, setAsset] = useState<"USDC"|"XLM">("USDC");
   const [stableAction, setStableAction] = useState<"deposit" | "withdraw" | "repay">("deposit");
   const [stableAmount, setStableAmount] = useState("");
@@ -102,7 +102,7 @@ export function VaultPanel({
         summaryLines: [
           ...(!activeSa ? ["Your wallet will first request approval to create a smart account on Testnet."] : []),
           `Moves ${stableAmount} Blend USDC (${selectedTokenId.slice(0, 6)}…) from your wallet into your own Smart Account`,
-          "This reserve earns no yield. Kavach uses it first when your signed rule allows repayment.",
+          "This reserve earns no yield. Clutch uses it first when your signed rule allows repayment.",
         ],
         bounds: ["Non-custodial: only your signature or bounded policy can act on these funds"],
         worstCaseCost: `${stableAmount} USDC plus network fees`,
@@ -244,12 +244,18 @@ export function VaultPanel({
     <section className="dash-card">
       <div className="dash-head">
         <h2>{stable ? c.saved : "XLM"}</h2>
-        <select className="dash-selector" aria-label="Vault asset" value={asset} onChange={e=>{
-          setAsset(e.target.value === "XLM" ? "XLM":"USDC");
-          setErrorMsg(null);setStableAmount("");setXlmAmount("");setStableAction("deposit");setXlmAction("deposit");
-        }}>
-          <option>USDC</option><option>XLM</option>
-        </select>
+        <div className="vault-assets" role="group" aria-label={{en:"Vault asset",bn:"ভল্টের সম্পদ",hi:"वॉल्ट एसेट"}[locale]}>
+          {(["USDC","XLM"] as const).map(token=>
+            <button key={token} type="button" aria-pressed={token===asset} onClick={()=>{
+              if(token===asset)return;
+              setAsset(token);
+              setErrorMsg(null);
+              setStableAmount("");
+              setXlmAmount("");
+              setStableAction("deposit");
+              setXlmAction("deposit");
+            }}><TokenIcon symbol={token} size={21}/>{token}</button>)}
+        </div>
       </div>
       <div className="dash-tabs" role="group" aria-label={t.tabVault}>
         {(["deposit","withdraw","repay"] as const).map(item => item === "repay" && !stable ? null :
@@ -285,7 +291,7 @@ export function VaultPanel({
         <Row label={c.debt}>{realSnapshot ? formatFixed7(realSnapshot.debtUsdc7,2)+" USDC" : "—"}</Row>
       </div>}
       {stable ? <>
-        <p className="dash-note">Kavach uses available USDC first. Adding money alone does not switch on protection. You set and sign the rule in Guard.</p>
+        <p className="dash-note">Clutch uses available USDC first. Adding money alone does not switch on protection. Open Clutch to set and sign your rule.</p>
         <p className="dash-note">{t.yieldNotEnabledLine}</p>
         <p className="dash-warning">{c.risk}</p>
       </> : <p className="dash-note">XLM {t.xlmReserveUnusedLabel}. Idle XLM is separate from the collateral you supply on Blend.</p>}

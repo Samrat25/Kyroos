@@ -418,8 +418,8 @@ export function GuardPanel({
           </> : <>
             <ol className="dash-list">
               <li><strong>Check both prices</strong><p>Missing, stale or conflicting feeds stop repayment.</p></li>
-              <li><strong>Use your USDC reserve</strong><p>{timingError ? "Choose a valid trigger and target." : "At "+triggerHf+", Kavach can repay toward a health factor of "+targetHf+"."}</p></li>
-              <li><strong>Sell collateral only if needed</strong><p>If USDC runs short, Kavach may sell XLM within your signed limits.</p></li>
+              <li><strong>Use your USDC reserve</strong><p>{timingError ? "Choose a valid trigger and target." : "At "+triggerHf+", Clutch can repay toward a health factor of "+targetHf+"."}</p></li>
+              <li><strong>Sell collateral only if needed</strong><p>If USDC runs short, Clutch may sell XLM within your signed limits.</p></li>
             </ol>
           </>}
           {state.pricesBlocked && <button className="dash-link" onClick={()=>go("oracle")}>{c.prices} →</button>}
@@ -512,7 +512,7 @@ export function GuardPanel({
               <Alert className="border-amber-500/40 bg-amber-500/10">
                 <AlertTriangle className="size-4 text-amber-600 dark:text-amber-400" />
                 <AlertTitle className="text-xs font-semibold text-amber-700 dark:text-amber-300">
-                  Simulation Guard Stale / Halted ({simulationGuardStatus?.status})
+                  Simulation price check Stale / Halted ({simulationGuardStatus?.status})
                 </AlertTitle>
                 <AlertDescription className="text-xs text-muted-foreground">
                   SimulationDualOracleGuard (XLM) is currently {simulationGuardStatus?.status}
@@ -535,13 +535,13 @@ export function GuardPanel({
                   </div>
                 </div>
                 <Badge variant="outline" className="text-[10px]">
-                  Simulation Guard: {simulationGuardStatus?.status ?? t.unavailable}
+                  Simulation price check: {simulationGuardStatus?.status ?? t.unavailable}
                 </Badge>
               </div>
 
               <div className="grid gap-3 sm:grid-cols-4 text-xs tabular-nums">
                 <div className="rounded-md border border-border bg-card p-2.5">
-                  <div className="text-[10px] text-muted-foreground">Simulation Guard XLM</div>
+                  <div className="text-[10px] text-muted-foreground">Simulation price check XLM</div>
                   <div className="mt-0.5 font-semibold text-foreground">
                     {simulationGuardStatus?.guardPrice14
                       ? `$${(Number(simulationGuardStatus.guardPrice14) / 1e14).toFixed(4)}`

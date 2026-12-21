@@ -1,8 +1,8 @@
 import { useState } from "react";
 import { Area, AreaChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
-import { ArrowUpRight, ChartLine, CircleDollarSign } from "lucide-react";
+import { ArrowUpRight, ChartLine } from "lucide-react";
 import type { LiveTestnetSnapshot, OracleHistorySnapshot } from "@kyroos/sdk";
-import { useDesk } from "./Desk";
+import { TokenIcon, useDesk } from "./Desk";
 
 type Props = {
   history: OracleHistorySnapshot | null;
@@ -12,9 +12,9 @@ type Props = {
 const time=(s:number)=>new Date(s*1000).toISOString().slice(11,16);
 const dollars=(n:number)=>"$"+n.toFixed(6);
 const copy={
-  en:["Guard price","Recent high","Recent low","Last tick","Price history","Historical data only","Waiting for price history"],
-  bn:["গার্ডের দাম","সর্বোচ্চ","সর্বনিম্ন","শেষ আপডেট","মূল্যের ইতিহাস","শুধু আগের তথ্য","দাম আসছে"],
-  hi:["गार्ड मूल्य","उच्चतम","न्यूनतम","अंतिम अपडेट","मूल्य इतिहास","केवल पुराना डेटा","मूल्य की प्रतीक्षा"],
+  en:["Oracle price","Recent high","Recent low","Last tick","Price history","Historical data only","Waiting for price history"],
+  bn:["ওরাকল মূল্য","সর্বোচ্চ","সর্বনিম্ন","শেষ আপডেট","মূল্যের ইতিহাস","শুধু আগের তথ্য","দাম আসছে"],
+  hi:["ओरेकल मूल्य","उच्चतम","न्यूनतम","अंतिम अपडेट","मूल्य इतिहास","केवल पुराना डेटा","मूल्य की प्रतीक्षा"],
 };
 export function MarketChart({history,market,loading}:Props) {
   const {t,go,locale}=useDesk();
@@ -36,7 +36,7 @@ export function MarketChart({history,market,loading}:Props) {
   const gap=latest?Math.max((high-low)/6,0.000001):0;
   return <section className="market-chart" aria-label={words[4]}>
     <div className="market-strip">
-      <div className="market-pair"><CircleDollarSign size={25}/><div><b>XLM / USDC</b><small>Blend V2</small></div></div>
+      <div className="market-pair"><span className="pair-marks" aria-hidden="true"><TokenIcon symbol="XLM" size={31}/><TokenIcon symbol="USDC" size={31}/></span><div><b>XLM / USDC</b><small>Blend V2</small></div></div>
       <div><small>{asset} · {words[0]}</small><b>{guard}</b></div>
       <div><small>{words[1]}</small><b>{latest?dollars(high):"—"}</b></div>
       <div><small>{words[2]}</small><b>{latest?dollars(low):"—"}</b></div>

@@ -115,7 +115,7 @@ export function DiagnosticsPanel({ t, realSnapshot, oracleHistory, keeperOnline,
       fix: "Start dry-run keeper: KEEPER_EXECUTE=false pnpm --filter @kyroos/keeper start",
     },
     {
-      name: "Real Guard XLM (Reflector / RedStone)",
+      name: "Oracle check XLM (Reflector / RedStone)",
       level: xlmRep?.status === "OK" ? "PASS" : xlmRep?.status === "UNAVAILABLE" ? "FAIL" : "WARN",
       detail: xlmRep
         ? `status=${xlmRep.status} · age=${xlmRep.ageSecs ?? "—"}s · spread=${xlmRep.spreadBps ?? "—"} bps`
@@ -123,7 +123,7 @@ export function DiagnosticsPanel({ t, realSnapshot, oracleHistory, keeperOnline,
       fix: "Inspect live feed staleness with: node scripts/check-oracles.mjs",
     },
     {
-      name: "Real Guard USDC (Reflector / RedStone)",
+      name: "Oracle check USDC (Reflector / RedStone)",
       level: usdcRep?.status === "OK" ? "PASS" : usdcRep?.status === "UNAVAILABLE" ? "FAIL" : "WARN",
       detail: usdcRep
         ? `status=${usdcRep.status} · age=${usdcRep.ageSecs ?? "—"}s · spread=${usdcRep.spreadBps ?? "—"} bps`
@@ -136,7 +136,7 @@ export function DiagnosticsPanel({ t, realSnapshot, oracleHistory, keeperOnline,
       detail: simGuard
         ? `status=${simGuard.status} · age=${simGuard.ageSecs ?? "—"}s · spread=${simGuard.spreadBps ?? "—"} bps`
         : "Simulation oracle status pending",
-      fix: "Use Refresh Simulation Oracle Prices in Guard -> Crash Lab (simulation)",
+      fix: "Use Refresh Simulation Oracle Prices in Clutch → Crash Lab (simulation)",
     },
     {
       name: "Real Blend Pool (CCEBVD...)",
@@ -156,7 +156,7 @@ export function DiagnosticsPanel({ t, realSnapshot, oracleHistory, keeperOnline,
     ["Real Blend Pool (Testnet)", cfg.blendV2.pool],
     ["Simulation Oracle A", cfg.kyroos.simulationOracleA],
     ["Simulation Oracle B", cfg.kyroos.simulationOracleB],
-    ["Simulation Guard", cfg.kyroos.simulationDualOracleGuard],
+    ["Simulation price check", cfg.kyroos.simulationDualOracleGuard],
     ["Simulation Pool", cfg.kyroos.simulationPool],
     ["Simulation Policy", cfg.kyroos.simulationKyroosPolicy],
     ["Simulation Protector", cfg.kyroos.simulationKyroosProtector],

@@ -170,7 +170,7 @@ export function OraclePills({s,now}:Pick<Data,"s"|"now">){
   const {t}=useCopy();
   return <div className="oracle-pills">{(["xlmPrice","usdcPrice"] as const).map((k,i)=><span key={k}>
     {i?"USDC":"XLM"} · <b data-truth={k}>{s?.oracleStatus==="OK" && s[k].pMin14 ? "$"+(Number(s[k].pMin14)/1e14).toFixed(6):t.unavailable}</b>
-  </span>)}<span>{reason(s,now)??"Guard prices"}</span></div>;
+  </span>)}<span>{reason(s,now)??"Oracle prices"}</span></div>;
 }
 export function BufferCoverage({s}:{s:Snap}){
   const {n,t}=useCopy();

@@ -35,8 +35,7 @@
   padding:0 clamp(22px, 2.5vw, 64px);height:var(--bar);border-bottom:1px solid var(--line)
 }
 .ky-brand {font-size:clamp(25px,2.05vw,36px);font-weight:620;letter-spacing:-.065em;gap:.3em;line-height:1}
-.ky-brand img {width:1.07em;height:1.07em}
-.light .ky-brand img {filter:invert(1)}
+.ky-brand img {width:1.25em;height:1.25em;border-radius:24%}
 .ky-nav {gap:clamp(22px,2.7vw,60px);position:absolute;left:50%;transform:translateX(-50%);font-size:clamp(14px,1.05vw,19px);letter-spacing:-.025em;white-space:nowrap}
 .ky-nav>a, .ky-resources>button {color:color-mix(in srgb,var(--ink) 74%,var(--paper));padding:10px 0;gap:5px;transition:color .18s}
 .ky-nav>a:hover, .ky-resources>button:hover, .ky-resources>button[aria-expanded=true] {color:var(--ink)}
@@ -137,16 +136,18 @@
 .ky-scene {--progress:0;--blend:0}
 .ky-film {position:absolute;inset:0;width:100%;height:100%;object-fit:cover;object-position:50% 45%;pointer-events:none;opacity:0}
 .ky-scroll {display:none}
-@media (prefers-reduced-motion:no-preference) {
-  .orbit-active {padding-bottom:0}
+.ky-motion {position:absolute;left:var(--side);bottom:24px;z-index:2;display:flex;gap:7px;align-items:center;padding:9px 13px;border:1px solid #ffffff42;border-radius:22px;color:white;background:#080919ad;font-size:13px;max-width:calc(100% - 100px)}
+.ky-motion:hover {background:#392961}
+.orbit-active {padding-bottom:0}
   .orbit-active::after {content:"";display:block;height:94svh}
   .orbit-active .ky-hero {position:sticky;top:var(--bar);background:var(--paper)}
-  .orbit-active .ky-film {opacity:var(--blend);transform:scale(calc(1 + var(--progress) * .035))}
+  .orbit-active .ky-film {transform:scale(calc(1 + var(--progress) * .045))}
   .orbit-active .ky-art img {transform:scale(calc(1 + var(--blend) * .24));transform-origin:52% 42%}
   .orbit-active .ky-art::after {background:linear-gradient(90deg,#03040a66,transparent 28%,transparent 72%,#03040a66),linear-gradient(transparent 72%,#01031185)}
   .orbit-active .ky-scroll {position:absolute;left:var(--side);bottom:clamp(22px,2.1vw,44px);z-index:2;display:flex;align-items:center;gap:10px;font-size:13px;color:#f5f6ff;text-shadow:0 1px 8px #000}
   .ky-scroll span {display:block;height:1px;width:clamp(48px,6vw,108px);background:#ffffff47}
   .ky-scroll span::after {content:"";display:block;height:2px;background:#c5d8ff;transform-origin:left;transform:scaleX(var(--progress));box-shadow:0 0 9px #7ca5ff}
+@media (prefers-reduced-motion:no-preference) {
   .ky-scroll svg {animation:ky-nudge 2s ease-in-out 2}
   .ky-caption h1 {animation:ky-arrive .75s cubic-bezier(.16,1,.3,1) both}
   .ky-pill svg,.ky-text-link svg {transition:translate .24s ease}
@@ -160,6 +161,7 @@
       animation-range:entry 0% entry 48%;
     }
   }
+}
   @media(max-width:760px) {
     .orbit-active::after {height:75svh}
     .ky-film {object-position:57% 47%}
@@ -169,7 +171,6 @@
     .orbit-active::after {height:45svh}
     .orbit-active .ky-art {height:55svh}
   }
-}
 @media(max-width:940px) {
   .ky-header {position:relative}
   .ky-section {scroll-margin-top:0}
@@ -182,19 +183,37 @@
 /* A continuous editorial spread with one scroll-driven image and a reading rail. */
 .ky-hero {display:grid;grid-template-columns:minmax(0,1fr) clamp(312px,25vw,490px)}
 .ky-feature {min-width:0;display:flex;flex-direction:column}
-.ky-hero .ky-caption {min-height:0;padding:clamp(32px,4.3svh,76px) var(--side);border-top:0;flex:1}
+.ky-hero .ky-caption {min-height:0;padding:clamp(32px,4.3svh,76px) var(--side);border-top:0;flex:1;position:relative;isolation:isolate;overflow:hidden}
+.ky-hero .ky-caption::before {
+  content:"";position:absolute;right:-6vw;top:-30%;height:160%;aspect-ratio:1;z-index:-1;
+  background:url("/kyroos-k.png") center / cover no-repeat;
+  mask-image:linear-gradient(90deg,transparent 5%,#000 82%);opacity:.17;
+}
+.orbit-active .ky-caption::before {translate:calc(var(--progress) * -3vw) 0}
+.light .ky-hero .ky-caption::before {opacity:.16}
 .ky-hero .ky-caption h1 {font-size:min(10vw,16.3svh);line-height:.95;letter-spacing:-.075em;font-weight:470}
-.ky-hero .ky-caption h1 span {color:#a9bcff}
+.ky-hero .ky-caption h1 span {background:linear-gradient(100deg,#9fbaff,#c5abff 60%,#f5a8e0);background-clip:text;color:transparent}
 .light .ky-hero .ky-caption h1 span {color:#455bb0}
 .ky-home:not(:lang(en)) .ky-caption h1 {font-size:min(6.2vw,10svh);line-height:1.23;letter-spacing:-.03em}
 .ky-hero .ky-art {height:clamp(290px,45svh,42vw);border-bottom:1px solid var(--line)}
 .ky-rail {border-left:1px solid var(--line);border-bottom:1px solid var(--line);display:grid;grid-template-rows:1fr auto}
 .ky-invite,.ky-chapters {padding:clamp(24px,2.5vw,55px)}
-.ky-invite {background:#dce4ff;color:#121524;display:flex;flex-direction:column;align-items:flex-start;gap:26px}
+.ky-invite {position:relative;isolation:isolate;overflow:hidden;color:#f3f6ff;display:flex;flex-direction:column;align-items:flex-start;gap:20px;background:radial-gradient(ellipse at 53% 32%,#532a78 0%,#1e183d 43%,#0c1021 84%);border-bottom:1px solid #33294b}
+.ky-invite::before {content:"";position:absolute;inset:0;z-index:-1;background-image:linear-gradient(#9cbdff0d 1px,transparent 1px),linear-gradient(90deg,#9cbdff0d 1px,transparent 1px);background-size:30px 30px;mask-image:linear-gradient(#000 35%,transparent 82%)}
+.ky-invite>span {color:#c1d3ff}
+.ky-emblem {flex:1;width:100%;min-height:96px;max-height:clamp(110px,21svh,270px);height:0;align-self:center;overflow:visible;filter:drop-shadow(0 6px 19px #4270ec45)}
+.ky-emblem-spin {transform-origin:160px 90px}
+.film-ready .ky-film {opacity:var(--blend)}
+.ky-play {position:absolute;right:26px;bottom:24px;z-index:2;display:grid;place-items:center;color:white;background:#080f22aa;border:1px solid #ffffff65;border-radius:50%;width:42px;height:42px;backdrop-filter:blur(6px)}
+.ky-play:hover {background:#263962}
+.orbit-active .ky-emblem-spin {transform:rotate(calc(var(--progress) * 145deg))}
+.orbit-active .ky-emblem {transform:translateY(calc(var(--progress) * -6px))}
+.orbit-active .ky-feature .ky-caption h1 {transform-origin:left center;scale:calc(1 - var(--progress) * .06)}
+.orbit-active .ky-feature .ky-caption h1 span {display:inline-block;translate:calc(var(--progress) * 4vw) 0}
 .ky-invite>span,.ky-chapters a span {font:11px/1.5 ui-monospace,monospace;letter-spacing:.07em}
 .ky-invite p {font-size:clamp(32px,2.65vw,58px);line-height:1.04;font-weight:510;letter-spacing:-.055em;margin-top:auto}
-.ky-invite .ky-pill {background:#111421;color:white;font-size:16px;height:49px;border-radius:9px;justify-content:space-between;width:100%}
-.ky-invite .ky-pill:hover {background:#283665}
+.ky-invite .ky-pill {background:linear-gradient(105deg,#c4d6ff,#e1c8ff 72%,#fac5e6);color:#0a1430;font-size:16px;height:49px;border-radius:9px;justify-content:space-between;width:100%}
+.ky-invite .ky-pill:hover {background:#e2ecff}
 .ky-hero .ky-chapters {background:color-mix(in srgb,var(--ink) 4%,var(--paper))}
 .ky-hero .ky-chapters h2 {font-size:20px;color:var(--glow);margin-bottom:23px;letter-spacing:-.025em}
 .ky-chapters a {display:grid;grid-template-columns:23px 1fr 16px;gap:6px;align-items:center;border-top:1px solid var(--line);padding:15px 0;font-size:14px}
@@ -210,7 +229,7 @@
 @media(min-width:941px) and (max-height:780px) {
   .ky-hero .ky-caption h1 {font-size:min(9vw,14svh)}
   .ky-invite,.ky-chapters {padding:22px 26px}
-  .ky-invite {gap:20px}
+  .ky-invite {gap:13px}
   .ky-chapters a {padding:11px 0}
   .ky-hero .ky-art {height:44svh}
 }
@@ -222,6 +241,8 @@
   .ky-hero .ky-art {height:clamp(230px,40svh,445px)}
   .ky-rail {border-left:0;display:block}
   .ky-chapters,.ky-invite>span,.ky-net {display:none}
+  .ky-emblem {flex:none;width:112px;height:80px;min-height:0}
+  .ky-play {right:22px;bottom:20px;width:37px;height:37px}
   .ky-invite {padding:22px var(--side);gap:18px;flex-direction:row;align-items:center;justify-content:space-between}
   .ky-invite p {font-size:clamp(22px,4.2vw,32px);margin:0}
   .ky-invite .ky-pill {width:auto;flex:none;gap:12px;padding:0 16px;font-size:14px;height:43px}
@@ -229,7 +250,11 @@
   .ky-rules article:last-child {border-bottom:0}
 }
 @media(max-width:510px){
+  .ky-hero .ky-art {height:clamp(230px,calc(100svh - 25vw - 308px),51svh)}
+  .ky-motion {bottom:20px;font-size:12px}
   .ky-invite {align-items:stretch;flex-direction:column}
-  .ky-invite p {font-size:26px;max-width:19ch}
+  .ky-invite p {font-size:23px;max-width:calc(100% - 94px);min-height:58px}
+  .ky-emblem {width:125px;height:80px;position:absolute;top:14px;right:7px}
+  .ky-invite .ky-pill {z-index:1}
   .ky-invite .ky-pill {height:46px}
 }
