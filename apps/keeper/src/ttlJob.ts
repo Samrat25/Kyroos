@@ -122,34 +122,11 @@ export function collectConfiguredPersistentTargets(
     }
   }
 
-  // Policy Allowlist persistent entries
+  // AllowedPool and AllowedAdapter live inside the policy instance, not separate entries.
   const policyContracts = [
-    { label: "kyroosPolicy", id: cfg.kyroos.kyroosPolicy, adapter: cfg.kyroos.swapAdapter },
-    { label: "simulationKyroosPolicy", id: cfg.kyroos.simulationKyroosPolicy, adapter: cfg.kyroos.simulationSwapAdapter },
+    { label: "kyroosPolicy", id: cfg.kyroos.kyroosPolicy },
+    { label: "simulationKyroosPolicy", id: cfg.kyroos.simulationKyroosPolicy },
   ];
-  for (const pol of policyContracts) {
-    if (!pol.id) continue;
-    if (cfg.kyroos.simulationPool) {
-      targets.push(
-        scPersistentTarget(
-          pol.label,
-          pol.id,
-          "AllowedPool(simulationPool)",
-          xdr.ScVal.scvVec([scSym("AllowedPool"), scAddr(cfg.kyroos.simulationPool)]),
-        ),
-      );
-    }
-    if (cfg.blendV2.pool) {
-      targets.push(
-        scPersistentTarget(pol.label, pol.id, "AllowedPool(blendV2)", xdr.ScVal.scvVec([scSym("AllowedPool"), scAddr(cfg.blendV2.pool)])),
-      );
-    }
-    if (pol.adapter) {
-      targets.push(
-        scPersistentTarget(pol.label, pol.id, "AllowedAdapter", xdr.ScVal.scvVec([scSym("AllowedAdapter"), scAddr(pol.adapter)])),
-      );
-    }
-  }
 
   // Per-Smart-Account persistent entries (params, bound rules, runtime, protector rule, pool positions, kUSDC balance)
   for (const acc of watchedAccounts) {
@@ -202,6 +179,12 @@ export function collectConfiguredPersistentTargets(
   return targets;
 }
 
+export function watchedAccountInstances(accounts: Array<{smartAccount:string}>): TtlTarget[] {
+  return [...new Set(accounts.map(a=>a.smartAccount))].map(contractId=>({
+    label: "smartAccount", contractId, storageKind: "instance",
+  }));
+}
+
 export function buildContractDataLedgerKey(
   contractId: string,
   storageKind: TtlStorageKind,
@@ -232,6 +215,7 @@ export async function runContractTtlJob(opts: {
   thresholdLedgers?: number;
   extendToLedgers?: number;
   contracts?: TtlTarget[];
+  realPoolOnly?: boolean;
   watchedAccounts?: Array<{ smartAccount: string; ruleId?: number | null }>;
   rpcAdapter?: {
     getInstanceTtl: (contractId: string, keyTag?: string) => Promise<number | null>;
@@ -245,11 +229,30 @@ export async function runContractTtlJob(opts: {
   const contracts: TtlTarget[] =
     opts.contracts ?? [
       ...collectConfiguredContractIds().map((c) => ({ ...c, storageKind: "instance" as const })),
+      ...watchedAccountInstances(opts.watchedAccounts ?? []),
       ...collectConfiguredPersistentTargets(opts.watchedAccounts ?? []),
-    ];
+    ].filter(t => !opts.realPoolOnly || (!t.label.startsWith("simulation") && t.label !== "kusdc"));
   const server = opts.rpcAdapter ? null : new rpc.Server(opts.rpcUrl);
   const results: ContractTtlReportEntry[] = [];
 
+  // Bound the number of RPCs during the periodic check, including cold start.
+  // Only a successful batch can prove a key is missing.
+  const lifetime = new Map<string,number>();
+  const failed = new Set<string>();
+  if (server) {
+    const keys=contracts.map(c=>buildContractDataLedgerKey(c.contractId,c.storageKind??"instance",c.persistentKey));
+    for (let i=0; i<keys.length; i+=50) {
+      const batch=keys.slice(i,i+50);
+      try {
+        const response=await server.getLedgerEntries(...batch);
+        for (const entry of response.entries) {
+          if (entry.liveUntilLedgerSeq!=null) lifetime.set(entry.key.toXDR("base64"),entry.liveUntilLedgerSeq);
+        }
+      } catch {
+        for (const key of batch) failed.add(key.toXDR("base64"));
+      }
+    }
+  }
   for (const item of contracts) {
     const storageKind: TtlStorageKind = item.storageKind ?? "instance";
     try {
@@ -262,9 +265,9 @@ export async function runContractTtlJob(opts: {
         }
       } else {
         const key = buildContractDataLedgerKey(item.contractId, storageKind, item.persistentKey);
-        const resp = await server!.getLedgerEntries(key);
-        const entry = resp.entries?.[0];
-        liveUntilLedger = entry?.liveUntilLedgerSeq ?? null;
+        const id=key.toXDR("base64");
+        if (failed.has(id)) throw new Error("TTL batch read unavailable");
+        liveUntilLedger = lifetime.get(id) ?? null;
       }
 
       if (liveUntilLedger === null) {

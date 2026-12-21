@@ -622,6 +622,15 @@ export async function fetchLiveTestnetSnapshot(
   rpcUrlOverride?: string,
   options?: { simulationMode?: boolean },
 ): Promise<LiveTestnetSnapshot> {
+  const read = await createTestnetRoundReader(rpcUrlOverride, options);
+  return read(accountAddress);
+}
+
+/** A single pinned RPC and market read. Discard after the current keeper round. */
+export async function createTestnetRoundReader(
+  rpcUrlOverride?: string,
+  options?: { simulationMode?: boolean },
+): Promise<(address: string | null) => Promise<LiveTestnetSnapshot>> {
   const cfg = getTestnetConfig();
   const rpcUrl = rpcUrlOverride ?? cfg.sorobanRpc;
   const server = new rpc.Server(rpcUrl);
@@ -773,119 +782,127 @@ export async function fetchLiveTestnetSnapshot(
   const xlmReserve = parseReserve(cfg.tokens.xlmSac, xlmResRaw as Record<string, unknown>);
   const usdcReserve = parseReserve(debtTokenId, usdcResRaw as Record<string, unknown>);
 
-  let walletXlmBalance7 = 0n;
-  let walletUsdcBalance7 = 0n;
-  let collateralXlm7 = 0n;
-  let debtUsdc7 = 0n;
-  let hf7: bigint | null = null;
-  let protectorRuleId: number | null = null;
-  let policyState: LivePolicyView | null = null;
-  const accountKind = accountAddress ? (accountAddress.startsWith("C") ? "smart-account" : "classic") : null;
+  const fetchedAt = nowSecs * 1000;
+  return async function readAccount(accountAddress: string | null): Promise<LiveTestnetSnapshot> {
+    if (Date.now() - fetchedAt > 30_000) throw new Error("Expired Testnet market read");
+    let walletXlmBalance7 = 0n;
+    let walletUsdcBalance7 = 0n;
+    let collateralXlm7 = 0n;
+    let debtUsdc7 = 0n;
+    let hf7: bigint | null = null;
+    let protectorRuleId: number | null = null;
+    let policyState: LivePolicyView | null = null;
+    const accountKind = accountAddress ? (accountAddress.startsWith("C") ? "smart-account" : "classic") : null;
 
-  if (accountAddress) {
-    const addrVal = Address.fromString(accountAddress).toScVal();
-    const [xlmBalRaw, usdcBalRaw, posRaw, ruleRaw] = await Promise.all([
-      simulateRead(server, cfg.tokens.xlmSac, "balance", [addrVal]),
-      debtTokenId === cfg.tokens.blendUsdc
-        ? readBlendUsdcBalance(server, accountAddress)
-        : simulateRead(server, debtTokenId, "balance", [addrVal]),
-      simulateRead(server, poolId, "get_positions", [addrVal]),
-      accountAddress.startsWith("C")
-        ? simulateRead(server, protectorId, "get_protector_rule", [addrVal]).catch(() => null)
-        : Promise.resolve(null),
-    ]);
+    if (accountAddress) {
+      const addrVal = Address.fromString(accountAddress).toScVal();
+      const [xlmBalRaw, usdcBalRaw, posRaw, ruleRaw] = await Promise.all([
+        simulateRead(server, cfg.tokens.xlmSac, "balance", [addrVal]),
+        debtTokenId === cfg.tokens.blendUsdc
+          ? readBlendUsdcBalance(server, accountAddress)
+          : simulateRead(server, debtTokenId, "balance", [addrVal]),
+        simulateRead(server, poolId, "get_positions", [addrVal]),
+        accountAddress.startsWith("C")
+          ? simulateRead(server, protectorId, "get_protector_rule", [addrVal]).catch(() => null)
+          : Promise.resolve(null),
+      ]);
 
-    walletXlmBalance7 = tokenBalance(xlmBalRaw);
-    walletUsdcBalance7 = tokenBalance(usdcBalRaw);
+      walletXlmBalance7 = tokenBalance(xlmBalRaw);
+      walletUsdcBalance7 = tokenBalance(usdcBalRaw);
 
-    if (!posRaw || typeof posRaw !== "object") throw new Error("Pool positions unavailable");
-    const posObj = posRaw as {
-      collateral?: Record<number | string, bigint | string | number>;
-      liabilities?: Record<number | string, bigint | string | number>;
+      if (!posRaw || typeof posRaw !== "object") throw new Error("Pool positions unavailable");
+      const posObj = posRaw as {
+        collateral?: Record<number | string, bigint | string | number>;
+        liabilities?: Record<number | string, bigint | string | number>;
+      };
+      for (const balances of [posObj.collateral, posObj.liabilities]) {
+        if (!balances || typeof balances !== "object" || Array.isArray(balances)) {
+          throw new Error("Incomplete pool positions");
+        }
+      }
+      const bTokens = BigInt(posObj.collateral?.[xlmReserve.index] ?? 0);
+      const dTokens = BigInt(posObj.liabilities?.[usdcReserve.index] ?? 0);
+      collateralXlm7 = bTokens > 0n ? mulDivFloor(bTokens, xlmReserve.bRate12, SCALAR_12) : 0n;
+      debtUsdc7 = dTokens > 0n ? mulDivCeil(dTokens, usdcReserve.dRate12, SCALAR_12) : 0n;
+
+      if (debtUsdc7 > 0n) {
+        if (xlmPrice.pMin14 !== null && usdcPrice.pMax14 !== null) {
+          hf7 = computeHealthFactor7(
+            collateralXlm7,
+            xlmPrice.pMin14,
+            xlmReserve.cFactor7,
+            debtUsdc7,
+            usdcPrice.pMax14,
+            usdcReserve.lFactor7,
+          );
+        } else {
+          hf7 = null;
+        }
+      } else if (collateralXlm7 > 0n) {
+        hf7 = 999_000_000n;
+      }
+
+      if (typeof ruleRaw === "number") {
+        protectorRuleId = ruleRaw;
+        const psRaw = (await simulateRead(server, policyId, "get_policy_state", [
+          addrVal,
+          xdr.ScVal.scvU32(protectorRuleId),
+        ]).catch(() => null)) as { params?: Record<string, unknown>; runtime?: Record<string, unknown> } | null;
+
+        if (psRaw?.params && psRaw?.runtime) {
+          const p = psRaw.params;
+          const r = psRaw.runtime;
+          policyState = {
+            ruleId: protectorRuleId,
+            protector: String(p.protector),
+            blendPool: String(p.blend_pool),
+            swapAdapter: String(p.swap_adapter),
+            collateralAsset: String(p.collateral_asset),
+            debtAsset: String(p.debt_asset),
+            triggerHf7: BigInt(p.trigger_hf_7 as bigint),
+            targetHf7: BigInt(p.target_hf_7 as bigint),
+            maxCostBps: BigInt(p.max_cost_bps as bigint),
+            maxRepayPerAction: BigInt(p.max_repay_per_action as bigint),
+            dailyCap: BigInt(p.daily_cap as bigint),
+            cooldownLedgers: Number(p.cooldown_ledgers),
+            enabled: Boolean(r.enabled),
+            paused: Boolean(r.paused),
+            lastActionLedger: Number(r.last_action_ledger),
+            dailyRepaid: BigInt(r.daily_repaid as bigint),
+          };
+        }
+      }
+    }
+
+    const elapsed = Date.now() - fetchedAt;
+    if (elapsed > 30_000) throw new Error("Expired Testnet market read");
+    const expired = [xlmPrice, usdcPrice].some(pair =>
+      [pair.refAgeSecs, pair.secAgeSecs].some(age => age !== null && age + Math.floor(elapsed/1000) > ageLimit));
+    return {
+      ledgerSequence,
+      poolStatus,
+      oracleStatus: oracleStatus === "OK" && expired ? "HALT_STALE" : oracleStatus,
+      oracleSpreadBps,
+      oracleMaxDevBps,
+      oracleMaxAgeSecs: Number.isSafeInteger(ageLimit) && ageLimit > 0 ? ageLimit : null,
+      blendPoolOracleXlm14,
+      blendPoolOracleUsdc14,
+      blendPoolOracleSynced,
+      xlmPrice,
+      usdcPrice,
+      xlmReserve,
+      usdcReserve,
+      accountAddress,
+      accountKind,
+      walletXlmBalance7,
+      walletUsdcBalance7,
+      collateralXlm7,
+      debtUsdc7,
+      hf7,
+      protectorRuleId,
+      policyState,
+      fetchedAt,
     };
-    for (const balances of [posObj.collateral, posObj.liabilities]) {
-      if (!balances || typeof balances !== "object" || Array.isArray(balances)) {
-        throw new Error("Incomplete pool positions");
-      }
-    }
-    const bTokens = BigInt(posObj.collateral?.[xlmReserve.index] ?? 0);
-    const dTokens = BigInt(posObj.liabilities?.[usdcReserve.index] ?? 0);
-    collateralXlm7 = bTokens > 0n ? mulDivFloor(bTokens, xlmReserve.bRate12, SCALAR_12) : 0n;
-    debtUsdc7 = dTokens > 0n ? mulDivCeil(dTokens, usdcReserve.dRate12, SCALAR_12) : 0n;
-
-    if (debtUsdc7 > 0n) {
-      if (xlmPrice.pMin14 !== null && usdcPrice.pMax14 !== null) {
-        hf7 = computeHealthFactor7(
-          collateralXlm7,
-          xlmPrice.pMin14,
-          xlmReserve.cFactor7,
-          debtUsdc7,
-          usdcPrice.pMax14,
-          usdcReserve.lFactor7,
-        );
-      } else {
-        hf7 = null;
-      }
-    } else if (collateralXlm7 > 0n) {
-      hf7 = 999_000_000n;
-    }
-
-    if (typeof ruleRaw === "number") {
-      protectorRuleId = ruleRaw;
-      const psRaw = (await simulateRead(server, policyId, "get_policy_state", [
-        addrVal,
-        xdr.ScVal.scvU32(protectorRuleId),
-      ]).catch(() => null)) as { params?: Record<string, unknown>; runtime?: Record<string, unknown> } | null;
-
-      if (psRaw?.params && psRaw?.runtime) {
-        const p = psRaw.params;
-        const r = psRaw.runtime;
-        policyState = {
-          ruleId: protectorRuleId,
-          protector: String(p.protector),
-          blendPool: String(p.blend_pool),
-          swapAdapter: String(p.swap_adapter),
-          collateralAsset: String(p.collateral_asset),
-          debtAsset: String(p.debt_asset),
-          triggerHf7: BigInt(p.trigger_hf_7 as bigint),
-          targetHf7: BigInt(p.target_hf_7 as bigint),
-          maxCostBps: BigInt(p.max_cost_bps as bigint),
-          maxRepayPerAction: BigInt(p.max_repay_per_action as bigint),
-          dailyCap: BigInt(p.daily_cap as bigint),
-          cooldownLedgers: Number(p.cooldown_ledgers),
-          enabled: Boolean(r.enabled),
-          paused: Boolean(r.paused),
-          lastActionLedger: Number(r.last_action_ledger),
-          dailyRepaid: BigInt(r.daily_repaid as bigint),
-        };
-      }
-    }
-  }
-
-  return {
-    ledgerSequence,
-    poolStatus,
-    oracleStatus,
-    oracleSpreadBps,
-    oracleMaxDevBps,
-    oracleMaxAgeSecs: Number.isSafeInteger(ageLimit) && ageLimit > 0 ? ageLimit : null,
-    blendPoolOracleXlm14,
-    blendPoolOracleUsdc14,
-    blendPoolOracleSynced,
-    xlmPrice,
-    usdcPrice,
-    xlmReserve,
-    usdcReserve,
-    accountAddress,
-    accountKind,
-    walletXlmBalance7,
-    walletUsdcBalance7,
-    collateralXlm7,
-    debtUsdc7,
-    hf7,
-    protectorRuleId,
-    policyState,
-    fetchedAt: Date.now(),
   };
 }
 

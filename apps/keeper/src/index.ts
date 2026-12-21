@@ -1,6 +1,7 @@
 import { randomBytes } from "node:crypto";
 import { pathToFileURL } from "node:url";
 import {
+  createTestnetRoundReader,
   fetchLiveTestnetSnapshot,
   getTestnetConfig,
   refreshSimulationOracleTicks,
@@ -267,8 +268,10 @@ async function main() {
       }
 
       let baseSnap: LiveTestnetSnapshot | null = null;
+      let readAccount: Awaited<ReturnType<typeof createTestnetRoundReader>> | undefined;
       try {
-        baseSnap = await fetchLiveTestnetSnapshot(null, provider.url, { simulationMode });
+        readAccount = await createTestnetRoundReader(provider.url, { simulationMode });
+        baseSnap = await readAccount(null);
         const ok =
           baseSnap.oracleStatus === "OK" &&
           baseSnap.xlmPrice.pRef14 !== null &&
@@ -354,9 +357,20 @@ async function main() {
       const vaultsForEval: Parameters<typeof evaluateVaultDecisions>[0] = [];
       const ruleByAccount = new Map<string, number>();
 
-      for (const acct of watched) {
+      // Share one guarded market read, never balances or rules, within the pinned round.
+      // Keep decisions and database updates in the original account order.
+      const reads: PromiseSettledResult<LiveTestnetSnapshot>[] = [];
+      if (readAccount && baseSnap) {
+        const read = readAccount;
+        for (let i=0; i<watched.length; i+=4) {
+          reads.push(...await Promise.allSettled(watched.slice(i,i+4).map(a=>read(a.smartAccount))));
+        }
+      }
+      for (const [index,acct] of watched.entries()) {
         try {
-          const snap = await fetchLiveTestnetSnapshot(acct.smartAccount, provider.url, { simulationMode });
+          const result = reads[index];
+          if (result?.status !== "fulfilled") continue;
+          const snap = result.value;
           if (snap.protectorRuleId !== null) {
             db.upsertWatchedAccount(acct.smartAccount, snap.protectorRuleId, acct.label);
             ruleByAccount.set(acct.smartAccount, snap.protectorRuleId);
@@ -404,6 +418,12 @@ async function main() {
       }
 
       const nowSecs = Math.floor(Date.now() / 1000);
+      const ageLimit = baseSnap?.oracleMaxAgeSecs;
+      if (!baseSnap || !ageLimit || Date.now()-baseSnap.fetchedAt > 30_000 ||
+          [baseSnap.xlmPrice,baseSnap.usdcPrice].some(pair =>
+            [pair.tsRef,pair.tsSec].some(ts=>!ts || nowSecs-Number(ts)>ageLimit))) {
+        for (const input of vaultsForEval) input.guardOk = false;
+      }
       const decisions = evaluateVaultDecisions(
         vaultsForEval,
         {
@@ -412,7 +432,7 @@ async function main() {
           pSec14: lastOracle.xlmRedstone14,
           tsSec: lastOracle.redstoneTsSecs,
           nowSecs,
-          maxAgeSecs: 21_600,
+          maxAgeSecs: ageLimit ?? 0,
           maxDevBps: baseSnap?.oracleMaxDevBps ?? 0n,
         },
         latestLedger,
@@ -521,6 +541,7 @@ async function main() {
       ttlCheckCounter += 1;
       if (shouldRunTtl) {
         const ttlReport = await runContractTtlJob({
+          realPoolOnly: !simulationMode,
           rpcUrl: provider.url,
           latestLedger,
           keeperKeypair,

@@ -9,6 +9,7 @@ import { TelegramAlerter } from "../src/alerts.ts";
 import {
   buildContractDataLedgerKey,
   collectConfiguredPersistentTargets,
+  watchedAccountInstances,
   runContractTtlJob,
 } from "../src/ttlJob.ts";
 import {
@@ -422,6 +423,12 @@ test("TelegramAlerter sends alerts with deduplication and TTL job computes dry-r
   assert.ok(persistentTargets.some((t) => t.keyTag?.startsWith("RuleBound(") && t.storageKind === "persistent"));
   assert.ok(persistentTargets.some((t) => t.keyTag?.startsWith("AccountRule(") && t.storageKind === "persistent"));
   assert.ok(persistentTargets.some((t) => t.keyTag?.startsWith("Positions(") && t.storageKind === "persistent"));
+
+  assert.ok(!persistentTargets.some(t=>t.keyTag?.startsWith("Allowed")));
+  const instances=watchedAccountInstances([{smartAccount:sampleSa},{smartAccount:sampleSa}]);
+  assert.equal(instances.length,1);
+  assert.equal(instances[0]?.storageKind,"instance");
+  assert.equal(instances[0]?.contractId,sampleSa);
 
   // Verify XDR LedgerKey builds for persistent entries
   const firstKey = buildContractDataLedgerKey(
