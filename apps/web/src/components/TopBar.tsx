@@ -28,8 +28,9 @@ export function TopBar({view, onLocaleChange, theme, onToggleTheme, session, bus
   const [menu,setMenu]=useState(false);
   const labels=panels[locale];
   const themeLabel = theme === "dark" ? t.themeLight : t.themeDark;
-  const title=view==="setup"?c.setup:labels[view==="portfolio"?"lend":view];
+  const title=view==="setup"?c.setup:view==="lend"?t.tabLend:view==="portfolio"?t.tabPortfolio:labels[view];
   return <header className="dash-bar">
+    <div className="workspace-nav"><AppNavigation view={view}/></div>
     <div className="meter-heading">
       <button className="meter-menu" aria-label={labels.menu} onClick={()=>setMenu(true)}><Menu size={22}/></button>
       <h1>{title}</h1>

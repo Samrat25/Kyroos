@@ -80,6 +80,13 @@ async function run(){
     await shot("landing");
     await p.locator(".ky-start").click();
     await p.waitForURL(base+"/app");
+    async function enterOverview(){
+      await p.locator(".market-workspace").waitFor({timeout:90000});
+      if(p.viewportSize().width<1171)await p.locator(".meter-menu").click();
+      await p.locator('button[data-view="overview"]:visible').first().click();
+      await p.waitForURL("**/app?view=overview");
+    }
+    await enterOverview();
     await p.locator(".overview-grid").waitFor({timeout:90000});
     await p.waitForFunction(()=>document.querySelector('[data-truth="usdc"]')?.textContent?.includes(".")||document.querySelector(".rpc-warning"),null,{timeout:60000});
     await p.waitForTimeout(2800);
@@ -212,7 +219,7 @@ async function run(){
         await p.setViewportSize({width,height:width===390?844:960});
         const label=(light?"light":"dark")+"-"+width+"-";
         await p.goto(base);await p.locator(".ky-art img").evaluate(i=>i.decode());await shot(label+"home");
-        await p.locator(".ky-start").click();
+        await p.locator(".ky-start").click();await enterOverview();
         await p.locator('[data-truth="usdc"]').waitFor({timeout:60000});
         await p.waitForTimeout(1200);await shot(label+"overview");
         for(const id of ["lend","vault","guard","oracle","activity","diagnostics"]){

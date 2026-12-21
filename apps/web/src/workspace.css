@@ -1,0 +1,146 @@
+.dash.workspace {padding:0;--rail:0;--surface:color-mix(in srgb,var(--card) 70%,var(--background))}
+.workspace .dash-bar {display:flex;position:sticky;top:0;z-index:25;width:100%;max-width:none;height:66px;padding:0 24px;gap:18px;background:var(--card);border-bottom:1px solid var(--border)}
+.workspace .meter-heading {display:none}
+.workspace-nav {flex:1;min-width:0}
+.workspace-nav .side-list {flex-direction:row;align-items:center;gap:clamp(13px,1.5vw,36px);padding:0;overflow:visible;height:65px}
+.workspace-nav .side-list .dash-brand {height:auto;margin:0 10px 0 0;padding:0;font-size:24px;gap:7px}
+.workspace-nav .dash-brand img {width:24px;height:24px}
+.workspace-nav .side-list button {height:100%;white-space:nowrap;font-size:14px;font-weight:480;border-radius:0;border-bottom:2px solid transparent;padding:2px 0 0;background:none}
+.workspace-nav .side-list button svg,.workspace-nav .side-end a {display:none}
+.workspace-nav .side-list [aria-current] {color:var(--foreground);border-color:var(--ice)}
+.workspace-nav .side-end {border:0;margin:0;padding:0;height:100%;display:flex}
+.workspace .dash-utils {flex:none;gap:12px}
+.workspace .dash-utils .dash-pill {font-size:14px;height:38px;border-radius:8px;background:var(--foreground);color:var(--background)}
+.workspace .dash-utils .dash-settings {order:3}
+.workspace .dash-main {padding-top:26px;width:94%;max-width:1440px;gap:18px}
+.workspace .dash-card,.workspace .meter-card {border-radius:12px}
+.workspace .overview-grid {gap:14px}
+.workspace .dash-grid {gap:16px}
+.workspace .dash-submit,.workspace .dash-forward {border-radius:9px}
+.workspace .dash-tabs {border-radius:10px}
+.workspace .dash-tabs button {border-radius:7px}
+.workspace .dash-main .dash-foot {margin-top:0;padding-block:15px}
+.workspace[data-page=lend] .dash-main {max-width:none;padding:0;gap:0;width:100%}
+.workspace[data-page=lend] .dash-foot {margin-inline:24px;border-top:0}
+.market-workspace {display:grid;grid-template-columns:minmax(0,1fr) clamp(370px,29vw,510px);grid-template-rows:auto 1fr;min-height:calc(100svh - 124px);background:var(--surface)}
+.market-workspace>* {min-width:0}
+.market-chart {background:var(--surface);grid-column:1;grid-row:1}
+.market-strip,.market-tools,.market-legend,.market-tools>div,.market-link,.market-pair,.market-details {display:flex;align-items:center}
+.market-strip {border-bottom:1px solid var(--border);gap:clamp(20px,3.2vw,85px);padding:16px 24px}
+.market-strip b,.market-strip small {display:block}
+.market-strip b {font-size:15px;font-weight:530;line-height:1.3}
+.market-strip small {font-size:12px;margin-bottom:4px;color:var(--muted-foreground)}
+.market-strip .market-pair {border-right:1px solid var(--border);padding-right:clamp(20px,3vw,48px);gap:12px;color:var(--ice)}
+.market-pair b {font-size:19px;color:var(--foreground);font-weight:580}
+.market-pair small {margin:2px 0 0}
+.market-tools {gap:14px;padding:9px 20px;border-bottom:1px solid var(--border);font-size:13px;color:var(--muted-foreground)}
+.market-tools>div {gap:4px}
+.market-tools>div+div {border-left:1px solid var(--border);padding-left:14px}
+.market-tools button {padding:5px 9px;border-radius:5px}
+.market-tools button:hover,.market-tools button[aria-pressed=true] {background:color-mix(in srgb,var(--ice) 10%,transparent);color:var(--ice)}
+.market-link {gap:6px;margin-left:auto}
+.market-plot {height:clamp(310px,calc(100svh - 525px),610px);padding-top:51px;position:relative}
+.market-legend {position:absolute;left:24px;top:18px;gap:8px;color:var(--muted-foreground);font-size:13px;flex-wrap:wrap}
+.market-legend span {color:var(--amber);font-size:12px}
+.market-empty {height:100%;display:grid;place-content:center;color:var(--muted-foreground)}
+.workspace .loan-ticket {grid-column:2;grid-row:1/3;padding:22px;border:0;border-left:1px solid var(--border);border-radius:0;gap:16px;background:var(--card)}
+.loan-ticket .dash-tabs {padding:4px;gap:2px}
+.loan-ticket .dash-tabs button {font-size:14px;padding:10px 4px}
+.loan-ticket .dash-tabs button[aria-pressed=true] {background:var(--ice);color:var(--background)}
+.loan-ticket h2 {font-size:23px;font-weight:530;letter-spacing:-.045em;margin:6px 0 -9px}
+.loan-ticket .dash-amount {background:var(--surface);border-radius:10px;padding:14px 16px}
+.loan-ticket .dash-amount input {font-size:32px}
+.loan-ticket .dash-submit {height:48px}
+.loan-ticket .dash-note,.loan-ticket .dash-warning,.ticket-info .dash-line {font-size:13px}
+.ticket-info {border-top:1px solid var(--border);padding-top:12px;display:grid;gap:9px}
+.ticket-info .dash-note {margin:4px 0}
+.position-ledger {background:var(--card);border-block:1px solid var(--border)}
+.workspace .position-ledger .position-tabs {display:flex;flex-wrap:nowrap;overflow:auto;align-items:stretch;padding:0 22px;gap:24px;border-radius:0;border:0;border-bottom:1px solid var(--border)}
+.position-ledger .position-tabs button {background:none;color:var(--muted-foreground);white-space:nowrap;border-radius:0;padding:15px 0;font-size:14px;border-bottom:2px solid transparent}
+.position-ledger .position-tabs button:is(:hover,[aria-pressed=true]) {border-color:var(--ice);color:var(--foreground)}
+.position-content {padding:20px 24px}
+.position-values,.position-content .dash-list {display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:16px}
+.position-content .dash-list {grid-template-columns:repeat(3,minmax(0,1fr));padding:0;counter-reset:item}
+.position-content .dash-list li {display:block;font-size:14px;padding:0 14px 0 0;border:0}
+.position-content .dash-list li:before {content:none}
+.position-content .dash-list p {font-size:13px;margin-top:5px;line-height:1.45}
+.position-values .dash-line {display:flex;flex-direction:column;align-items:start;font-size:13px;gap:8px;padding:0;border:0}
+.position-values .dash-line strong {text-align:left;font-size:15px;font-weight:530}
+.market-details {margin-top:20px;border-top:1px solid var(--border);justify-content:space-between;gap:12px;align-items:start;padding-top:14px}
+.market-details .dash-more {border:0;margin:0;padding:0;flex:auto}
+.market-details .dash-more summary {justify-content:start;padding:0;font-size:13px}
+.market-details .dash-link {flex:none;font-size:13px}
+.position-ledger .timeline {border:0;max-height:420px;overflow:auto}
+@media(min-width:1171px) and (max-width:1380px) {
+  .workspace .dash-bar {padding-inline:16px;gap:9px}
+  .workspace-nav .side-list {gap:14px}
+  .workspace-nav .side-list button {font-size:13px}
+  .workspace-nav .side-list .dash-brand {margin-right:0}
+}
+@media(max-width:1170px) {
+  .workspace-nav {display:none}
+  .workspace .meter-heading {display:flex}
+  .workspace .dash-bar h1 {font-size:21px}
+  .market-strip {gap:18px}
+  .market-strip>div:last-child {display:none}
+  .market-strip .market-pair {padding-right:16px}
+  .position-values {grid-template-columns:1fr 1fr}
+}
+@media(max-width:980px) {
+  .market-workspace {display:flex;flex-direction:column}
+  .market-strip {justify-content:space-between}
+  .market-plot {height:320px}
+  .workspace .loan-ticket {border:0;border-top:1px solid var(--border);padding:20px;gap:14px}
+  .market-workspace .dash-note {margin:0}
+  .market-chart,.position-ledger {min-width:0}
+  .market-strip>div:last-child {display:block}
+  .ticket-info:has(.dash-line) {grid-template-columns:1fr 1fr}
+  .ticket-info .dash-line {flex-wrap:wrap}
+  .ticket-info :is(p,button) {grid-column:1/-1}
+}
+@media(max-width:720px){
+  .workspace .dash-bar {height:59px;padding:0 14px}
+  .workspace .dash-utils {gap:5px}
+  .workspace .dash-utils .dash-pill {font-size:13px;padding-inline:13px;height:36px}
+  .workspace .dash-bar h1 {font-size:18px}
+  .market-strip {padding:12px 16px;gap:14px}
+  .market-strip>div:nth-child(n+3),.market-tools .market-link {display:none}
+  .market-tools {gap:8px;padding:8px 12px;justify-content:space-between;font-size:12px}
+  .market-tools>div+div {padding-left:8px;border:0}
+  .market-tools button {padding:5px 7px}
+  .market-plot {height:235px}
+  .market-legend {left:16px;top:10px;font-size:12px;gap:3px 7px}
+  .workspace .loan-ticket,.position-content {padding:16px}
+  .loan-ticket h2 {font-size:21px}
+  .position-content .dash-list {grid-template-columns:1fr}
+  .workspace .position-ledger .position-tabs {padding-inline:16px;gap:18px}
+  .workspace[data-page=lend] .dash-foot {margin-inline:16px}
+  .position-values .dash-line strong {font-size:13px}
+  .ticket-info:has(.dash-line) {grid-template-columns:1fr}
+  .market-strip .market-pair {border:0;padding:0}
+}
+@media(max-width:480px){
+  .workspace .dash-utils .dash-net,.workspace .dash-utils .dash-pill svg {display:none}
+  .workspace .dash-bar h1 {max-width:39vw;line-height:1.15}
+  .loan-ticket .dash-tabs button {font-size:12px}
+}
+.workspace-nav .side-end {align-items:center}
+.workspace-nav .side-end button {font-size:0;display:flex;align-items:center;justify-content:center;gap:0;min-width:27px}
+.workspace-nav .side-end button svg {display:block}
+.workspace-nav .side-list button[data-view=diagnostics] {font-size:0;display:flex;align-items:center;justify-content:center;gap:0;min-width:25px;margin-left:auto}
+.workspace-nav .side-list button[data-view=diagnostics] svg {display:block}
+.position-content .dash-list li+li {margin:0}
+.position-content .dash-list p {color:var(--muted-foreground)}
+.market-workspace .ticket-info .dash-forward {font-size:14px}
+@media(max-width:1170px) {
+  .workspace .meter-heading {min-width:0}
+  .workspace .meter-heading h1 {font-weight:540}
+}
+@media(max-width:720px){
+  .workspace .meter-heading {gap:7px}
+  .workspace .meter-heading h1 {font-size:16px}
+}
+@media(min-width:1171px){
+  .workspace:not(:lang(en)) .workspace-nav .side-list {gap:12px}
+  .workspace:not(:lang(en)) .workspace-nav .side-list>button:not([data-view=diagnostics]) {font-size:13px}
+}

@@ -1,7 +1,9 @@
 import { blocksLendingAction } from "./oracleStatus";
 import { useMemo, useState } from "react";
 import { Address } from "@stellar/stellar-sdk";
-import { ExternalLink, Landmark } from "lucide-react";
+import { MarketChart } from "./MarketChart";
+import { panels } from "./panels";
+import { ExternalLink } from "lucide-react";
 import { defaultLendTab, parseFixed7 } from "./amount";
 import { AmountField, More, NextStep, Review, Row, useDesk } from "./Desk";
 import {
@@ -9,6 +11,7 @@ import {
   encodeBlendRequests,
   formatFixed7,
   getTestnetConfig,
+  type OracleHistorySnapshot,
   type BlendRequestInput,
   type LiveTestnetSnapshot,
 } from "@kyroos/sdk";
@@ -56,6 +59,9 @@ function computeMaxAdditionalBorrow7(snapshot: LiveTestnetSnapshot, addCol7: big
 type LendTab = "supply" | "borrow" | "repay" | "withdraw";
 
 interface Props {
+  history?: OracleHistorySnapshot | null;
+  loading?: boolean;
+  activity?: React.ReactNode;
   t: TranslationDict;
   session: ActiveSession;
   realSnapshot: LiveTestnetSnapshot | null;
@@ -66,6 +72,7 @@ interface Props {
 }
 
 export function BlendPositionPanel({
+  history=null, loading=false, activity,
   t,
   session,
   realSnapshot,
@@ -78,7 +85,8 @@ export function BlendPositionPanel({
   const targetAddr = getActivePositionAddress(session);
   const activeSa = getActiveSmartAccountAddress(session);
 
-  const {words, c, go} = useDesk();
+  const {words, c, go, locale} = useDesk();
+  const [detail,setDetail]=useState<"position"|"activity">("position");
   const snapshot = activeSa && realSnapshot?.accountAddress === activeSa ? realSnapshot : null;
   const [selected, setTab] = useState<LendTab | null>(null);
   const tab = selected ?? defaultLendTab(snapshot?.collateralXlm7, snapshot?.debtUsdc7);
@@ -278,8 +286,9 @@ export function BlendPositionPanel({
 
   const health = !snapshot ? "—" : !snapshot.debtUsdc7 ? "No debt" :
     snapshot.oracleStatus === "OK" && snapshot.hf7 !== null ? formatFixed7(snapshot.hf7, 2) : t.unavailable;
-  return <div className="dash-grid">
-    <section className="dash-card">
+  return <div className="market-workspace">
+    <MarketChart history={history} market={realSnapshot} loading={loading}/>
+    <section className="dash-card loan-ticket">
       {lastTx && <div role="status" className="dash-stack">
         <a className="dash-link" target="_blank" rel="noreferrer" href={stellarExpertTxUrl(lastTx.hash)}>✓ {lastTx.label}<ExternalLink size={14}/></a>
         {lastTx.action === "borrow" && <button className="dash-forward" onClick={()=>go("vault")}>
@@ -308,28 +317,39 @@ export function BlendPositionPanel({
       {snapshot && !!entered && <Row label="Health after this action">{noDebtAfter ? "No debt" : projectedHf7 !== null ? formatFixed7(projectedHf7,2) : t.unavailable}</Row>}
       {errorMsg && <p className="dash-warning">{errorMsg}</p>}
       <Review label={words[tab]+" "+symbol} issue={issue} run={submitBlendAction}/>
+      <div className="ticket-info">
+        {snapshot && <Row label={t.healthFactorSub}>{health}</Row>}
+        {snapshot && <Row label={c.saved}>{formatFixed7(snapshot.walletUsdcBalance7,2)} USDC</Row>}
+        {!session ? <button className="dash-forward" onClick={()=>go("setup")}>{c.setup} <ExternalLink size={15}/></button> : <p className="dash-note">{c.risk}</p>}
+        <NextStep view="lend"/>
+      </div>
     </section>
-    <aside className="dash-card">
-      <div className="dash-head"><h2>{snapshot ? words.position : c.nav[0]}</h2><Landmark size={21}/></div>
-      {snapshot ? <div>
+    <aside className="position-ledger">
+      <div className="position-tabs">
+        <button aria-pressed={detail==="position"} onClick={()=>setDetail("position")}>{words.position}</button>
+        {activity && <button aria-pressed={detail==="activity"} onClick={()=>setDetail("activity")}>{panels[locale].activity}</button>}
+        <button onClick={()=>go("vault")}>{panels[locale].vault}</button>
+        <button onClick={()=>go("guard")}>{panels[locale].guard}</button>
+        <button onClick={()=>go("portfolio")}>{t.tabPortfolio} ↗</button>
+      </div>
+      {detail==="activity" ? activity : <div className="position-content">
+      {snapshot ? <div className="position-values">
         <Row label={words.collateral}><span data-truth="collateral">{formatFixed7(snapshot.collateralXlm7,7)}</span> XLM</Row>
         <Row label={c.debt}><span data-truth="debt">{formatFixed7(snapshot.debtUsdc7,7)}</span> USDC</Row>
         <Row label={t.healthFactorSub}>{health}</Row>
         <Row label={c.saved}>{formatFixed7(snapshot.walletUsdcBalance7,2)} USDC</Row>
       </div> : <ol className="dash-list">
-        <li><strong>Supply XLM</strong><p>Blend holds your collateral while you borrow.</p></li>
-        <li><strong>Borrow USDC if needed</strong><p>Check the effect on your loan before signing.</p></li>
-        <li><strong>Keep a reserve</strong><p>Leave some USDC in your account for repayments.</p></li>
+        {c.guide.slice(1).map(([title,description])=><li key={title}><strong>{title}</strong><p>{description}</p></li>)}
       </ol>}
-      <p className="dash-note">A lower health factor means higher risk. Blend’s Testnet price can differ from the guard’s price.</p>
-      <button className="dash-link" onClick={()=>go("oracle")}>{t.tabOracle} <ExternalLink size={14}/></button>
-      <NextStep view="lend"/>
+      <div className="market-details">
       <More title="Pool details">
         <Row label="Blend V2">{targetPoolId.slice(0,7)}…{targetPoolId.slice(-5)}</Row>
         <Row label="Pool status">{snapshot ? snapshot.poolStatus === 0 ? "Active" : String(snapshot.poolStatus) : t.unavailable}</Row>
         <Row label="Collateral / liability factors">{snapshot ? formatFixed7(snapshot.xlmReserve.cFactor7,2)+" / "+formatFixed7(snapshot.usdcReserve.lFactor7,2) : "—"}</Row>
-        <Row label="Pool XLM price">{snapshot?.blendPoolOracleXlm14 ? "$"+(Number(snapshot.blendPoolOracleXlm14)/1e14).toFixed(4) : t.unavailable}</Row>
+        <Row label="Pool XLM price · Testnet mock">{snapshot?.blendPoolOracleXlm14 ? "$"+(Number(snapshot.blendPoolOracleXlm14)/1e14).toFixed(4) : t.unavailable}</Row>
       </More>
+      <button className="dash-link" onClick={()=>go("oracle")}>{t.tabOracle} <ExternalLink size={14}/></button>
+      </div></div>}
     </aside>
   </div>;
 }

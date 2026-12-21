@@ -24,7 +24,8 @@ import { Overview, DropSimulator, ActionTimeline, OraclePills, useAccountReads, 
 import { TxToast } from "./components/TxToast";
 import { ageSeconds,ttlThreshold } from "./components/health";
 import "./meter.css";
-import { AppNavigation, type NavView } from "./components/AppSidebar";
+import "./workspace.css";
+import { type NavView } from "./components/AppSidebar";
 import { TopBar } from "./components/TopBar";
 import { TxPreviewModal, type TxPreviewSpec } from "./components/TxPreviewModal";
 
@@ -230,8 +231,7 @@ export function App({locale, setLocale, theme, toggleTheme, view, launchApp}: Wo
   const desk = { locale, t, go: launchApp, connected: !!session, connect: () => setChooser(true), state };
   return (
     <Desk.Provider value={desk}>
-      <div className="dash" lang={locale}>
-        <aside className="meter-side"><AppNavigation view={view}/></aside>
+      <div className="dash workspace" data-page={view} lang={locale}>
         <TopBar view={view} onLocaleChange={setLocale} theme={theme} onToggleTheme={toggleTheme}
           session={session} busyMsg={busyMsg} copiedId={copiedId} onCopy={copyAddr}
           onFriendbotTopup={() => void handleFriendbotTopup()} onDisconnect={() => void handleDisconnect()}/>
@@ -242,8 +242,8 @@ export function App({locale, setLocale, theme, toggleTheme, view, launchApp}: Wo
           </div>}
           {view==="overview" && <Overview data={data}/>}
           {view==="activity" && <ActionTimeline data={data}/>}
-          {(view==="lend"||view==="portfolio") && <div className="position-tabs">
-            <button aria-pressed={view==="lend"} onClick={()=>launchApp("lend")}>{t.tabLend}</button>
+          {view==="portfolio" && <div className="position-tabs">
+            <button aria-pressed={false} onClick={()=>launchApp("lend")}>{t.tabLend}</button>
             <button aria-pressed={view==="portfolio"} onClick={()=>launchApp("portfolio")}>{t.tabPortfolio}</button>
           </div>}
           {view==="portfolio"&&<DropSimulator data={data}/>}
@@ -329,6 +329,9 @@ export function App({locale, setLocale, theme, toggleTheme, view, launchApp}: Wo
 
             {view === "lend" && (
               <BlendPositionPanel
+                history={oracleHistory && now-oracleHistory.fetchedAt<=30000?oracleHistory:null}
+                loading={oracleLoading}
+                activity={<ActionTimeline data={data}/>}
                 t={t}
                 session={session}
                 realSnapshot={realSnapshot}

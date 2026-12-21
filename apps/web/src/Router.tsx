@@ -28,7 +28,7 @@ export function Router() {
   });
   const [theme, setTheme] = useState<"dark" | "light">(() => loadInitialTheme());
   const [inApp, setInApp] = useState<boolean>(initialRoute.inApp);
-  const [view, setView] = useState<NavView>(initialRoute.initialView ?? "overview");
+  const [view, setView] = useState<NavView>(initialRoute.initialView ?? "lend");
   useEffect(() => {
     const root = document.documentElement;
     root.classList.remove("dark", "light");
@@ -47,16 +47,16 @@ export function Router() {
     const onPopState = () => {
       const next = readRouteAppMode();
       setInApp(next.inApp);
-      setView(next.initialView ?? "overview");
+      setView(next.initialView ?? "lend");
     };
     window.addEventListener("popstate", onPopState);
     return () => window.removeEventListener("popstate", onPopState);
   }, []);
 
-  const launchApp = (targetView: NavView = "overview") => {
+  const launchApp = (targetView: NavView = "lend") => {
     setView(targetView);
     setInApp(true);
-    if (!inApp || view !== targetView) window.history.pushState(null, "", targetView === "overview" ? "/app" : `/app?view=${targetView}`);
+    if (!inApp || view !== targetView) window.history.pushState(null, "", !inApp && targetView === "lend" ? "/app" : `/app?view=${targetView}`);
     window.scrollTo(0, 0);
   };
 
