@@ -4,6 +4,7 @@ import type { Locale, TranslationDict } from "@/i18n";
 import type { NavView } from "./AppSidebar";
 import { journeyCopy } from "./journeyCopy";
 import "./landing.css";
+import { OrbitHero } from "./OrbitHero";
 
 const docs = ["https://docs.blend.capital/users/lending-borrowing/borrowing", "https://developers.stellar.org/docs"];
 const links = {
@@ -22,11 +23,6 @@ interface Props {
   onLaunchApp: (view?: NavView) => void;
 }
 
-function Spark({ className }: { className: string }) {
-  return <svg className={className} viewBox="0 0 64 64" aria-hidden="true">
-    <path fill="currentColor" d="M32 0C36 18 46 28 64 32C46 36 36 46 32 64C28 46 18 36 0 32C18 28 28 18 32 0Z" />
-  </svg>;
-}
 
 export function LandingPage({ t, locale, onLocaleChange, theme, onToggleTheme, onLaunchApp }: Props) {
   const copy = journeyCopy[locale];
@@ -56,7 +52,7 @@ export function LandingPage({ t, locale, onLocaleChange, theme, onToggleTheme, o
     };
   }, [resources, menu]);
 
-  const launch = () => onLaunchApp("overview");
+  const launch = () => onLaunchApp("lend");
   const nav = links[locale];
   return (
     <div className="ky-home" id="top" lang={locale}>
@@ -92,25 +88,35 @@ export function LandingPage({ t, locale, onLocaleChange, theme, onToggleTheme, o
         </div>
       </header>
       <main>
+        <div className="ky-scene">
         <section className="ky-hero" aria-labelledby="ky-title">
-          <div className="ky-art">
-            <img src="/kyroos-orbit.webp" alt="" width="2172" height="724" />
-            <span className="ky-ticks" aria-hidden="true" />
-          </div>
-          <div className="ky-caption">
-            <h1 id="ky-title">{copy.hero[0]}<br/><span>{copy.hero[1]}</span></h1>
-            <div className="ky-orbit-link">
-              <Spark className="ky-star-a"/><Spark className="ky-star-b"/>
-              <button className="ky-pill" onClick={launch}>{nav[3]}<ArrowRight size={21} /></button>
+          <div className="ky-feature">
+            <div className="ky-caption">
+              <h1 id="ky-title">{copy.hero[0]}<br/><span>{copy.hero[1]}</span></h1>
             </div>
+            <OrbitHero locale={locale}/>
           </div>
+          <aside className="ky-rail">
+            <div className="ky-invite">
+              <span>BLEND V2 &nbsp; / &nbsp; STELLAR TESTNET</span>
+              <p>{copy.intro}</p>
+              <button className="ky-pill" onClick={launch}>{nav[3]}<ArrowRight size={20}/></button>
+            </div>
+            <div className="ky-chapters">
+              <h2>{copy.nav[0]}</h2>
+              {copy.guide.map(([label],index)=><a key={label} href="#about" onClick={()=>setStep(index)}>
+                <span>0{index+1}</span>{label}<ArrowUpRight size={15}/>
+              </a>)}
+            </div>
+          </aside>
         </section>
+        </div>
         <section className="ky-section ky-tour" id="about">
           <div>
             <p className="ky-caption-label">{nav[1]}</p>
-            <h2>{copy.intro}</h2>
+            <h2>{copy.nav[0]}</h2>
             <p className="ky-body">{copy.detail}</p>
-            <button className="ky-text-link" onClick={launch}>{copy.setup} <ArrowRight size={18}/></button>
+            <button className="ky-text-link" onClick={()=>onLaunchApp("setup")}>{copy.setup} <ArrowRight size={18}/></button>
           </div>
           <div className="ky-steps">
             {copy.guide.map(([title, body], i) => (
