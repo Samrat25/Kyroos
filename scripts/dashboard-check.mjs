@@ -122,7 +122,18 @@ async function run(){
       for(const tab of await tabs.all()){
         await tab.click();
         const reason=await p.locator(".dash-warning[role=alert]").first().innerText();
-        test(await p.locator(".dash-submit").first().isDisabled()&&!!reason.trim(),page+" "+await tab.innerText()+" blocked · "+reason.slice(0,95));
+        const name=page+" "+await tab.innerText();
+        const button=p.locator(".dash-submit").first();
+        test(await button.isDisabled()&&!!reason.trim(),name+" blocked · "+reason.slice(0,95));
+        const input=p.locator(".dash-amount input").first();
+        await input.fill("0.01");
+        if(await button.isEnabled()){
+          await previewAndCancel(button,name);
+        }else{
+          const refusal=await p.locator(".dash-warning[role=alert]").first().innerText();
+          test(!!refusal.trim(),name+" review blocked · "+refusal.slice(0,100));
+        }
+        await input.fill("");
       }
     }
     async function previewAndCancel(button,label){
@@ -161,6 +172,13 @@ async function run(){
     if(!film)await blockedInputs("Vault",3);
     await nav("guard");await shot("protection");
     if(d.rule){
+      if(!film){
+        await p.getByRole("button",{name:"Preview repayment (read-only)"}).click();
+        const result=p.locator(".dash-note").filter({hasText:/HealthyPosition|Simulated protect|Simulated: Refused|#11[0-9]{2}/}).first();
+        await result.waitFor({timeout:45000});
+        const response=await result.textContent();
+        test(!!response,"read-only protector response "+(response.match(/#\d{4}/)?.[0]??"preview"));
+      }
       const exact=x=>fixed(x).replace(/\.?0+$/,"");
       test(await p.locator("#trigger").inputValue()===exact(d.rule.params.trigger_hf_7),"signed trigger");
       test(await p.locator("#target").inputValue()===exact(d.rule.params.target_hf_7),"signed target");
@@ -174,6 +192,7 @@ async function run(){
         const button=p.locator(".dash-submit").first();
         if(await button.isEnabled())await previewAndCancel(button,"rule");
         else test(!!await p.locator(".dash-warning[role=alert]").first().innerText(),"rule edit blocked with reason");
+        await previewAndCancel(p.getByRole("button",{name:/^(Pause|Resume)$/}),"pause or resume");
         await previewAndCancel(p.getByRole("button",{name:"Revoke",exact:true}),"revoke");
       }
     }

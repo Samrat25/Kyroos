@@ -14,3 +14,12 @@ deploy/keeper/.env.production
 *.db-shm
 dist
 docs/screens
+
+**/.env
+**/.env.*
+**/dist
+tmp
+output
+docs/runs
+**/*.pem
+**/*.keystore

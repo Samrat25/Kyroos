@@ -1,0 +1,23 @@
+# Isolated Testnet smoke check. No production env file or signing keys.
+services:
+  keeper:
+    build:
+      context: ../..
+      dockerfile: deploy/keeper/Dockerfile
+    environment:
+      KYROOS_NETWORK: "testnet"
+      KEEPER_EXECUTE: "false"
+      KEEPER_SIMULATION_MODE: "false"
+    tmpfs:
+      - /data:uid=1000,gid=1000
+  caddy:
+    image: caddy:2-alpine
+    environment:
+      KEEPER_DOMAIN: localhost
+    ports:
+      - "127.0.0.1:18443:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+    depends_on:
+      keeper:
+        condition: service_healthy
