@@ -29,3 +29,33 @@ Read-only review of develop at 03e3f9a, 22 December 2026. Line numbers below ref
 At ledger 6387996 the deployed guard reported Reflector External and the old RedStone adapter, six ticks, 21,600 seconds and 300 bps. Blend reported 4200000 at seven decimals for XLM. Reflector reported 11019632354319 at fourteen decimals. Reading this discrepancy is useful for disclosure only. Do not size a Kyroos action from the pool oracle or substitute a lab transaction when market data goes stale.
 
 The mentor PDF is unchanged. Exclude the controlled-price fallback in the proposed evidence plan from any acceptance claim. No lab contract, keeper write or demonstration run was authorized as a substitute.
+
+## Release review · 22 December 2026
+
+**Assessment against Rule 69.** The scope supported by current evidence is automated reserve repayment against a real Blend Testnet position using two external price feeds. The third-party pool’s own price is synthetic. It affects pool acceptance and liquidation rules even though Kyroos excludes it from the guard, risk calculation and action sizing. An end-to-end claim that every component uses market prices would be inaccurate.
+
+### Proposed replacement for the SOW fallback
+
+> Kyroos will evaluate XLM and USDC using Reflector and RedStone. A borrower will authorize a repayment limit and a health threshold through a Stellar smart account. We will demonstrate a reserve repayment on Blend Testnet using a position set up to cross that threshold. We will submit the transaction, the amount repaid and the health factor before and after. The shared pool uses a separate test oracle for its own checks. If either Kyroos market feed fails validation, protection pauses until both feeds pass. Controlled prices and Crash Lab results do not qualify as completion evidence.
+
+This text is a proposed edit for mentor review. The supplied PDF has not been modified. Remove the original fallback before submitting. Only the grant reviewer can determine acceptance.
+
+### Controls and evidence
+
+| Area | Current boundary | How to check |
+| --- | --- | --- |
+| Market contracts | The Wasm enforces the registered Testnet feed, asset, pool, router and release dependencies. Test fixtures cannot switch off Wasm checks. Six observations from each provider and separate valid spots are required. | [Guard constructor and validation](../contracts/dual-oracle-guard/src/lib.rs#L167), [policy binding](../contracts/kyroos-policy/src/lib.rs#L145), [release pins](../contracts/common/src/market.rs) and [Wasm hashes](market-release.json) |
+| SDK and keeper | The market configuration selects only the deployed release. Refusal yields no actionable health factor. Oracle writers, refresh routes and simulation selectors are removed. The real keeper refuses enabled demo and simulation switches or alternate execution contracts. | [SDK registry](../packages/sdk/src/testnet.ts#L88), [startup checks](../apps/keeper/src/index.ts#L37), [negative tests](../apps/keeper/test/marketOnly.test.ts) |
+| Web | The price table displays raw Reflector and RedStone adapter prices, precision, age and status for each asset. Unavailable data is not converted into a market quote. | [Oracle panel](../apps/web/src/components/OraclePanel.tsx). A browser check switched XLM to USDC and read both rows for each. Both sources reported OK. No wallet signature was requested. |
+| Simulation | The historical stack used separate oracle A/B instances, kUSDC, pool, guard, policy, swap and protector. The original IDs remain archival metadata. The live SDK excludes that configuration. The legacy on-chain lab deployment, seeding, mixed-session and write scripts now refuse to run. Local Crash Lab uses separate [lab math](../packages/sdk/src/lab.ts). | [Crash Lab](../apps/web/src/components/CrashLab.tsx), simulation-only Rust crates and [A–H scenarios](../lab/src/scenarios.ts). These do not validate market availability. |
+| Visibility | A static identifier and address check runs under `pnpm test`. It covers the real Rust crates, SDK, keeper, default web components and Testnet deploy script. Explicit test or lab modules and parked shadow code are outside this check. | [Source scan](../scripts/check-market-boundary.mjs) and [read-only receipt check](../scripts/verify-market-release.mjs). A separate search across tracked files and built JS found no full matches for the five preceding deployment IDs. |
+
+The new guard regressions `real_guard_rejects_alias_to_peg` and `real_guard_rejects_unlisted_oracle` and the keeper switch check failed before enforcement and passed afterward. The market source scan helps catch regressions. It cannot prove the accuracy or integrity of independent data providers.
+
+### Verification record
+
+- Passed Rust formatting, Clippy with warnings denied, Stellar contract build and 61 Rust tests. Native Windows checks used GNU with the linker exclusion flag.
+- Passed pnpm typecheck, test and build. The 63 tests comprise SDK 25, web 17, keeper 13, scripts 7 and one lab suite. The eight deterministic scenarios also passed separately. They are simulations.
+- Preflight at ledger 6388719 recorded 12 passes, one working-tree warning and zero failures. The keeper reported dry run with execution disabled. The local preview and in-memory keeper were stopped afterward.
+- [Twenty successful transactions and five live Wasm matches](TESTNET_PROOF.md) cover the release and temporary position through cleanup. [Third-feed evaluation](ORACLE_DEBUG.md) did not justify another oracle. No oracle writes, minting or Mainnet calls were part of the proof.
+- Open work includes manual wallet and passkey signing, a sustained 24-hour dry run, Docker/Caddy, archival restore, independent audit, a real Stage 2 execution and Status 3 on the shared pool. No liquidation event or price shock was induced. Existing smart accounts were not migrated and require owner review of rule targets.

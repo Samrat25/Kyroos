@@ -1,5 +1,7 @@
 # KEEPER.md — Open Permissionless 5-Second Keeper Daemon
 
+Keep `KEEPER_EXECUTE=false`. The [market-only configuration test](../apps/keeper/test/marketOnly.test.ts) covers startup switches and contract overrides. No oracle writer or refresh endpoint is part of the keeper. Use only Testnet for this release. Other network tools are parked.
+
 ## 1. Core Loop (`apps/keeper`)
 - Runs on a 5-second (~1 Stellar ledger) cadence.
 - **Dual-RPC Round Pinning:** Pings primary Soroban RPC (`getLatestLedger`), pins a single healthy RPC endpoint for the entire round, and fails over to a backup RPC only between rounds so state reads stay consistent.
@@ -13,13 +15,13 @@
 
 ## Read-only Blend Testnet demo
 
-Run `pnpm demo:verify` from the repository root. It builds the SDK, locates the last saved Stage 1 transaction and reads its public receipt from Stellar Testnet. If local run files are unavailable, use the transaction from the SOW.
+Run `pnpm demo:verify` from the repository root. It builds the SDK, locates the last saved Stage 1 transaction and reads its public receipt from Stellar Testnet. If no local run file is available, the locator is [the published run](market-stage1.json).
 
 ```sh
-pnpm demo:verify 1ee1d5431f3609c36ee180f32b0812fef5fb0668930be4ff1babcff52a6e8f95
+pnpm demo:verify b2e926104eafba3cbb7ba4ad5d36bef3ebc3df4c79e7152d7d2694513dd3a0c5
 ```
 
-The verifier checks the pinned protector, smart account authorization, shared pool, repayment asset and amount, health factor change and zero collateral sold. It then reads the same account's current position. A healthy position can return `#1205` without a repayment. Receipt availability depends on Testnet RPC history retention. No signer or running keeper is required.
+The verifier checks the pinned protector, smart account authorization, shared pool, repayment asset and amount, health factor change and zero collateral sold. It then reads the same account's current position. This proof closed the position. The verifier skips a new protection preview for zero debt. Receipt availability depends on Testnet RPC history retention. No signer or running keeper is required.
 
 The Guard panel's preview uses unsigned Testnet RPC. The current policy permits collateral sales within its cost limit. A minimum USDC balance and a strict prohibition on sales are proposed work. The shared pool has a separate test price feed, so historical repayment evidence cannot establish a real market crash.
 

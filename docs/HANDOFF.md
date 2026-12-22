@@ -1,3 +1,7 @@
+# Testnet release handoff · 22 December 2026
+
+Use the [market-only release](TESTNET_PROOF.md), [price audit](NO_MOCK_AUDIT.md) and [feed checks](ORACLE_DEBUG.md). Keep execution off. Existing account rules have not been migrated. The older notes below describe prior releases. Retired scripts, addresses and keeper switches are historical only. Original full IDs are available at commit `03e3f9a`.
+
 # Session Handoff (`docs/HANDOFF.md`)
 
 **Timestamp:** 2026-12-18T01:20:00+05:30  
@@ -13,7 +17,7 @@
 
 - **Contract Hardening & Redeploy (`b71a3d9`):**
   - Proved zero-signer `signature_expiration_ledger` is chosen unbounded by permissionless keepers; added `swap_deadline: u64` (`now <= swap_deadline <= now + 600s`) inside `ProtectParams` (`contracts/kyroos-protector/src/lib.rs`, `ProtectorError #1210/#1211`), SDK (`packages/sdk/src/testnet.ts`), keeper (`apps/keeper/src/executor.ts`), and real-auth host tests.
-  - Redeployed only `KyroosProtector`: `kyroos_protector.wasm` (`31,178 B`, `d24a5abb3280ad519f04af0f1f25838296afc20e30740e1f12860a4ece04a1e1`, upload `a258f66d...`), `kyroosProtector = CBFCPY3DTGMKCKYEFEOAQMAVROKE44BTSCZ2YPM7GXLW2XFCEQL5XZ4Q` (`8d9f6185...`), `demoKyroosProtector = CCBCBX7HWLXK73PIZZBA22HL4GNEZKL4NHDEGRUTNC72JOLNVHIET6KA` (`f95e84fa...`). Updated `packages/math-vectors/networks.json`.
+  - Redeployed only `KyroosProtector`: `kyroos_protector.wasm` (`31,178 B`, `d24a5abb3280ad519f04af0f1f25838296afc20e30740e1f12860a4ece04a1e1`, upload `a258f66d...`), `kyroosProtector = CBFCPY3D…` (`8d9f6185...`), `demoKyroosProtector = CCBCBX7HWLXK73PIZZBA22HL4GNEZKL4NHDEGRUTNC72JOLNVHIET6KA` (`f95e84fa...`). Updated `packages/math-vectors/networks.json`.
 - **Live E2E Verification (`docs/TESTNET_PROOF.md`, `docs/demo-e2e-last-run.json`):**
   - Re-ran `scripts/verify-demo-pool-e2e.mjs` end-to-end against `KyroosDemoPool` (`CCSPLV...`) + `DemoDualOracleGuard`: Stage 1 (`21682dc9...`, `45,172,274` cpu / `11.29%`), Stage 2 Mode B (`aa4bee3e...`, `83,083,224` cpu / `20.77%`), `-35%` sudden oracle halt (`#1105`, `PAUSED_ORACLE_HALT`), and clean reset.
   - Ran live Stage 1 Reserve-First `protect()` on real external Blend pool `CCEBVD...` with the new real-guard stack and zero oracle writes (`1ee1d543...`, ledger `6302507`): Guard HF `1.0857659 -> 1.3000009` | Pool-oracle HF `3.7799999 -> 4.5258403`, repaid `15.6555072 USDC`, `0 XLM` sold.

@@ -1,5 +1,7 @@
 # Dashboard data and verification
 
+**Release update · 22 December 2026.** The inventory below is an earlier click-through record. For current evidence see the [price-path audit](NO_MOCK_AUDIT.md). The current default table uses Reflector and RedStone for both XLM and USDC. Browser checks verified both assets without signing. The following rows supersede the original entries.
+
 This inventory groups controls that use the same source. It covers the landing page and the active app routes on Stellar Testnet. The 52 groups below consist of 30 real or local controls, 4 simulations, 4 unavailable values and 14 unverified flows. “Real” describes the source, not an assurance that every state has been tested. The keeper ran in dry run. The browser test did not sign. See the [separate Testnet receipts](UI_CLICKTHROUGH.md) for the authorized account run.
 
 | UI element | Data source | Pool or classification | How verified |
@@ -27,17 +29,17 @@ This inventory groups controls that use the same source. It covers the landing p
 | 21 Historical HF, tx link and chart | Event HF fields and tx hash | Real · Blend | Reviewed optional fields. No new execution event generated |
 | 22 Price pills and guard decision | DualOracleGuard validate_price for XLM and USDC, get_config | Real · Blend | RPC comparison within signed-off contract band when valid. Stale state unit tested |
 | 23 Feed ages, spread, chart and XLM/USDC switch | Reflector and RedStone SEP-40 data, guard timestamps and deviation limit | Real · Stellar | Verified reports and source-specific age derivation. Older reads expire |
-| 24 Chainlink USDC reference | Informational round and timestamp in fetchOracleTickHistory | Real · Stellar | Checked read-only wiring. Excluded from repayment decisions |
-| 25 Blend Testnet pool reference | Shared pool mock oracle lastprice, read only | Real · Blend pool diagnostic | Compared source and preflight. Synthetic pool value, never a substitute for a guard price |
+| 24 Chainlink | Read-only candidate probe | Diagnostic only | Excluded from the default UI and decisions |
+| 25 Shared pool oracle | Read-only script comparison | Synthetic | Never a Kyroos price input |
 | 26 Borrow limits, projected HF, liquidation estimate | computeMaxAdditionalBorrow7, computed post-action balances, computePositionThresholds | Real · Blend | Traced factors, prices and blocked states. Estimates only |
 | 27 Amount inputs, shortcuts and review gates | parseFixed7, selected account, limits and price checks | Real · local | Seven blank amounts blocked. Three policy previews canceled |
 | 28 Offline banner and refresh | Snapshot fetch, 30-second cutoff, account identity | Real · local | Inspected expiry and rejection of superseded reads |
 | 29 Keeper round, diagnostics, errors and registry | /api/status, /api/diagnostics and networks.json | Real · Testnet | HTTP checks and contract presence preflight |
 | 30 Portfolio CSV and event export | Account snapshot and buildScheduleVdaCsv | Real · local | Source traced. Event export uses current price, not historical valuation. Files not reconciled |
-| 31 Price-drop slider, resulting HF, repayment and sale amounts | scenario, computeStage1Repay and computeStage2Swap on the verified account | Simulation · Blend inputs | Exercised slider and tested bounds. One pass at cost ceiling, no execution |
+| 31 Price drop | Crash Lab | Local simulation | No transaction |
 | 32 Buffer coverage | Binary search over one-basis-point price drops until a swap, restriction or liquidation | Simulation · Blend inputs | Tested threshold. Cannot forecast liquidity or execution |
-| 33 Extra price-only scenario | computeHealthFactor7 at a user-selected XLM shock without repayment | Simulation · Blend inputs | Reviewed guard gating and signed rule lookup |
-| 34 Advanced Crash Lab, presets, kUSDC, controlled balances | Isolated simulation contracts, simulateCrashTrajectory and preset inputs | Simulation · Advanced | Source reviewed. Unavailable simulation oracle retained. Presets never establish real execution |
+| 33 Price-only scenario | Crash Lab | Local simulation | No transaction |
+| 34 Advanced Crash Lab | Isolated SDK lab export | Local simulation | No oracle write or execution |
 | 35 Liquidation penalty | Liquidated debt × verified penalty rate | Unavailable | Neither input confirmed |
 | 36 Actual Stage 2 execution cost and liquidity | Would require a valid quote and receipt | Unavailable | Shows the signed ceiling only |
 | 37 Historical action cost when missing | No verified cost field in the displayed event | Unavailable | No estimate substituted |
@@ -53,7 +55,7 @@ This inventory groups controls that use the same source. It covers the landing p
 | 47 Arm or change rule and register | activate_policy and /api/accounts | Unverified · Blend | Canceled preview. Unauthenticated registration returned 401 |
 | 48 Pause or resume | set_paused | Unverified · Blend | Requires owner signature |
 | 49 Disarm | remove_context_rule | Unverified · Blend | Canceled preview |
-| 50 Refresh simulation prices | /api/simulation/refresh-oracles | Unverified · simulation | Unauthenticated 401. No controlled price update |
+| 50 Simulation refresh | Removed | Retired | Keeper has no price update route |
 | 51 Faucet | Friendbot funding | Unverified · Stellar | Excluded by no-mint instruction |
 | 52 Repayment preview, signed confirmation, TxToast and receipt links | simulateProtectPermissionlessClient, wallet submission, Stellar Expert | Unverified · Blend | Reviewed read-only preview and hash validation. No signed success tested |
 
