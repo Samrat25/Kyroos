@@ -110,6 +110,9 @@ fn compute_trimmed_twap_14(
             .ok_or(DualOracleError::InsufficientTicks)?;
         let scaled = rescale_to_14(tick.price, decimals)?;
         let ts = normalize_ts_secs(tick.timestamp);
+        if ts == 0 || ts > now_secs || now_secs - ts > 21_600 {
+            return Err(stale_err);
+        }
         *slot = scaled;
         if ts > latest_ts {
             latest_ts = ts;
@@ -161,6 +164,28 @@ impl DualOracleGuard {
         if !(MIN_REQUIRED_TICKS..=REFLECTOR_RECORDS).contains(&min_ticks) {
             panic!("min_ticks must be in 6..=REFLECTOR_RECORDS");
         }
+        if cfg!(any(
+            target_family = "wasm",
+            test,
+            not(feature = "native-fixtures")
+        )) {
+            use kyroos_common::market as pin;
+            use soroban_sdk::symbol_short;
+            assert!(
+                reflector == pin::reflector(&e) && secondary == pin::adapter(&e),
+                "unlisted oracle"
+            );
+            assert!(
+                aliases.len() == 2
+                    && aliases.get(pin::xlm(&e)) == Some(Asset::Other(symbol_short!("XLM")))
+                    && aliases.get(pin::usdc(&e)) == Some(Asset::Other(symbol_short!("USDC"))),
+                "invalid asset map"
+            );
+            assert!(
+                (1..=21600).contains(&max_age_secs) && (1..=300).contains(&max_dev_bps),
+                "unsafe guard limits"
+            );
+        }
         let cfg = OracleConfig {
             reflector,
             secondary,
@@ -197,6 +222,16 @@ impl DualOracleGuard {
         }
         let now_secs = e.ledger().timestamp();
 
+        if cfg!(any(
+            target_family = "wasm",
+            test,
+            not(feature = "native-fixtures")
+        )) {
+            match &asset {
+                Asset::Stellar(id) if Self::get_aliases(e.clone()).contains_key(id.clone()) => (),
+                _ => return Err(DualOracleError::InvalidPrice),
+            }
+        }
         let ref_asset = match &asset {
             Asset::Stellar(addr) => Self::get_aliases(e.clone())
                 .get(addr.clone())
@@ -243,7 +278,10 @@ impl DualOracleGuard {
             .lastprice(&ref_asset)
             .ok_or(DualOracleError::ReflectorStale)?;
         let ref_spot_ts = normalize_ts_secs(ref_spot.timestamp);
-        if now_secs.saturating_sub(ref_spot_ts) > cfg.max_age_secs {
+        if ref_spot_ts == 0
+            || ref_spot_ts > now_secs
+            || now_secs.saturating_sub(ref_spot_ts) > cfg.max_age_secs
+        {
             return Err(DualOracleError::ReflectorStale);
         }
         let p_ref_spot_14 = rescale_to_14(ref_spot.price, ref_decimals)?;
@@ -252,7 +290,10 @@ impl DualOracleGuard {
             .lastprice(&asset)
             .ok_or(DualOracleError::SecondaryStale)?;
         let sec_spot_ts = normalize_ts_secs(sec_spot.timestamp);
-        if now_secs.saturating_sub(sec_spot_ts) > cfg.max_age_secs {
+        if sec_spot_ts == 0
+            || sec_spot_ts > now_secs
+            || now_secs.saturating_sub(sec_spot_ts) > cfg.max_age_secs
+        {
             return Err(DualOracleError::SecondaryStale);
         }
         let p_sec_spot_14 = rescale_to_14(sec_spot.price, sec_decimals)?;
@@ -383,11 +424,13 @@ mod tests {
             l.sequence_number = 500;
             l.timestamp = 1_797_500_000;
         });
-        let xlm = Address::generate(&e);
-        let ref_addr = e.register(StubSep40Oracle, (ref_dec,));
-        let sec_addr = e.register(StubSep40Oracle, (sec_dec,));
+        use kyroos_common::market as pin;
+        let xlm = pin::xlm(&e);
+        let ref_addr = e.register_at(&pin::reflector(&e), StubSep40Oracle, (ref_dec,));
+        let sec_addr = e.register_at(&pin::adapter(&e), StubSep40Oracle, (sec_dec,));
         let mut aliases: Map<Address, Asset> = Map::new(&e);
         aliases.set(xlm.clone(), Asset::Other(symbol_short!("XLM")));
+        aliases.set(pin::usdc(&e), Asset::Other(symbol_short!("USDC")));
         let guard_addr = e.register(
             DualOracleGuard,
             (
@@ -614,5 +657,63 @@ mod tests {
         });
         assert!(after_inst_ttl <= initial_inst_ttl);
         assert!(after_pers_ttl <= initial_pers_ttl);
+    }
+
+    #[test]
+    #[should_panic]
+    fn real_guard_rejects_unlisted_oracle() {
+        let e = Env::default();
+        e.set_auths(&[]);
+        e.register(
+            DualOracleGuard,
+            (
+                Address::generate(&e),
+                Address::generate(&e),
+                600u64,
+                300i128,
+                6u32,
+                Map::<Address, Asset>::new(&e),
+            ),
+        );
+    }
+
+    #[test]
+    #[should_panic]
+    fn real_guard_rejects_alias_to_peg() {
+        let f = setup_guard(14, 14, 600, 300);
+        let e = &f.e;
+        e.set_auths(&[]);
+        let mut aliases = DualOracleGuardClient::new(e, &f.guard_addr).get_aliases();
+        aliases.set(Address::generate(e), Asset::Other(symbol_short!("USDC")));
+        e.register(
+            DualOracleGuard,
+            (f.ref_addr, f.sec_addr, 600u64, 300i128, 6u32, aliases),
+        );
+    }
+
+    #[test]
+    fn unknown_asset_future_timestamp_and_short_history_fail_closed() {
+        let f = setup_guard(14, 14, 600, 300);
+        let e = &f.e;
+        e.set_auths(&[]);
+        let c = DualOracleGuardClient::new(e, &f.guard_addr);
+        assert_eq!(
+            c.try_validate_price(&Asset::Stellar(Address::generate(e))),
+            Err(Ok(DualOracleError::InvalidPrice))
+        );
+        let src = StubSep40OracleClient::new(e, &f.ref_addr);
+        let mut ticks = make_6_ticks(e, 100, e.ledger().timestamp() + 1, 60);
+        let sym = Asset::Other(symbol_short!("XLM"));
+        src.set_ticks(&sym, &ticks);
+        assert_eq!(
+            c.try_validate_price(&Asset::Stellar(f.xlm.clone())),
+            Err(Ok(DualOracleError::ReflectorStale))
+        );
+        ticks.pop_back();
+        src.set_ticks(&sym, &ticks);
+        assert_eq!(
+            c.try_validate_price(&Asset::Stellar(f.xlm)),
+            Err(Ok(DualOracleError::InsufficientTicks))
+        );
     }
 }

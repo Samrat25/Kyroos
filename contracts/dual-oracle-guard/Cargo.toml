@@ -10,3 +10,6 @@ crate-type = ["cdylib", "rlib"]
 [dependencies]
 soroban-sdk.workspace = true
 kyroos-common.workspace = true
+
+[features]
+native-fixtures = []

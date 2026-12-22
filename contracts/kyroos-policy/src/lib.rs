@@ -143,6 +143,20 @@ pub struct PolicyActionCommitted {
 }
 
 fn validate_params(e: &Env, p: &KyroosAccountParams) {
+    if cfg!(any(
+        target_family = "wasm",
+        not(any(test, feature = "native-fixtures"))
+    )) {
+        use kyroos_common::market as pin;
+        if p.protector != pin::protector(e)
+            || p.blend_pool != pin::pool(e)
+            || p.swap_adapter != pin::swap(e)
+            || p.collateral_asset != pin::xlm(e)
+            || p.debt_asset != pin::usdc(e)
+        {
+            panic_with_error!(e, KyroosPolicyError::UnauthorizedDestination);
+        }
+    }
     if p.trigger_hf_7 < MIN_TRIGGER_HF_7
         || p.target_hf_7 <= p.trigger_hf_7
         || p.target_hf_7 > MAX_TARGET_HF_7
@@ -312,6 +326,9 @@ impl Policy for KyroosPolicy {
                         budget.remaining_swap_col = budget.max_col_cap;
                     }
                 }
+            }
+            if budget.col_p_min_14 <= 0 || budget.debt_p_max_14 <= 0 {
+                panic_with_error!(e, KyroosPolicyError::InvalidConfig);
             }
             let active_key = PolicyStorageKey::ActiveExecution(smart_account);
             e.storage().temporary().set(&active_key, &budget);
@@ -621,6 +638,20 @@ impl KyroosPolicy {
         initial_pools: Vec<Address>,
         initial_adapters: Vec<Address>,
     ) {
+        if cfg!(any(
+            target_family = "wasm",
+            not(any(test, feature = "native-fixtures"))
+        )) {
+            use kyroos_common::market as pin;
+            assert!(
+                oracle_guard == pin::guard(&e)
+                    && initial_pools.len() == 1
+                    && initial_pools.get(0) == Some(pin::pool(&e))
+                    && initial_adapters.len() == 1
+                    && initial_adapters.get(0) == Some(pin::swap(&e)),
+                "invalid market configuration"
+            );
+        }
         e.storage()
             .instance()
             .set(&PolicyStorageKey::OracleGuard, &oracle_guard);

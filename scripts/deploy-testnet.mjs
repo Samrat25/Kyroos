@@ -1,7 +1,8 @@
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { assertTestnetOnly, loadMergedEnv } from "./_testnet-safety.mjs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
-import { createHash, randomBytes } from "node:crypto";
+import { createHash } from "node:crypto";
 import { createRequire } from "node:module";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
@@ -22,60 +23,14 @@ const {
 } = require("@stellar/stellar-sdk");
 
 const NETWORKS_PATH = resolve(ROOT, "packages/math-vectors/networks.json");
-const ENV_PATH = resolve(ROOT, ".env");
 const WASM_DIR = resolve(ROOT, "target/wasm32v1-none/release");
 
-function loadEnv() {
-  const out = {};
-  if (!existsSync(ENV_PATH)) return out;
-  for (const line of readFileSync(ENV_PATH, "utf8").split(/\r?\n/)) {
-    const trimmed = line.trim();
-    if (!trimmed || trimmed.startsWith("#")) continue;
-    const eq = trimmed.indexOf("=");
-    if (eq > 0) {
-      out[trimmed.slice(0, eq).trim()] = trimmed.slice(eq + 1).trim();
-    }
-  }
-  return out;
-}
-
-function saveEnv(vars) {
-  const lines = [
-    "# Auto-generated local Stellar Testnet keys (gitignored - NEVER commit)",
-    `DEPLOYER_SECRET=${vars.DEPLOYER_SECRET}`,
-    `KEEPER_SECRET=${vars.KEEPER_SECRET}`,
-    `TEST_USER_SECRET=${vars.TEST_USER_SECRET}`,
-    `STELLAR_NETWORK=testnet`,
-    `SOROBAN_RPC_PRIMARY=${vars.SOROBAN_RPC_PRIMARY}`,
-    `SOROBAN_RPC_SECONDARY=${vars.SOROBAN_RPC_SECONDARY}`,
-    `PORT=8787`,
-    `KEEPER_EXECUTE=${vars.KEEPER_EXECUTE || "false"}`,
-    `KEEPER_INTERVAL_MS=5000`,
-    "",
-  ];
-  writeFileSync(ENV_PATH, lines.join("\n"), "utf8");
-}
-
-async function ensureFunded(server, horizonUrl, publicKey, label) {
-  try {
-    await server.getAccount(publicKey);
-    console.log(`[fund] ${label} (${publicKey}) already funded.`);
-    return;
-  } catch {
-    console.log(`[fund] Funding ${label} (${publicKey}) via Friendbot...`);
-  }
-  const resp = await fetch(`https://friendbot.stellar.org/?addr=${encodeURIComponent(publicKey)}`);
-  if (!resp.ok) {
-    const body = await resp.text();
-    throw new Error(`Friendbot failed for ${publicKey}: ${resp.status} ${body}`);
-  }
-  // Check Horizon balance
-  const acctRes = await fetch(`${horizonUrl}/accounts/${publicKey}`);
-  if (!acctRes.ok) {
-    throw new Error(`Horizon verify failed for ${publicKey}`);
-  }
-  console.log(`[fund] ${label} funded cleanly via Friendbot.`);
-}
+const recordPath = resolve(ROOT, "tmp/market-release.json");
+const record = { wasm: {}, transactions: {}, addresses: {} };
+const recordStep = () => writeFileSync(recordPath, JSON.stringify(record,null,2)+"\n");
+const slots = {
+  RedStoneSep40Adapter:71, DualOracleGuard:72, SwapAdapter:73, KyroosPolicy:74, KyroosProtector:75,
+};
 
 async function sendTx(server, kp, op, timeoutSecs = 45) {
   const acc = await server.getAccount(kp.publicKey());
@@ -88,6 +43,7 @@ async function sendTx(server, kp, op, timeoutSecs = 45) {
     .build();
 
   const prepared = await server.prepareTransaction(built);
+  if (BigInt(prepared.fee) > 50_000_000n) throw new Error("Unusually high upload or deployment fee");
   prepared.sign(kp);
   const sent = await server.sendTransaction(prepared);
   if (sent.status === "ERROR") {
@@ -110,13 +66,18 @@ async function uploadWasm(server, kp, fileName) {
   const wasm = readFileSync(resolve(WASM_DIR, fileName));
   const wasmHash = createHash("sha256").update(wasm).digest();
   console.log(`[upload] ${fileName} (${wasm.length} B, sha256=${wasmHash.toString("hex").slice(0, 12)}...)`);
-  const { hash } = await sendTx(server, kp, Operation.uploadContractWasm({ wasm }));
+  const { hash, res } = await sendTx(server, kp, Operation.uploadContractWasm({ wasm }));
+  if (!Buffer.from(scValToNative(res.returnValue)).equals(wasmHash)) throw new Error("Unexpected Wasm receipt");
+  record.wasm[fileName] = wasmHash.toString("hex");
+  record.transactions[fileName] = hash;
+  recordStep();
   console.log(`  -> uploaded tx: ${hash}`);
   return wasmHash;
 }
 
 async function deployContract(server, kp, label, wasmHash, constructorArgs = []) {
-  const salt = randomBytes(32);
+  if (!slots[label]) throw new Error("Unknown release contract");
+  const salt = Buffer.alloc(32,slots[label]);
   console.log(`[deploy] Creating ${label}...`);
   const op = Operation.createCustomContract({
     address: new Address(kp.publicKey()),
@@ -127,6 +88,9 @@ async function deployContract(server, kp, label, wasmHash, constructorArgs = [])
   const { hash, res } = await sendTx(server, kp, op);
   const contractId = scValToNative(res.returnValue);
   console.log(`  -> ${label} deployed: ${contractId} (tx=${hash})`);
+  record.transactions[label] = hash;
+  record.addresses[label] = contractId;
+  recordStep();
   return { contractId, txHash: hash };
 }
 
@@ -165,125 +129,46 @@ async function simRead(server, contractId, method, ...args) {
 async function main() {
   const networks = JSON.parse(readFileSync(NETWORKS_PATH, "utf8"));
   const t = networks.testnet;
-  const env = loadEnv();
-
-  const deployerSecret = env.DEPLOYER_SECRET || process.env.DEPLOYER_SECRET || Keypair.random().secret();
-  const keeperSecret = env.KEEPER_SECRET || process.env.KEEPER_SECRET || deployerSecret;
-  const testUserSecret = env.TEST_USER_SECRET || process.env.TEST_USER_SECRET || Keypair.random().secret();
-
-  const deployer = Keypair.fromSecret(deployerSecret);
-  const keeper = Keypair.fromSecret(keeperSecret);
-  const testUser = Keypair.fromSecret(testUserSecret);
-
-  saveEnv({
-    DEPLOYER_SECRET: deployerSecret,
-    KEEPER_SECRET: keeperSecret,
-    TEST_USER_SECRET: testUserSecret,
-    SOROBAN_RPC_PRIMARY: t.sorobanRpc,
-    SOROBAN_RPC_SECONDARY: "https://rpc-testnet.nodeswithaccuracy.com",
-    KEEPER_EXECUTE: env.KEEPER_EXECUTE || "false",
-  });
-
+  const {tokens} = t;
+  const env = loadMergedEnv(ROOT);
+  assertTestnetOnly({networkPassphrase:t.networkPassphrase, rpcUrl:t.sorobanRpc,env});
+  if (t.sorobanRpc !== "https://soroban-testnet.stellar.org" || env.KEEPER_EXECUTE !== "false")
+    throw new Error("Expected pinned Testnet and disabled keeper");
+  const deployer = Keypair.fromSecret(env.DEPLOYER_SECRET);
+  if (deployer.publicKey() !== t.kyroos.keeperPublicKey) throw new Error("Release publisher mismatch");
   const server = new rpc.Server(t.sorobanRpc);
-  await ensureFunded(server, t.horizon, deployer.publicKey(), "DEPLOYER");
-  if (keeper.publicKey() !== deployer.publicKey()) {
-    await ensureFunded(server, t.horizon, keeper.publicKey(), "KEEPER");
+  if ((await server.getNetwork()).passphrase !== Networks.TESTNET) throw new Error("Wrong network");
+  const allowedMethods = {
+    redstone_sep40_adapter:"assets base decimals lastprice price prices resolution",
+    dual_oracle_guard:"get_aliases get_config validate_price",
+    swap_adapter:"get_config swap_exact_in",
+    kyroos_policy:"abort_execution begin_execution commit_execution enforce execute_adapter execute_pool get_canonical_params get_policy_state install is_adapter_allowed is_pool_allowed is_rule_bound propose_adapter propose_pool set_execution_oracle_bounds set_paused uninstall update_params",
+    kyroos_protector:"activate_policy get_oracle_guard get_protector_rule protect",
+  };
+  let affordable = true;
+  await server.getAccount(deployer.publicKey());
+  for (const file of ["redstone_sep40_adapter","dual_oracle_guard","swap_adapter","kyroos_policy","kyroos_protector"]) {
+    const wasm = readFileSync(resolve(WASM_DIR,file + ".wasm"));
+    const exports = WebAssembly.Module.exports(new WebAssembly.Module(wasm));
+    const allowed = new Set(["memory","_","__constructor",...allowedMethods[file].split(" ")]);
+    if (exports.length !== allowed.size || exports.some(x => !allowed.has(x.name))) throw new Error("Unexpected Wasm interface");
+    const tx = new TransactionBuilder(await server.getAccount(deployer.publicKey()),
+      {fee:"10000",networkPassphrase:Networks.TESTNET}).addOperation(Operation.uploadContractWasm({wasm})).setTimeout(45).build();
+    const quote = await server.simulateTransaction(tx);
+    if (!rpc.Api.isSimulationSuccess(quote) || quote.restorePreamble) throw new Error("Upload preflight unavailable");
+    console.log("Unsigned fee",file,quote.latestLedger,quote.minResourceFee,"stroops");
+    if (BigInt(quote.minResourceFee)+10000n>50_000_000n) affordable=false;
+    console.log(file, createHash("sha256").update(wasm).digest("hex"));
   }
-  await ensureFunded(server, t.horizon, testUser.publicKey(), "TEST_USER");
-
-  const tokens = t.tokens;
-  const wethId = "CAZAQB3D7KSLSNOSQKYD2V4JP5V2Y3B4RDJZRLBFCCIXDCTE3WHSY3UE";
-  const wbtcId = "CAP5AMC2OHNVREO66DFIN6DHJMPOBAJ2KCDDIMFBR7WWJH5RZBFM3UEI";
-  const onlyProtector = process.argv.includes("--protector-only") && Boolean(t.kyroos?.kyroosPolicy && t.kyroos?.dualOracleGuard);
-  const guardAndProtector = process.argv.includes("--guard-and-protector") && Boolean(t.kyroos?.kyroosPolicy && t.kyroos?.redstoneSep40Adapter);
-  const policyAndProtector = process.argv.includes("--policy-and-protector") && Boolean(t.kyroos?.dualOracleGuard);
-
-  if (policyAndProtector) {
-    const swapWasmHash = await uploadWasm(server, deployer, "swap_adapter.wasm");
-    const swapDeploy = await deployContract(server, deployer, "SwapAdapter", swapWasmHash, [
-      xdr.ScVal.scvU32(0),
-      new Address(t.soroswap.router).toScVal(),
-      new Address(t.kyroos.dualOracleGuard).toScVal(),
-      nativeToScVal(500n, { type: "i128" }),
-    ]);
-    const policyWasmHash = await uploadWasm(server, deployer, "kyroos_policy.wasm");
-    const policyDeploy = await deployContract(server, deployer, "KyroosPolicy", policyWasmHash, [
-      new Address(t.kyroos.dualOracleGuard).toScVal(),
-      new Address(deployer.publicKey()).toScVal(),
-      xdr.ScVal.scvVec([new Address(t.blendV2.pool).toScVal()]),
-      xdr.ScVal.scvVec([new Address(swapDeploy.contractId).toScVal()]),
-    ]);
-    const protectorWasmHash = await uploadWasm(server, deployer, "kyroos_protector.wasm");
-    const protectorDeploy = await deployContract(server, deployer, "KyroosProtector", protectorWasmHash, [
-      new Address(policyDeploy.contractId).toScVal(),
-      new Address(t.kyroos.dualOracleGuard).toScVal(),
-    ]);
-    t.kyroos.swapAdapter = swapDeploy.contractId;
-    t.kyroos.txHashes.swapAdapter = swapDeploy.txHash;
-    t.kyroos.kyroosPolicy = policyDeploy.contractId;
-    t.kyroos.txHashes.kyroosPolicy = policyDeploy.txHash;
-    t.kyroos.kyroosProtector = protectorDeploy.contractId;
-    t.kyroos.txHashes.kyroosProtector = protectorDeploy.txHash;
-    t.kyroos.deployedAt = new Date().toISOString();
-    writeFileSync(NETWORKS_PATH, `${JSON.stringify(networks, null, 2)}\n`, "utf8");
-    console.log("[done] Updated swapAdapter, kyroosPolicy & kyroosProtector in packages/math-vectors/networks.json");
-    return;
-  }
-
-  if (guardAndProtector) {
-    const guardWasmHash = await uploadWasm(server, deployer, "dual_oracle_guard.wasm");
-    const aliases = sortedScvMap([
-      { key: new Address(tokens.xlmSac).toScVal(), val: sep40OtherAsset("XLM") },
-      { key: new Address(tokens.blendUsdc).toScVal(), val: sep40OtherAsset("USDC") },
-      { key: new Address(tokens.circleUsdc).toScVal(), val: sep40OtherAsset("USDC") },
-      { key: new Address(wethId).toScVal(), val: sep40OtherAsset("ETH") },
-      { key: new Address(wbtcId).toScVal(), val: sep40OtherAsset("BTC") },
-    ]);
-    const guardDeploy = await deployContract(server, deployer, "DualOracleGuard", guardWasmHash, [
-      new Address(t.oracles.reflectorExternalCexDex).toScVal(),
-      new Address(t.kyroos.redstoneSep40Adapter).toScVal(),
-      xdr.ScVal.scvU64(xdr.Uint64.fromString("21600")),
-      nativeToScVal(300n, { type: "i128" }),
-      xdr.ScVal.scvU32(6),
-      aliases,
-    ]);
-    const protectorWasmHash = await uploadWasm(server, deployer, "kyroos_protector.wasm");
-    const protectorDeploy = await deployContract(server, deployer, "KyroosProtector", protectorWasmHash, [
-      new Address(t.kyroos.kyroosPolicy).toScVal(),
-      new Address(guardDeploy.contractId).toScVal(),
-    ]);
-    t.kyroos.dualOracleGuard = guardDeploy.contractId;
-    t.kyroos.txHashes.dualOracleGuard = guardDeploy.txHash;
-    t.kyroos.kyroosProtector = protectorDeploy.contractId;
-    t.kyroos.txHashes.kyroosProtector = protectorDeploy.txHash;
-    t.kyroos.deployedAt = new Date().toISOString();
-    writeFileSync(NETWORKS_PATH, `${JSON.stringify(networks, null, 2)}\n`, "utf8");
-    console.log("[done] Updated dualOracleGuard & kyroosProtector in packages/math-vectors/networks.json");
-    return;
-  }
-
-  if (onlyProtector) {
-    const protectorWasmHash = await uploadWasm(server, deployer, "kyroos_protector.wasm");
-    const protectorDeploy = await deployContract(server, deployer, "KyroosProtector", protectorWasmHash, [
-      new Address(t.kyroos.kyroosPolicy).toScVal(),
-      new Address(t.kyroos.dualOracleGuard).toScVal(),
-    ]);
-    t.kyroos.kyroosProtector = protectorDeploy.contractId;
-    t.kyroos.txHashes.kyroosProtector = protectorDeploy.txHash;
-    t.kyroos.deployedAt = new Date().toISOString();
-    writeFileSync(NETWORKS_PATH, `${JSON.stringify(networks, null, 2)}\n`, "utf8");
-    console.log("[done] Updated kyroosProtector in packages/math-vectors/networks.json");
-    return;
-  }
+  console.log("All upload quotes within 5 XLM per operation:", affordable);
+  if (!process.argv.includes("--publish-testnet")) return;
+  if (!affordable) throw new Error("Upload cost outside Testnet release budget");
 
   // 1. RedStoneSep40Adapter
   const rsWasmHash = await uploadWasm(server, deployer, "redstone_sep40_adapter.wasm");
   const rsFeeds = sortedScvMap([
     { key: new Address(tokens.xlmSac).toScVal(), val: xdr.ScVal.scvString("XLM") },
     { key: new Address(tokens.blendUsdc).toScVal(), val: xdr.ScVal.scvString("USDC") },
-    { key: new Address(tokens.circleUsdc).toScVal(), val: xdr.ScVal.scvString("USDC") },
-    { key: new Address(wethId).toScVal(), val: xdr.ScVal.scvString("ETH") },
-    { key: new Address(wbtcId).toScVal(), val: xdr.ScVal.scvString("BTC") },
   ]);
   const rsDeploy = await deployContract(server, deployer, "RedStoneSep40Adapter", rsWasmHash, [
     new Address(t.oracles.redstoneMultiFeedAdapter).toScVal(),
@@ -296,9 +181,6 @@ async function main() {
   const aliases = sortedScvMap([
     { key: new Address(tokens.xlmSac).toScVal(), val: sep40OtherAsset("XLM") },
     { key: new Address(tokens.blendUsdc).toScVal(), val: sep40OtherAsset("USDC") },
-    { key: new Address(tokens.circleUsdc).toScVal(), val: sep40OtherAsset("USDC") },
-    { key: new Address(wethId).toScVal(), val: sep40OtherAsset("ETH") },
-    { key: new Address(wbtcId).toScVal(), val: sep40OtherAsset("BTC") },
   ]);
   const guardDeploy = await deployContract(server, deployer, "DualOracleGuard", guardWasmHash, [
     new Address(t.oracles.reflectorExternalCexDex).toScVal(),
@@ -334,36 +216,27 @@ async function main() {
     new Address(guardDeploy.contractId).toScVal(),
   ]);
 
-  // Verify live dual-oracle price validation on-chain!
-  console.log("[verify] Validating live XLM & Blend USDC prices via DualOracleGuard...");
-  const xlmPrice = await simRead(server, guardDeploy.contractId, "validate_price", sep40StellarAsset(tokens.xlmSac));
-  const usdcPrice = await simRead(server, guardDeploy.contractId, "validate_price", sep40StellarAsset(tokens.blendUsdc));
-  console.log("[verify] Live DualOracleGuard XLM:", xlmPrice);
-  console.log("[verify] Live DualOracleGuard USDC:", usdcPrice);
+  const wired = await simRead(server,protectorDeploy.contractId,"get_oracle_guard");
+  const sources = await simRead(server,guardDeploy.contractId,"get_config");
+  if (wired!==guardDeploy.contractId || sources.reflector!==t.oracles.reflectorExternalCexDex ||
+    sources.secondary!==rsDeploy.contractId || sources.min_ticks!==6)
+    throw new Error("Unexpected release topology");
 
-  networks.testnet.tokens.weth = wethId;
-  networks.testnet.tokens.wbtc = wbtcId;
-  networks.testnet.kyroos = {
-    redstoneSep40Adapter: rsDeploy.contractId,
-    dualOracleGuard: guardDeploy.contractId,
-    swapAdapter: swapDeploy.contractId,
-    kyroosPolicy: policyDeploy.contractId,
-    kyroosProtector: protectorDeploy.contractId,
-    keeperPublicKey: keeper.publicKey(),
-    deployedAt: new Date().toISOString(),
-    txHashes: {
-      redstoneSep40Adapter: rsDeploy.txHash,
-      dualOracleGuard: guardDeploy.txHash,
-      swapAdapter: swapDeploy.txHash,
-      kyroosPolicy: policyDeploy.txHash,
-      kyroosProtector: protectorDeploy.txHash,
-    },
-  };
-  writeFileSync(NETWORKS_PATH, `${JSON.stringify(networks, null, 2)}\n`, "utf8");
-  console.log("[done] Pinned deployed Testnet IDs into packages/math-vectors/networks.json");
+  const keys = ["redstoneSep40Adapter","dualOracleGuard","swapAdapter","kyroosPolicy","kyroosProtector"];
+  const deployed = [rsDeploy,guardDeploy,swapDeploy,policyDeploy,protectorDeploy];
+  for (const [index,key] of keys.entries()) {
+    t.kyroos[key] = deployed[index].contractId;
+    t.kyroos.txHashes[key] = deployed[index].txHash;
+    const upload = Object.keys(record.wasm)[index];
+    t.kyroos.txHashes[key+"Upload"] = record.transactions[upload];
+  }
+  t.kyroos.deployedAt = new Date().toISOString();
+  writeFileSync(NETWORKS_PATH,JSON.stringify(networks,null,2)+"\n");
+  console.log("Checked market deployment and updated Testnet registry");
 }
 
-main().catch((e) => {
-  console.error(e);
-  process.exit(1);
+main().catch(e => {
+  const reason = String(e.message).split("\n")[0];
+  console.error("Release halted",reason.replace(/S[A-Z2-7]{55}/g,"[redacted]").slice(0,180));
+  process.exitCode=1;
 });

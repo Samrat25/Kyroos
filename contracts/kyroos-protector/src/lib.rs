@@ -259,6 +259,16 @@ pub struct KyroosProtector;
 #[contractimpl]
 impl KyroosProtector {
     pub fn __constructor(e: Env, policy_contract: Address, oracle_guard: Address) {
+        if cfg!(any(
+            target_family = "wasm",
+            not(any(test, feature = "native-fixtures"))
+        )) {
+            use kyroos_common::market as pin;
+            assert!(
+                policy_contract == pin::policy(&e) && oracle_guard == pin::guard(&e),
+                "invalid policy or guard"
+            );
+        }
         e.storage()
             .instance()
             .set(&ProtectorKey::PolicyContract, &policy_contract);

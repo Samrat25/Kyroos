@@ -99,6 +99,18 @@ impl SwapAdapter {
         if max_cost_bps <= 0 || max_cost_bps > 500 {
             panic_with_error!(&e, SwapAdapterError::InvalidAmount);
         }
+        if cfg!(any(
+            target_family = "wasm",
+            not(any(test, feature = "native-fixtures"))
+        )) {
+            use kyroos_common::market as pin;
+            assert!(
+                oracle_guard == pin::guard(&e)
+                    && venue == pin::router(&e)
+                    && backend == SwapBackend::SoroswapRouterDirect,
+                "invalid swap route"
+            );
+        }
         let cfg = AdapterConfig {
             backend,
             venue,

@@ -86,6 +86,20 @@ impl RedStoneSep40Adapter {
         source_decimals: u32,
         feeds: Map<Address, String>,
     ) {
+        if cfg!(any(
+            target_family = "wasm",
+            not(any(test, feature = "native-fixtures"))
+        )) {
+            use kyroos_common::market as pin;
+            assert!(
+                redstone == pin::redstone(&e)
+                    && source_decimals == 8
+                    && feeds.len() == 2
+                    && feeds.get(pin::xlm(&e)) == Some(String::from_str(&e, "XLM"))
+                    && feeds.get(pin::usdc(&e)) == Some(String::from_str(&e, "USDC")),
+                "invalid source or asset"
+            );
+        }
         e.storage().instance().set(&AdapterKey::RedStone, &redstone);
         e.storage()
             .instance()
@@ -122,11 +136,7 @@ impl RedStoneSep40Adapter {
     pub fn lastprice(e: Env, asset: Asset) -> Option<Sep40PriceData> {
         let feed_id = lookup_feed_id(&e, &asset)?;
         let redstone: Address = e.storage().instance().get(&AdapterKey::RedStone)?;
-        let source_decimals: u32 = e
-            .storage()
-            .instance()
-            .get(&AdapterKey::SourceDecimals)
-            .unwrap_or(8);
+        let source_decimals: u32 = e.storage().instance().get(&AdapterKey::SourceDecimals)?;
         let client = RedStoneMultiFeedClient::new(&e, &redstone);
         let raw = client
             .try_read_price_data_for_feed(&feed_id)
@@ -142,11 +152,7 @@ impl RedStoneSep40Adapter {
         }
         let feed_id = lookup_feed_id(&e, &asset)?;
         let redstone: Address = e.storage().instance().get(&AdapterKey::RedStone)?;
-        let source_decimals: u32 = e
-            .storage()
-            .instance()
-            .get(&AdapterKey::SourceDecimals)
-            .unwrap_or(8);
+        let source_decimals: u32 = e.storage().instance().get(&AdapterKey::SourceDecimals)?;
         let client = RedStoneMultiFeedClient::new(&e, &redstone);
         let hist = client
             .try_read_price_history(&feed_id, &records)
