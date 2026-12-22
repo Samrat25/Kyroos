@@ -26,7 +26,6 @@ interface KeeperDiagnosticsPayload {
   rpcEndpoint: string;
   lastRoundMs: number;
   uptimeSecs: number;
-  simulationCrashPaused?: boolean;
   recentErrors?: KeeperDiagnosticError[];
   errorCount20?: number;
 }
@@ -85,7 +84,6 @@ export function DiagnosticsPanel({ t, realSnapshot, oracleHistory, keeperOnline,
 
   const xlmRep = oracleHistory?.assets.XLM;
   const usdcRep = oracleHistory?.assets.USDC;
-  const simGuard = oracleHistory?.simulationGuardStatus;
 
   const checks: Array<{
     name: string;
@@ -131,14 +129,6 @@ export function DiagnosticsPanel({ t, realSnapshot, oracleHistory, keeperOnline,
       fix: "Run node scripts/check-oracles.mjs",
     },
     {
-      name: "Crash Lab Simulation Oracles",
-      level: simGuard?.status === "OK" ? "PASS" : "WARN",
-      detail: simGuard
-        ? `status=${simGuard.status} · age=${simGuard.ageSecs ?? "—"}s · spread=${simGuard.spreadBps ?? "—"} bps`
-        : "Simulation oracle status pending",
-      fix: "Use Refresh Simulation Oracle Prices in Clutch → Crash Lab (simulation)",
-    },
-    {
       name: "Real Blend Pool (CCEBVD...)",
       level: realSnapshot && realSnapshot.poolStatus !== null ? (realSnapshot.poolStatus <= 1 ? "PASS" : "WARN") : "WARN",
       detail: realSnapshot
@@ -154,12 +144,6 @@ export function DiagnosticsPanel({ t, realSnapshot, oracleHistory, keeperOnline,
     ["KyroosPolicy (real)", cfg.kyroos.kyroosPolicy],
     ["KyroosProtector (real)", cfg.kyroos.kyroosProtector],
     ["Real Blend Pool (Testnet)", cfg.blendV2.pool],
-    ["Simulation Oracle A", cfg.kyroos.simulationOracleA],
-    ["Simulation Oracle B", cfg.kyroos.simulationOracleB],
-    ["Simulation price check", cfg.kyroos.simulationDualOracleGuard],
-    ["Simulation Pool", cfg.kyroos.simulationPool],
-    ["Simulation Policy", cfg.kyroos.simulationKyroosPolicy],
-    ["Simulation Protector", cfg.kyroos.simulationKyroosProtector],
   ];
 
   const recentErrors = diag?.recentErrors ?? [];

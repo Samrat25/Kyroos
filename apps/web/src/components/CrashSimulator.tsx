@@ -1,3 +1,4 @@
+import { simulateCrashTrajectory } from "@kyroos/sdk/lab";
 import { useMemo, useState } from "react";
 import {
   CartesianGrid,
@@ -9,7 +10,7 @@ import {
   XAxis,
   YAxis,
 } from "recharts";
-import { formatFixed7, simulateCrashTrajectory } from "@kyroos/sdk";
+import { formatFixed7 } from "@kyroos/sdk";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";

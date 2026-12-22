@@ -1,6 +1,6 @@
+import { simulateCrashTrajectory } from "@kyroos/sdk/lab";
 import { useMemo, useState } from "react";
 import { Fingerprint, KeyRound, TrendingDown, TrendingUp, Wallet } from "lucide-react";
-import { simulateCrashTrajectory } from "@kyroos/sdk";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";

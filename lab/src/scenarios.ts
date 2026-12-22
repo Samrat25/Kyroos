@@ -1,10 +1,11 @@
+import { simulateCrashTrajectory } from "@kyroos/sdk/lab";
 import assert from "node:assert/strict";
 import {
   buildDeterministicActionId,
   evaluateVaultDecisions,
   KeeperDb,
 } from "@kyroos/keeper";
-import { formatFixed7, simulateCrashTrajectory } from "@kyroos/sdk";
+import { formatFixed7 } from "@kyroos/sdk";
 
 export interface ScenarioResult {
   id: string;

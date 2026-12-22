@@ -1,5 +1,5 @@
-import { useMemo, useState } from "react";
-import { ArrowUpRight, Download, ExternalLink, Landmark, Shield, TrendingDown, Vault } from "lucide-react";
+import { useMemo } from "react";
+import { ArrowUpRight, Download, ExternalLink, Landmark, Shield, Vault } from "lucide-react";
 import {
   CartesianGrid,
   Line,
@@ -13,7 +13,6 @@ import {
 import {
   buildScheduleVdaCsv,
   computePositionThresholds,
-  computeHealthFactor7,
   formatFixed7,
   type LiveTestnetSnapshot,
   type OnChainKyroosEvent,
@@ -22,7 +21,6 @@ import { matchingRule } from "./health";
 import { NextStep, Row, useDesk } from "./Desk";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
-import { Slider } from "@/components/ui/slider";
 import type { TranslationDict } from "@/i18n";
 import { getActiveSmartAccountAddress, getActivePositionAddress, stellarExpertAccountUrl, type ActiveSession } from "@/wallet";
 
@@ -40,7 +38,6 @@ export function PortfolioPanel({ t, session, realSnapshot: data, recentEvents: e
   const smart = getActiveSmartAccountAddress(session);
   const realSnapshot = activeAddr && activeAddr === data?.accountAddress ? data : null;
   const recentEvents = useMemo(()=>smart ? events.filter(e=>e.smartAccount === smart) : [], [events,smart]);
-  const [whatIfDropPct, setWhatIfDropPct] = useState(0);
 
   const metrics = useMemo(() => {
     const xlmP = realSnapshot?.xlmPrice.pMin14 ?? null;
@@ -56,26 +53,6 @@ export function PortfolioPanel({ t, session, realSnapshot: data, recentEvents: e
       triggerHf7: matchingRule(realSnapshot)?.triggerHf7 ?? 10_000_000n,
     });
   }, [realSnapshot]);
-
-  const whatIf = useMemo(() => {
-    const xlmP = realSnapshot?.xlmPrice.pMin14 ?? null;
-    const usdcP = realSnapshot?.usdcPrice.pMax14 ?? null;
-    if (realSnapshot?.oracleStatus !== "OK" || realSnapshot.debtUsdc7 <= 0n || xlmP === null || usdcP === null || xlmP <= 0n || usdcP <= 0n) {
-      return null;
-    }
-    const shockedXlm14 = (xlmP * BigInt(100 - whatIfDropPct)) / 100n;
-    const cFactor = realSnapshot.xlmReserve.cFactor7;
-    const lFactor = realSnapshot.usdcReserve.lFactor7;
-    if(cFactor<=0n || lFactor<=0n)return null;
-    const projectedHf7 = computeHealthFactor7(realSnapshot.collateralXlm7,shockedXlm14,cFactor,realSnapshot.debtUsdc7,usdcP,lFactor);
-    const rule=matchingRule(realSnapshot);
-    return {
-      shockedUsd: (Number(shockedXlm14) / 1e14).toFixed(4),
-      projectedHf7,
-      breachesTrigger: rule && !rule.paused && projectedHf7 <= rule.triggerHf7,
-      breachesLiq: projectedHf7 <= 10_000_000n,
-    };
-  }, [realSnapshot, whatIfDropPct]);
 
   const historySeries = useMemo(() => {
     const filtered = activeAddr ? recentEvents.filter((e) => e.smartAccount === activeAddr) : recentEvents;
@@ -198,7 +175,7 @@ export function PortfolioPanel({ t, session, realSnapshot: data, recentEvents: e
       </aside>
     </div>
     {realSnapshot && <>
-      {/* Position History Chart + What-If Slider */}
+      {/* Position history */}
       <div className="grid min-w-0 grid-cols-1 gap-4">
         <Card className="border-border bg-card min-w-0">
           <CardHeader className="pb-2">
@@ -237,57 +214,7 @@ export function PortfolioPanel({ t, session, realSnapshot: data, recentEvents: e
           </CardContent>
         </Card>
 
-        <details className="dash-more"><summary>Price simulation without repayment</summary>
-        <Card className="border-border bg-card">
-          <CardHeader className="pb-2">
-            <CardTitle className="flex items-center gap-1.5 text-sm font-semibold text-foreground">
-              <TrendingDown className="size-4 text-emerald-600 dark:text-emerald-400" />
-              {t.whatIfDropLabel}
-            </CardTitle>
-            <CardDescription className="text-xs text-muted-foreground">
-              See how a lower XLM price would affect your loan.
-            </CardDescription>
-          </CardHeader>
-          <CardContent className="space-y-4">
-            <div className="flex items-center justify-between text-xs tabular-nums">
-              <span className="text-muted-foreground">Price Shock</span>
-              <span className="font-semibold text-foreground">-{whatIfDropPct}% XLM</span>
-            </div>
-            <Slider
-              disabled={!whatIf} aria-label="XLM price drop" value={[whatIfDropPct]}
-              onValueChange={(vals) => setWhatIfDropPct(vals[0] ?? 0)}
-              min={0}
-              max={60}
-              step={1}
-            />
-            {whatIf ? (
-              <div className="space-y-2 rounded-lg border border-border bg-muted/30 p-3 text-xs tabular-nums">
-                <div className="flex justify-between">
-                  <span className="text-muted-foreground">Simulated XLM</span>
-                  <span className="font-medium text-foreground">${whatIf.shockedUsd}</span>
-                </div>
-                <div className="flex justify-between">
-                  <span className="text-muted-foreground">Projected HF</span>
-                  <span
-                    className={
-                      whatIf.breachesLiq
-                        ? "font-semibold text-red-600 dark:text-red-400"
-                        : whatIf.breachesTrigger
-                          ? "font-semibold text-amber-600 dark:text-amber-400"
-                          : "font-semibold text-emerald-600 dark:text-emerald-400"
-                    }
-                  >
-                    {formatFixed7(whatIf.projectedHf7, 2)}
-                  </span>
-                </div>
-              </div>
-            ) : (
-              <div className="rounded-lg border border-dashed border-border p-3 text-xs text-muted-foreground">
-                Open a position with live oracle pricing to simulate XLM drops.
-              </div>
-            )}
-          </CardContent>
-        </Card></details>
+
       </div>
       <div className="dash-actions">
         <Button variant="outline" onClick={handleExportPortfolioCsv}><Download size={15}/>{t.exportPortfolioCsv}</Button>

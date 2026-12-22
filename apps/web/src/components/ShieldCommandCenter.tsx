@@ -80,8 +80,10 @@ export function ShieldCommandCenter({
     const shockedXlm14 = (xlmP * BigInt(100 - whatIfDropPct)) / 100n;
     const cFactor = snapshot.xlmReserve.cFactor7;
     const lFactor = snapshot.usdcReserve.lFactor7;
-    const liabDenom = (snapshot.debtUsdc7 * usdcP * 10_000_000n) / (lFactor > 0n ? lFactor : 10_000_000n);
-    const projectedHf7 = liabDenom > 0n ? (snapshot.collateralXlm7 * shockedXlm14 * cFactor) / liabDenom : 999_000_000n;
+    if (lFactor <= 0n || snapshot.oracleStatus !== "OK") return null;
+    const liabDenom = (snapshot.debtUsdc7 * usdcP * 10_000_000n) / lFactor;
+    if (liabDenom <= 0n) return null;
+    const projectedHf7 = (snapshot.collateralXlm7 * shockedXlm14 * cFactor) / liabDenom;
     const thresholdsAtDrop = computePositionThresholds({
       collateralXlm7: snapshot.collateralXlm7,
       debtUsdc7: snapshot.debtUsdc7,
@@ -126,14 +128,14 @@ export function ShieldCommandCenter({
   const metrics = useMemo(() => {
     const xlmP = snapshot?.xlmPrice.pMin14 ?? null;
     const usdcP = snapshot?.usdcPrice.pMax14 ?? null;
-    if (xlmP === null || usdcP === null || xlmP <= 0n || usdcP <= 0n) return null;
+    if (!snapshot || snapshot.oracleStatus !== "OK" || xlmP === null || usdcP === null || xlmP <= 0n || usdcP <= 0n) return null;
     return computePositionThresholds({
       collateralXlm7: snapshot?.collateralXlm7 ?? 0n,
       debtUsdc7: snapshot?.debtUsdc7 ?? 0n,
       xlmPrice14: xlmP,
       usdcPrice14: usdcP,
-      cFactor7: snapshot?.xlmReserve.cFactor7 ?? 9_000_000n,
-      lFactor7: snapshot?.usdcReserve.lFactor7 ?? 9_500_000n,
+      cFactor7: snapshot.xlmReserve.cFactor7,
+      lFactor7: snapshot.usdcReserve.lFactor7,
       triggerHf7,
     });
   }, [snapshot, triggerHf7]);
@@ -155,7 +157,11 @@ export function ShieldCommandCenter({
     );
   }, [snapshot, targetHf7]);
 
-  const hf7 = snapshot?.hf7 ?? 999_000_000n;
+  if (!snapshot || snapshot.oracleStatus !== "OK" || snapshot.oracleMaxDevBps === null ||
+      (snapshot.debtUsdc7 > 0n && snapshot.hf7 === null)) {
+    return <div role="status">Market data unavailable. Protection is on hold.</div>;
+  }
+  const hf7 = snapshot.hf7 ?? 0n;
   const hasDebt = Boolean(snapshot && snapshot.debtUsdc7 > 0n);
   const hfNum = Number(hf7) / 1e7;
   const meterPct = Math.max(0, Math.min(100, ((hfNum - 0.95) / 0.85) * 100));
@@ -563,10 +569,8 @@ export function ShieldCommandCenter({
             pSecSpot14={snapshot?.xlmPrice.pSecSpot14 ?? null}
             refAgeSecs={snapshot?.xlmPrice.refAgeSecs ?? null}
             secAgeSecs={snapshot?.xlmPrice.secAgeSecs ?? null}
-            blendPoolOracle14={snapshot?.blendPoolOracleXlm14 ?? null}
-            blendPoolOracleSynced={snapshot?.blendPoolOracleSynced ?? false}
             oracleStatus={snapshot?.oracleStatus ?? "UNAVAILABLE"}
-            maxDevBps={snapshot?.oracleMaxDevBps ?? 300n}
+            maxDevBps={snapshot.oracleMaxDevBps}
             bandOkLabel={t.bandOk}
             bandHaltLabel={t.bandHalted}
           />

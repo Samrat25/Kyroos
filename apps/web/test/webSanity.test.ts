@@ -84,7 +84,7 @@ test("Default views use Real Blend Pool + blendUsdc while simulation/kUSDC live 
   assert.equal(vault.includes("kusdc"), false);
   assert.equal(oracle.includes("kUSDC"), false);
   assert.ok(registry.includes("Real Blend V2 pool (Testnet)"));
-  assert.ok(registry.includes("Testnet simulation pool"));
+  assert.equal(registry.includes("Testnet simulation pool"), false);
   assert.equal(shield.includes("0.045"), false);
   assert.equal(shield.includes("0.05"), false);
   assert.ok(vault.includes("t.xlmReserveUnusedLabel"));
@@ -95,11 +95,12 @@ test("Default views use Real Blend Pool + blendUsdc while simulation/kUSDC live 
   assert.equal(guard.includes("VITE_KEEPER_API_TOKEN"), false);
   assert.equal(guard.includes("stage2Enabled"), false);
   assert.ok(guard.includes("Crash Lab (simulation)"));
-  assert.ok(guard.includes("Refresh Simulation Oracle Prices"));
+  assert.equal(guard.includes("refresh-oracles"), false);
   assert.ok(guard.includes("total_repaid_usd"));
   assert.equal(guard.includes("0.05"), false);
   assert.equal(guard.includes("5.0%"), false);
-  assert.ok(oracle.includes("t.skewedOracleLabel"));
+  assert.ok(oracle.includes("report.primaryRaw") && oracle.includes("report.secondaryRaw"));
+  assert.equal(oracle.includes("blendPoolOracle"),false);
   assert.ok(diag.includes("/api/diagnostics"));
 });
 

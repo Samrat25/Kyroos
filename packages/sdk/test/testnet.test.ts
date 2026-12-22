@@ -23,7 +23,7 @@ import {
   predictCustomContractId,
   resolveOracleStatusFromPair,
   simulateProtectPermissionlessClient,
-  syncTestnetSimulationOracle,
+
   buildDepositAssetToSmartAccountXdr,
   buildRestoreFootprintXdr,
 } from "../dist/index.js";
@@ -36,13 +36,6 @@ test("getTestnetConfig loads pinned Kyroos Testnet deployment IDs", () => {
   assert.ok(cfg.kyroos.redstoneSep40Adapter.startsWith("C"));
   assert.ok(cfg.kyroos.swapAdapter.startsWith("C"));
   assert.equal(cfg.blendV2.pool, "CCEBVDYM32YNYCVNRXQKDFFPISJJCV557CDZEIRBEE4NCV4KHPQ44HGF");
-  assert.ok(cfg.kyroos.simulationOracleA?.startsWith("C"));
-  assert.ok(cfg.kyroos.simulationOracleB?.startsWith("C"));
-  assert.ok(cfg.kyroos.simulationDualOracleGuard?.startsWith("C"));
-  assert.ok(cfg.kyroos.simulationPool?.startsWith("C"));
-  assert.ok(cfg.kyroos.simulationSwapAdapter?.startsWith("C"));
-  assert.ok(cfg.kyroos.simulationKyroosPolicy?.startsWith("C"));
-  assert.ok(cfg.kyroos.simulationKyroosProtector?.startsWith("C"));
 });
 
 test("encodeKyroosAccountParams produces canonically sorted ScMap entries", () => {
@@ -222,52 +215,10 @@ test("downscalePrice14To converts DualOracleGuard 14-decimal p_min_14 to 7 decim
   assert.throws(() => downscalePrice14To(11_723_511_000_000n, 15));
 });
 
-test("syncTestnetSimulationOracle refuses shared mockOracle and halts cleanly when DualOracleGuard fails", async () => {
-  const cfg = getTestnetConfig();
-  const kp = Keypair.random();
-
-  await assert.rejects(
-    syncTestnetSimulationOracle({ signerKeypair: kp, simulationOracleId: cfg.blendV2.mockOracle }),
-    /Refusing to write to shared Blend mockOracle/,
-  );
-
-  let wrotePrice = false;
-  await assert.rejects(
-    syncTestnetSimulationOracle(
-      { signerKeypair: kp, simulationOracleId: cfg.kyroos.dualOracleGuard },
-      {
-        readGuardValidate: async () => {
-          throw new Error("Error(Contract, #1105)");
-        },
-        readDecimals: async () => 7,
-        submitSetPrices: async () => {
-          wrotePrice = true;
-          return "tx-should-not-run";
-        },
-      },
-    ),
-    /#1105/,
-  );
-  assert.equal(wrotePrice, false);
-
-  const synced = await syncTestnetSimulationOracle(
-    { signerKeypair: kp, simulationOracleId: cfg.kyroos.dualOracleGuard },
-    {
-      readGuardValidate: async (assetId) =>
-        assetId === cfg.tokens.xlmSac
-          ? { p_min_14: 11_723_511_000_000n }
-          : { p_min_14: 99_979_546_482_038n },
-      readDecimals: async () => 7,
-      submitSetPrices: async (_id, xlm7, usdc7) => {
-        wrotePrice = true;
-        assert.equal(xlm7, 1_172_351n);
-        assert.equal(usdc7, 9_997_954n);
-        return "mock-tx-hash";
-      },
-    },
-  );
-  assert.equal(wrotePrice, true);
-  assert.equal(synced.txHash, "mock-tx-hash");
+test("SDK has no controlled price writer", async () => {
+  const sdk = await import("../dist/index.js");
+  assert.equal("syncTestnetSimulationOracle" in sdk, false);
+  assert.equal("refreshSimulationOracleTicks" in sdk, false);
 });
 
 test("failed balance reads never become zero balances", async (t) => {
@@ -321,4 +272,16 @@ test("parseChainlinkRound18 rescales 18-decimal answers to 14 decimals using int
   });
   assert.equal(parseChainlinkRound18({ answer: "0", timestamp: "1797710609" }, 1797776380), null);
   assert.equal(parseChainlinkRound18(null, 1797776380), null);
+});
+
+test("market reads fail closed on substituted source or weakened limits", async () => {
+  const { checkMarketSources, getTestnetConfig } = await import("../dist/index.js");
+  const cfg = getTestnetConfig();
+  const valid = {reflector:cfg.oracles.reflectorExternalCexDex, secondary:cfg.kyroos.redstoneSep40Adapter,
+    min_ticks:6,max_age_secs:21600n,max_dev_bps:300n};
+  checkMarketSources(valid);
+  for (const change of [{secondary:cfg.blendV2.pool}, {reflector:cfg.blendV2.pool},
+      {min_ticks:5},{max_age_secs:21601n},{max_dev_bps:301n}]) {
+    assert.throws(() => checkMarketSources({...valid,...change}));
+  }
 });

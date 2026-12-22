@@ -10,7 +10,7 @@
   },
   "scripts": {
     "build": "pnpm --filter @kyroos/sdk build && pnpm --filter @kyroos/keeper build && pnpm -r build",
-    "test": "pnpm -r test && node --test scripts/scripts.test.mjs",
+    "test": "node scripts/check-market-boundary.mjs && pnpm --filter @kyroos/sdk build && pnpm --filter @kyroos/keeper build && pnpm -r test && node --test scripts/scripts.test.mjs",
     "preflight": "node scripts/preflight.mjs",
     "demo:verify": "pnpm --filter @kyroos/sdk build && node scripts/verify-blend-receipt.mjs",
     "typecheck": "pnpm --filter @kyroos/sdk build && pnpm --filter @kyroos/keeper build && pnpm -r typecheck",

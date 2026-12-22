@@ -57,16 +57,14 @@ try {
     throw "TESTNET_ONLY_VIOLATION: Mainnet credentials or RPC must not be configured"
   }
 
-  # Cleanup-only mode: verify last real-pool Smart Account is closed and reset simulation oracles
+  # Cleanup-only mode: verify last real-pool Smart Account is closed
   if ($Cleanup) {
     Run-Section `
       -Heading "Cleanup & Reset" `
-      -Explanation "Verifies last real-pool vault closed cleanly and resets simulation oracles + AMM to live price." `
+      -Explanation "Verifies last real-pool vault closed cleanly." `
       -Action {
         node scripts/verify-real-pool-stage1.mjs --cleanup
         if ($LASTEXITCODE -ne 0) { throw "Real-pool cleanup verification failed" }
-        node scripts/crash-lab-driver.mjs --reset
-        if ($LASTEXITCODE -ne 0) { throw "Simulation oracle reset failed" }
       }
     exit 0
   }
@@ -149,94 +147,9 @@ try {
   }
 
   if ($runSim) {
-    Run-Section `
-      -Heading "3. Crash Lab Simulation E2E (Stage 1 + Stage 2 + Oracle Halt)" `
-      -Explanation "Simulates controlled XLM price crash + Soroswap Stage 2 unwind + dual-oracle divergence halt, then resets feeds." `
-      -Action {
-        if ($Quick) {
-          $savedSim = Get-LatestRunFile -Filename "simulation-e2e-last-run.json"
-          if (-not $savedSim) { $savedSim = Join-Path $Root "docs/simulation-e2e-last-run.json" }
-          $json = Get-Content $savedSim -Raw | ConvertFrom-Json
-          Write-Host "[Quick] Latest simulation run: $savedSim"
-          $s1Tx = if ($json.stage1.parsed.txHash) { $json.stage1.parsed.txHash } else { $json.stage1.exec.txHash }
-          $s2Tx = if ($json.stage2.parsed.txHash) { $json.stage2.parsed.txHash } else { $json.stage2.exec.txHash }
-          Write-Host ("  SmartAccount: {0} | Halt: {1}" -f $json.smartAccount, $json.suddenDrop.oracleStatus)
-          Write-Host ("  Stage1 TX: https://stellar.expert/explorer/testnet/tx/{0}" -f $s1Tx)
-          Write-Host ("  Stage2 TX: https://stellar.expert/explorer/testnet/tx/{0}" -f $s2Tx)
-        } else {
-          $simPort = 18788
-          $simDb = Join-Path ([System.IO.Path]::GetTempPath()) "kyroos-sim-session-$(Get-Random).sqlite"
-          $simOutLog = Join-Path ([System.IO.Path]::GetTempPath()) "kyroos-sim-session-out.log"
-          $simErrLog = Join-Path ([System.IO.Path]::GetTempPath()) "kyroos-sim-session-err.log"
-          $simToken = "mentor-session-sim-token"
-
-          $prevExec = $env:KEEPER_EXECUTE
-          $prevSim = $env:KEEPER_SIMULATION_MODE
-          $prevPort = $env:KYROOS_KEEPER_PORT
-          $prevDb = $env:KYROOS_KEEPER_DB
-          $prevTok = $env:KEEPER_API_TOKEN
-          $prevUrl = $env:KEEPER_URL
-          $prevSync = $env:KEEPER_SYNC_SIMULATION_ORACLE
-
-          $simProc = $null
-          try {
-            $env:KEEPER_EXECUTE = "true"
-            $env:KEEPER_SIMULATION_MODE = "true"
-            $env:KEEPER_SYNC_SIMULATION_ORACLE = "false"
-            $env:KYROOS_KEEPER_PORT = "$simPort"
-            $env:KYROOS_KEEPER_DB = $simDb
-            $env:KEEPER_API_TOKEN = $simToken
-            $env:KEEPER_URL = "http://127.0.0.1:$simPort"
-
-            $simProc = Start-Process -FilePath "node" `
-              -ArgumentList "apps/keeper/dist/index.js" `
-              -WorkingDirectory $Root `
-              -PassThru `
-              -WindowStyle Hidden `
-              -RedirectStandardOutput $simOutLog `
-              -RedirectStandardError $simErrLog
-
-            $ready = $false
-            for ($i = 0; $i -lt 30; $i++) {
-              Start-Sleep -Milliseconds 1000
-              try {
-                $stSim = Invoke-RestMethod -Uri "http://127.0.0.1:$simPort/api/status" -TimeoutSec 3
-                if ($stSim.running -and $stSim.executionEnabled) {
-                  $ready = $true
-                  break
-                }
-              } catch { }
-            }
-            if (-not $ready) { throw "Temporary simulation keeper did not become ready on port $simPort" }
-
-            node scripts/verify-simulation-e2e.mjs
-            if ($LASTEXITCODE -ne 0) { throw "verify-simulation-e2e.mjs failed" }
-
-            $latestSim = Get-LatestRunFile -Filename "simulation-e2e-last-run.json"
-            if ($latestSim) {
-              $json = Get-Content $latestSim -Raw | ConvertFrom-Json
-              $s1Tx = if ($json.stage1.parsed.txHash) { $json.stage1.parsed.txHash } else { $json.stage1.exec.txHash }
-              $s2Tx = if ($json.stage2.parsed.txHash) { $json.stage2.parsed.txHash } else { $json.stage2.exec.txHash }
-              Write-Host ("  Supply+Borrow TX: https://stellar.expert/explorer/testnet/tx/{0}" -f $json.txs.supplyAndBorrow)
-              Write-Host ("  Stage1 TX:        https://stellar.expert/explorer/testnet/tx/{0}" -f $s1Tx)
-              Write-Host ("  Stage2 TX:        https://stellar.expert/explorer/testnet/tx/{0}" -f $s2Tx)
-            }
-          }
-          finally {
-            if ($simProc -and -not $simProc.HasExited) {
-              Stop-Process -Id $simProc.Id -Force -ErrorAction SilentlyContinue
-            }
-            Remove-Item -Force -ErrorAction SilentlyContinue "$simDb*"
-            $env:KEEPER_EXECUTE = "false"
-            $env:KEEPER_SIMULATION_MODE = "false"
-            $env:KEEPER_SYNC_SIMULATION_ORACLE = $prevSync
-            $env:KYROOS_KEEPER_PORT = $prevPort
-            $env:KYROOS_KEEPER_DB = $prevDb
-            $env:KEEPER_API_TOKEN = $prevTok
-            $env:KEEPER_URL = $prevUrl
-          }
-        }
-      }
+    Write-Host "Crash Lab is a local simulation. No prices or transactions are submitted."
+    pnpm lab:run-all
+    if ($LASTEXITCODE -ne 0) { throw "Local lab failed" }
   }
 
   # Final guard check: primary keeper must still be DRY_RUN with executionEnabled=false

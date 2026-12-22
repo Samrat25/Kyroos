@@ -55,7 +55,7 @@ export function OraclePanel({ t, history, loading, now }: Props) {
   const stale = (seconds?:number|null) => history?.maxAgeSecs != null && seconds != null && seconds > history.maxAgeSecs;
   const report: OracleAssetReport | null = raw ? {
     ...raw, ageSecs:age(raw.ageSecs), primaryAgeSecs:age(raw.primaryAgeSecs),
-    secondaryAgeSecs:age(raw.secondaryAgeSecs), tertiaryAgeSecs:age(raw.tertiaryAgeSecs),
+    secondaryAgeSecs:age(raw.secondaryAgeSecs),
     status:raw.status==="OK" && stale(age(raw.ageSecs)) ? "STALE" : raw.status,
   } : null;
 
@@ -81,63 +81,40 @@ export function OraclePanel({ t, history, loading, now }: Props) {
     price: string;
     age: string;
     spread: string;
-    status: OracleRowStatus | "POOL ONLY";
+    status: OracleRowStatus;
   }> = report
     ? [
         {
-          source: "DualOracleGuard (Kyroos)",
-          price: fmtUsd14(report.guardPrice14, t.unavailable),
+          source: "Kyroos guard",
+          price: report.status === "OK" ? fmtUsd14(report.guardPrice14, t.unavailable) : t.unavailable,
           age: report.ageSecs !== null ? `${report.ageSecs}s` : t.unavailable,
           spread: report.spreadBps !== null ? `${report.spreadBps} bps` : t.unavailable,
           status: report.status,
         },
         {
           source: report.primarySourceName,
+          tag: report.primaryRaw ? "Raw " + report.primaryRaw : undefined,
           price: fmtUsd14(report.primaryPrice14, t.unavailable),
           age: report.primaryAgeSecs != null ? `${report.primaryAgeSecs}s` : t.unavailable,
-          spread: "Reference",
+          spread: "Spot",
           status: stale(report.primaryAgeSecs) || report.errorDetail?.includes("#1101")
             ? "STALE"
-            : report.primaryPrice14 && report.primaryPrice14 > 0n
+            : report.primaryAgeSecs != null && report.primaryPrice14 && report.primaryPrice14 > 0n
               ? "OK"
               : "UNAVAILABLE",
         },
         {
           source: report.secondarySourceName,
+          tag: report.secondaryRaw ? "Raw " + report.secondaryRaw : undefined,
           price: fmtUsd14(report.secondaryPrice14, t.unavailable),
           age: report.secondaryAgeSecs != null ? `${report.secondaryAgeSecs}s` : t.unavailable,
-          spread: report.spreadBps !== null ? `${report.spreadBps} bps` : t.unavailable,
+          spread: "Spot",
           status:
             stale(report.secondaryAgeSecs) || report.errorDetail?.includes("#1102")
               ? "STALE"
-              : report.secondaryPrice14 && report.secondaryPrice14 > 0n
+              : report.secondaryAgeSecs != null && report.secondaryPrice14 && report.secondaryPrice14 > 0n
                 ? "OK"
                 : "UNAVAILABLE",
-        },
-        ...(report.tertiarySourceName
-          ? [
-              {
-                source: report.tertiarySourceName,
-                tag: "Informational",
-                price: fmtUsd14(report.tertiaryPrice14, t.unavailable),
-                age:
-                  report.tertiaryAgeSecs !== null && report.tertiaryAgeSecs !== undefined
-                    ? `${report.tertiaryAgeSecs}s`
-                    : t.unavailable,
-                spread: report.tertiaryRoundId
-                  ? `Round #${report.tertiaryRoundId} · Not in guard`
-                  : "Not in guard",
-                status: stale(report.tertiaryAgeSecs) ? "STALE" : report.tertiaryStatus ?? "UNAVAILABLE",
-              },
-            ]
-          : []),
-        {
-          source: "Blend Testnet mock oracle",
-          tag: t.skewedOracleLabel,
-          price: fmtUsd14(report.blendPoolOracle14, t.unavailable),
-          age: "—",
-          spread: "External pool",
-          status: report.blendPoolOracle14 && report.blendPoolOracle14 > 0n ? "POOL ONLY" : "UNAVAILABLE",
         },
       ]
     : [];
@@ -152,7 +129,7 @@ export function OraclePanel({ t, history, loading, now }: Props) {
               {t.oracleBarTitle}
             </CardTitle>
             <CardDescription className="mt-1 text-xs text-muted-foreground">
-              Automatic repayment stops if either price is stale, missing or too far from the other.
+              Both feeds must pass for XLM and USDC. Protection pauses if either feed is stale, missing or outside the allowed range.
             </CardDescription>
           </div>
 
@@ -201,7 +178,7 @@ export function OraclePanel({ t, history, loading, now }: Props) {
           <div className="rounded-lg border border-border bg-muted/30 p-3">
             <div className="text-[11px] text-muted-foreground">Oracle price ({selectedAsset})</div>
             <div className="mt-1 text-lg font-medium break-words text-foreground tabular-nums">
-              {report ? fmtUsd14(report.guardPrice14, t.unavailable) : t.unavailable}
+              {report?.status === "OK" ? fmtUsd14(report.guardPrice14, t.unavailable) : t.unavailable}
             </div>
           </div>
           <div className="rounded-lg border border-border bg-muted/30 p-3">
@@ -230,7 +207,7 @@ export function OraclePanel({ t, history, loading, now }: Props) {
                     ? "Reflector feed stale (#1101)"
                     : report.errorDetail.includes("#1105")
                       ? "Oracle divergence (#1105)"
-                      : "Fail-closed guard active"}
+                      : report.errorDetail.includes("#1103") ? "Too few price observations (#1103)" : "Protection paused"}
               </div>
             )}
           </div>
@@ -325,7 +302,7 @@ export function OraclePanel({ t, history, loading, now }: Props) {
                     <td className="px-2.5 py-3 font-medium text-foreground sm:px-4">
                       <span>{r.source}</span>
                       {r.tag && (
-                        <Badge variant="outline" className="ml-1.5 border-amber-500/30 bg-amber-500/10 text-[10px] text-amber-600 dark:text-amber-400">
+                        <Badge variant="outline" className="mt-1 block w-fit border-0 p-0 font-mono text-[10px] text-muted-foreground">
                           {r.tag}
                         </Badge>
                       )}
@@ -334,7 +311,7 @@ export function OraclePanel({ t, history, loading, now }: Props) {
                     <td className="px-2.5 py-3 text-muted-foreground sm:px-4">{r.age}</td>
                     <td className="hidden px-4 py-3 text-muted-foreground sm:table-cell">{r.spread}</td>
                     <td className="px-2.5 py-3 text-right sm:px-4">
-                      <Badge variant="outline" className={r.status==="POOL ONLY" ? "text-muted-foreground" : statusBadgeStyle(r.status)}>
+                      <Badge variant="outline" className={statusBadgeStyle(r.status)}>
                         {r.status}
                       </Badge>
                     </td>

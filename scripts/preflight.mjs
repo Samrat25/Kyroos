@@ -43,7 +43,7 @@ export function evaluateKeeperCheck(statusPayload, keeperUrl, errorMsg = null) {
       fix: "Start dry-run keeper: $env:KEEPER_EXECUTE='false'; pnpm --filter @kyroos/keeper start",
     };
   }
-  if (statusPayload.mode !== "DRY_RUN" || statusPayload.executionEnabled !== false) {
+  if (statusPayload.simulationMode === true || statusPayload.mode !== "DRY_RUN" || statusPayload.executionEnabled !== false) {
     return {
       name: "Keeper Daemon & DRY_RUN Mode",
       level: "FAIL",
@@ -82,14 +82,14 @@ export function evaluateOracleSourceCheck(label, report, isSimulation = false) {
       name: label,
       level: isSimulation ? "WARN" : "FAIL",
       detail: "Oracle status unreadable",
-      fix: isSimulation ? "node scripts/crash-lab-driver.mjs --reset" : "node scripts/check-oracles.mjs",
+      fix: isSimulation ? "pnpm lab:run-all" : "node scripts/check-oracles.mjs",
     };
   }
   const summary = `status=${report.status}, age=${report.ageSecs ?? "—"}s, spread=${report.spreadBps ?? "—"} bps`;
   if (report.status === "OK") {
     return { name: label, level: "PASS", detail: summary, fix: "" };
   }
-  if (report.status === "UNAVAILABLE" && !isSimulation) {
+  if (!isSimulation) {
     return {
       name: label,
       level: "FAIL",
@@ -101,7 +101,7 @@ export function evaluateOracleSourceCheck(label, report, isSimulation = false) {
     name: label,
     level: "WARN",
     detail: summary,
-    fix: isSimulation ? "node scripts/crash-lab-driver.mjs --reset" : "node scripts/check-oracles.mjs",
+    fix: isSimulation ? "pnpm lab:run-all" : "node scripts/check-oracles.mjs",
   };
 }
 
@@ -298,14 +298,11 @@ export async function runPreflight({ rootDir = ROOT } = {}) {
     checks.push(evaluateWebCheck(0, webUrl, err instanceof Error ? err.message : String(err)));
   }
 
-  // 4 & 5. Guard status per source (real + simulation oracle freshness)
+  // 4 & 5. Guard status per source (market sources)
   try {
     const hist = await fetchOracleTickHistory(rpcUrl);
     checks.push(evaluateOracleSourceCheck("Real Guard XLM (Reflector/RedStone)", hist.assets.XLM, false));
     checks.push(evaluateOracleSourceCheck("Real Guard USDC (Reflector/RedStone)", hist.assets.USDC, false));
-    checks.push(
-      evaluateOracleSourceCheck("Simulation Oracles (SimOracleA/B)", hist.simulationGuardStatus, true),
-    );
   } catch (err) {
     checks.push(
       evaluateOracleSourceCheck(
@@ -319,13 +316,13 @@ export async function runPreflight({ rootDir = ROOT } = {}) {
 
   // 6. Real Blend pool status
   try {
-    const poolSnap = await fetchLiveTestnetSnapshot(null, rpcUrl, { simulationMode: false });
+    const poolSnap = await fetchLiveTestnetSnapshot(null, rpcUrl);
     const st = poolSnap.poolStatus;
     if (st === 0 || st === 1) {
       checks.push({
         name: "Real Blend Pool (CCEBVD...)",
         level: "PASS",
-        detail: `poolStatus=${st} (Active), mockOracleXlm=$${poolSnap.blendPoolOracleXlm14 ? (Number(poolSnap.blendPoolOracleXlm14) / 1e14).toFixed(4) : "—"}`,
+        detail: `poolStatus=${st} (Active)`,
         fix: "",
       });
     } else {
@@ -451,10 +448,8 @@ export async function runPreflight({ rootDir = ROOT } = {}) {
 
   // 11. Last run result
   const latestRealPath = findLatestRunFile(rootDir, "real-pool-stage1-last-run.json");
-  const latestSimPath = findLatestRunFile(rootDir, "simulation-e2e-last-run.json");
-  const latestRealJson = latestRealPath ? JSON.parse(readFileSync(latestRealPath, "utf8")) : null;
-  const latestSimJson = latestSimPath ? JSON.parse(readFileSync(latestSimPath, "utf8")) : null;
-  checks.push(evaluateLastRunCheck(latestRealJson, latestSimJson));
+  const latestRealJson = JSON.parse(readFileSync(latestRealPath ?? resolve(rootDir,"docs/market-stage1.json"),"utf8"));
+  checks.push(evaluateLastRunCheck(latestRealJson, null));
 
   return {
     checkedAt: new Date().toISOString(),

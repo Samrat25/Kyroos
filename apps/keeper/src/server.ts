@@ -12,7 +12,6 @@ export interface KeeperStatusSnapshot {
   keeperPublicKey?: string | null;
   executionEnabled?: boolean;
   simulationMode?: boolean;
-  simulationCrashPaused?: boolean;
   watchedCount?: number;
   contracts?: Record<string, string>;
   xlmPrice?: {
@@ -26,8 +25,6 @@ export interface KeeperStatusSnapshot {
 export interface KeeperActionHandlers {
   registerAccount?: (payload: { smartAccount: string; ruleId?: number | null; label?: string }) => Promise<unknown>;
   protectAccount?: (payload: { smartAccount: string; dryRun?: boolean }) => Promise<unknown>;
-  setSimulationCrashPaused?: (paused: boolean) => Promise<{ simulationCrashPaused: boolean }>;
-  refreshSimulationOracles?: () => Promise<{ xlmPrice7: string; usdcPrice7: string; txA: string; txB: string }>;
 }
 
 export function structuredLog(
@@ -311,77 +308,6 @@ export class KeeperFeedServer {
           this.db.recordError({
             reqId,
             scope: "http.protect",
-            message: msg,
-            ledger: this.getStatus().latestLedger,
-            createdAt: Date.now(),
-          });
-          res.writeHead(400, { "content-type": "application/json" });
-          res.end(JSON.stringify({ error: msg, reqId }));
-        }
-      })();
-      return;
-    }
-
-    if (req.method === "POST" && url === "/api/simulation-oracle/pause" && this.handlers.setSimulationCrashPaused) {
-      void (async () => {
-        try {
-          const body = await this.readJsonBody(req);
-          const result = await this.handlers.setSimulationCrashPaused!(Boolean(body.paused));
-          structuredLog("info", reqId, "http.simulation.pause", "Updated simulation crash pause flag", {
-            paused: Boolean(body.paused),
-          });
-          res.writeHead(200, { "content-type": "application/json" });
-          res.end(JSON.stringify(result));
-        } catch (err) {
-          const msg = err instanceof Error ? err.message : String(err);
-          structuredLog("error", reqId, "http.simulation.pause", msg);
-          this.db.recordError({
-            reqId,
-            scope: "http.simulation.pause",
-            message: msg,
-            ledger: this.getStatus().latestLedger,
-            createdAt: Date.now(),
-          });
-          res.writeHead(400, { "content-type": "application/json" });
-          res.end(JSON.stringify({ error: msg, reqId }));
-        }
-      })();
-      return;
-    }
-
-    if (req.method === "POST" && url === "/api/simulation/refresh-oracles") {
-      const net = (process.env.KYROOS_NETWORK ?? process.env.STELLAR_NETWORK ?? "testnet").toLowerCase();
-      if (net === "mainnet") {
-        const msg = "Simulation oracle refresh endpoint is Testnet-only";
-        structuredLog("warn", reqId, "http.simulation.refresh", msg);
-        this.db.recordError({
-          reqId,
-          scope: "http.simulation.refresh",
-          message: msg,
-          ledger: this.getStatus().latestLedger,
-          createdAt: Date.now(),
-        });
-        res.writeHead(403, { "content-type": "application/json" });
-        res.end(JSON.stringify({ error: msg, reqId }));
-        return;
-      }
-      if (!this.handlers.refreshSimulationOracles) {
-        res.writeHead(501, { "content-type": "application/json" });
-        res.end(JSON.stringify({ error: "Simulation oracle refresh handler not configured", reqId }));
-        return;
-      }
-      void (async () => {
-        try {
-          const result = await this.handlers.refreshSimulationOracles!();
-          structuredLog("info", reqId, "http.simulation.refresh", "Refreshed simulation oracle ticks");
-          res.writeHead(200, { "content-type": "application/json" });
-          res.end(JSON.stringify(result));
-        } catch (err) {
-          const msg = err instanceof Error ? err.message : String(err);
-          structuredLog("error", reqId, "http.simulation.refresh", msg);
-          this.db.recordError({
-            reqId,
-            scope: "http.simulation.refresh",
             message: msg,
             ledger: this.getStatus().latestLedger,
             createdAt: Date.now(),

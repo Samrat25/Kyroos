@@ -52,10 +52,6 @@ export function loadKeeperKeypair(): Keypair | null {
   return loadKeypairByEnvNames(["KEEPER_SECRET"]);
 }
 
-export function loadSimulationOracleAdminKeypair(): Keypair | null {
-  return loadKeypairByEnvNames(["SIMULATION_ORACLE_ADMIN_SECRET", "DEPLOYER_SECRET", "KEEPER_SECRET"]);
-}
-
 export interface ProtectSorobanResources {
   cpuInstructions: number;
   readEntries: number;
@@ -88,27 +84,15 @@ export async function simulateAndExecuteProtect(opts: {
   maxRounds?: number;
   estCostBps?: bigint;
   dryRun?: boolean;
-  simulationTrack?: boolean;
-  protectorContractId?: string;
-  poolContractId?: string;
-  swapAdapterContractId?: string;
-  debtTokenContractId?: string;
 }): Promise<ProtectExecutionResult> {
   const cfg = getTestnetConfig();
-  const useSim = opts.simulationTrack ?? false;
-  const protectorId =
-    opts.protectorContractId ??
-    (useSim && cfg.kyroos.simulationKyroosProtector
-      ? cfg.kyroos.simulationKyroosProtector
-      : cfg.kyroos.kyroosProtector);
-  const poolId =
-    opts.poolContractId ?? (useSim && cfg.kyroos.simulationPool ? cfg.kyroos.simulationPool : cfg.blendV2.pool);
-  const swapAdapterId =
-    opts.swapAdapterContractId ??
-    (useSim && cfg.kyroos.simulationSwapAdapter ? cfg.kyroos.simulationSwapAdapter : cfg.kyroos.swapAdapter);
-  const debtTokenId =
-    opts.debtTokenContractId ??
-    (useSim && cfg.tokens.kusdc ? cfg.tokens.kusdc : cfg.tokens.blendUsdc);
+  if (["simulationTrack", "protectorContractId", "poolContractId", "swapAdapterContractId", "debtTokenContractId"].some(key => key in opts)) {
+    throw new Error("Market-only keeper refuses contract overrides");
+  }
+  const protectorId = cfg.kyroos.kyroosProtector;
+  const poolId = cfg.blendV2.pool;
+  const swapAdapterId = cfg.kyroos.swapAdapter;
+  const debtTokenId = cfg.tokens.blendUsdc;
 
   const server = new rpc.Server(opts.rpcUrl);
   const actionBytes = new Uint8Array(
@@ -272,6 +256,8 @@ export async function simulateAndExecuteProtect(opts: {
     return { simulated: true, executed: false, result: retval, resources };
   }
 
+  if (process.env.KEEPER_EXECUTE !== "true") throw new Error("Execution disabled");
+  if ((await server.getNetwork()).passphrase !== cfg.networkPassphrase) throw new Error("Testnet required");
   const prepared = await server.prepareTransaction(txWithAuth);
   prepared.sign(opts.keeperKeypair);
   const res = await submitAndPoll(server, prepared);
@@ -318,10 +304,7 @@ export async function discoverInstalledSmartAccounts(
   if (startLedger <= 0 && !opts?.cursor) {
     return { accounts: [], uninstalled: [], nextCursor: null, latestLedger: 0 };
   }
-  const policyIds = opts?.policyIds ?? [
-    cfg.kyroos.kyroosPolicy,
-    ...(cfg.kyroos.simulationKyroosPolicy ? [cfg.kyroos.simulationKyroosPolicy] : []),
-  ];
+  const policyIds = opts?.policyIds ?? [cfg.kyroos.kyroosPolicy];
   const limit = opts?.pageLimit ?? 100;
   const maxPages = opts?.maxPages ?? 20;
   const fetchFn = opts?.fetchImpl ?? fetch;

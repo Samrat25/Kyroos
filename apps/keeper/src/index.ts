@@ -4,8 +4,6 @@ import {
   createTestnetRoundReader,
   fetchLiveTestnetSnapshot,
   getTestnetConfig,
-  refreshSimulationOracleTicks,
-  syncTestnetSimulationOracle,
   type LiveTestnetSnapshot,
 } from "@kyroos/sdk";
 import { KeeperDb } from "./db.js";
@@ -14,7 +12,6 @@ import { runContractTtlJob } from "./ttlJob.js";
 import {
   discoverInstalledSmartAccounts,
   loadKeeperKeypair,
-  loadSimulationOracleAdminKeypair,
   simulateAndExecuteProtect,
 } from "./executor.js";
 import type { LiveOracleRead } from "./oracleFeed.js";
@@ -36,7 +33,20 @@ function oracleDivergenceBps(a: bigint, b: bigint): number {
   return Number((diff * 10_000n) / min);
 }
 
+// Retired switches must fail before opening the database or loading a signer.
+export function assertMarketOnly(env: NodeJS.ProcessEnv): void {
+  for (const [name, value] of Object.entries(env)) {
+    if (/^KEEPER_(?:SYNC_.*ORACLE|.*(?:DEMO|MOCK|SIMULATION).*MODE)$/i.test(name)
+      && !/^(?:false|0|off|no|)$/i.test(value?.trim() ?? "")) {
+      throw new Error("Market-only keeper rejects " + name);
+    }
+  }
+}
+
 async function main() {
+  assertMarketOnly(process.env);
+  if ((process.env.STELLAR_NETWORK ?? "testnet") !== "testnet" ||
+      (process.env.KYROOS_NETWORK ?? "testnet") !== "testnet") throw new Error("Testnet required");
   const cfg = getTestnetConfig();
   const dbPath = process.env.KYROOS_KEEPER_DB ?? "./kyroos-keeper.sqlite";
   const port = Number(process.env.KYROOS_KEEPER_PORT ?? process.env.PORT ?? "8787");
@@ -46,10 +56,9 @@ async function main() {
   const backupRpc =
     process.env.STELLAR_RPC_BACKUP_URL ?? process.env.SOROBAN_RPC_SECONDARY ?? primaryRpc;
   const dryRun = process.env.KEEPER_EXECUTE !== "true";
-  const simulationMode = process.env.KEEPER_SIMULATION_MODE === "true";
   const keeperKeypair = dryRun ? null : loadKeeperKeypair();
   if (!dryRun && !keeperKeypair) throw new Error("Execution requested without a configured keeper signer");
-  const discoveryPolicy = simulationMode ? cfg.kyroos.simulationKyroosPolicy : cfg.kyroos.kyroosPolicy;
+  const discoveryPolicy = cfg.kyroos.kyroosPolicy;
   if (!discoveryPolicy) throw new Error("Missing policy for the selected Testnet pool");
 
   const db = new KeeperDb(dbPath);
@@ -60,16 +69,8 @@ async function main() {
 
   const startedAt = Date.now();
   const alerter = new TelegramAlerter();
-  const crashPausedDefault = process.env.KEEPER_CRASH_LAB_PAUSED === "true";
-  if (crashPausedDefault && db.getMeta("simulation_crash_paused") === null) {
-    db.setMeta("simulation_crash_paused", "true");
-  }
-  const isSimulationCrashPaused = () =>
-    process.env.KEEPER_CRASH_LAB_PAUSED === "true" || db.getMeta("simulation_crash_paused") === "true";
-
-  const definedContracts = Object.fromEntries(
-    Object.entries(cfg.kyroos).filter((e): e is [string, string] => typeof e[1] === "string"),
-  );
+  const { redstoneSep40Adapter, dualOracleGuard, swapAdapter, kyroosPolicy, kyroosProtector } = cfg.kyroos;
+  const definedContracts = { redstoneSep40Adapter, dualOracleGuard, swapAdapter, kyroosPolicy, kyroosProtector };
   const status: KeeperStatusSnapshot = {
     running: true,
     mode: dryRun ? "DRY_RUN" : "LIVE",
@@ -79,8 +80,7 @@ async function main() {
     uptimeSecs: 0,
     keeperPublicKey: keeperKeypair?.publicKey() ?? null,
     executionEnabled: Boolean(keeperKeypair && !dryRun),
-    simulationMode,
-    simulationCrashPaused: isSimulationCrashPaused(),
+    simulationMode: false,
     watchedCount: db.getWatchedAccounts().length,
     contracts: definedContracts,
     xlmPrice: { reflectorUsd: null, redstoneUsd: null, divergenceBps: null, status: "UNAVAILABLE" },
@@ -103,7 +103,6 @@ async function main() {
     db,
     () => ({
       ...status,
-      simulationCrashPaused: isSimulationCrashPaused(),
       watchedCount: db.getWatchedAccounts().length,
       uptimeSecs: Math.floor((Date.now() - startedAt) / 1000),
     }),
@@ -112,7 +111,7 @@ async function main() {
         if (!smartAccount || !smartAccount.startsWith("C")) {
           throw new Error("Expected a C... Smart Account address");
         }
-        const snap = await fetchLiveTestnetSnapshot(smartAccount, status.rpcEndpoint, { simulationMode });
+        const snap = await fetchLiveTestnetSnapshot(smartAccount, status.rpcEndpoint);
         const resolvedRule = snap.protectorRuleId ?? null;
         if (ruleId != null && ruleId !== resolvedRule) throw new Error("Rule does not match the Testnet protector");
         db.upsertWatchedAccount(smartAccount, resolvedRule, label ?? "User Smart Account");
@@ -137,7 +136,7 @@ async function main() {
         if (!smartAccount || !smartAccount.startsWith("C")) {
           throw new Error("Expected a C... Smart Account address");
         }
-        const snap = await fetchLiveTestnetSnapshot(smartAccount, status.rpcEndpoint, { simulationMode });
+        const snap = await fetchLiveTestnetSnapshot(smartAccount, status.rpcEndpoint);
         if (snap.oracleStatus !== "OK") throw new Error("Price guard unavailable");
         const ruleId = snap.protectorRuleId;
         if (ruleId === null || ruleId === undefined) {
@@ -162,7 +161,6 @@ async function main() {
           contextRuleId: ruleId,
           actionIdHex: actionId,
           dryRun: preview,
-          simulationTrack: simulationMode,
         }).catch((err) => {
           if (!preview) db.markAction(actionId, "UNKNOWN");
           throw err;
@@ -183,41 +181,6 @@ async function main() {
         }
         return res;
       },
-      setSimulationCrashPaused: async (paused) => {
-        db.setMeta("simulation_crash_paused", paused ? "true" : "false");
-        return { simulationCrashPaused: paused };
-      },
-      refreshSimulationOracles: async () => {
-        if (!simulationMode || dryRun) throw new Error("Oracle writes are disabled for this keeper");
-        const net = (process.env.KYROOS_NETWORK ?? process.env.STELLAR_NETWORK ?? "testnet").toLowerCase();
-        if (net === "mainnet") {
-          throw new Error("Simulation oracle refresh is strictly restricted to Stellar Testnet");
-        }
-        const adminKp = loadSimulationOracleAdminKeypair();
-        if (!adminKp) {
-          throw new Error("Missing DEPLOYER_SECRET or SIMULATION_ORACLE_ADMIN_SECRET for simulation oracle refresh");
-        }
-        const refreshed = await refreshSimulationOracleTicks({
-          signerKeypair: adminKp,
-          rpcUrlOverride: status.rpcEndpoint,
-        });
-        const evt = {
-          actionId: `sim_refresh_${status.latestLedger}_${Date.now()}`,
-          smartAccount: cfg.kyroos.simulationOracleA ?? cfg.kyroos.dualOracleGuard,
-          ledger: status.latestLedger,
-          kind: "SIMULATION_ORACLE_REFRESHED",
-          detail: `Refreshed SimOracleA/B ticks: xlm7=${refreshed.xlmPrice7} usdc7=${refreshed.usdcPrice7} txA=${refreshed.txA} txB=${refreshed.txB}`,
-          createdAt: Date.now(),
-        };
-        db.appendEvent(evt);
-        feedServer.broadcast(evt);
-        return {
-          xlmPrice7: refreshed.xlmPrice7.toString(),
-          usdcPrice7: refreshed.usdcPrice7.toString(),
-          txA: refreshed.txA,
-          txB: refreshed.txB,
-        };
-      },
     },
   );
 
@@ -226,7 +189,7 @@ async function main() {
     "info",
     "startup",
     "keeper.init",
-    `MODE=${status.mode} SIMULATION_MODE=${simulationMode} (${dryRun ? "dry-run shadow default; set KEEPER_EXECUTE=true to submit tx" : "LIVE execution enabled"}) | SQLite WAL (${dbPath}) | http://127.0.0.1:${boundPort}`,
+    `MODE=${status.mode} (${dryRun ? "dry-run shadow default; set KEEPER_EXECUTE=true to submit tx" : "LIVE execution enabled"}) | SQLite WAL (${dbPath}) | http://127.0.0.1:${boundPort}`,
   );
 
   let lastLoggedLedger = 0;
@@ -270,7 +233,7 @@ async function main() {
       let baseSnap: LiveTestnetSnapshot | null = null;
       let readAccount: Awaited<ReturnType<typeof createTestnetRoundReader>> | undefined;
       try {
-        readAccount = await createTestnetRoundReader(provider.url, { simulationMode });
+        readAccount = await createTestnetRoundReader(provider.url);
         baseSnap = await readAccount(null);
         const ok =
           baseSnap.oracleStatus === "OK" &&
@@ -299,46 +262,6 @@ async function main() {
         // Raw spot prices cannot replace a failed guard validation.
         lastOracle = unavailableOracle;
         structuredLog("warn", roundReqId, "keeper.oracle", "Testnet snapshot unavailable", { ledger: latestLedger });
-      }
-
-      if (process.env.KEEPER_SYNC_SIMULATION_ORACLE === "true" && keeperKeypair) {
-        if (isSimulationCrashPaused()) {
-          structuredLog("info", roundReqId, "keeper.simOracle", "Simulation oracle sync PAUSED for crash simulation");
-        } else if (baseSnap?.oracleStatus !== "OK") {
-          structuredLog(
-            "warn",
-            roundReqId,
-            "keeper.simOracle",
-            `Testnet simulation oracle sync HALTED (guard status=${baseSnap?.oracleStatus ?? "UNAVAILABLE"}; refusing to write price)`,
-            { ledger: latestLedger },
-          );
-        } else if (!baseSnap.blendPoolOracleSynced) {
-          try {
-            const syncRes = await syncTestnetSimulationOracle({
-              signerKeypair: keeperKeypair,
-              rpcUrlOverride: provider.url,
-            });
-            structuredLog(
-              "info",
-              roundReqId,
-              "keeper.simOracle",
-              `Testnet simulation oracle synced xlm7=${syncRes.xlmPrice7} usdc7=${syncRes.usdcPrice7} tx=${syncRes.txHash}`,
-              { ledger: latestLedger },
-            );
-          } catch (syncErr) {
-            const errMsg = syncErr instanceof Error ? syncErr.message : String(syncErr);
-            structuredLog("warn", roundReqId, "keeper.simOracle", `Testnet simulation oracle sync halted: ${errMsg}`, {
-              ledger: latestLedger,
-            });
-            db.recordError({
-              reqId: roundReqId,
-              scope: "keeper.simOracle",
-              message: errMsg,
-              ledger: latestLedger,
-              createdAt: Date.now(),
-            });
-          }
-        }
       }
 
       status.xlmPrice = {
@@ -381,8 +304,8 @@ async function main() {
               ledger: latestLedger,
               hf7: "unavailable",
               state: "PAUSED_ORACLE_HALT",
-              pRef14: (snap.xlmPrice.pRef14 ?? 0n).toString(),
-              pSec14: (snap.xlmPrice.pSec14 ?? 0n).toString(),
+              pRef14: snap.xlmPrice.pRef14?.toString() ?? "unavailable",
+              pSec14: snap.xlmPrice.pSec14?.toString() ?? "unavailable",
               timestamp: Date.now(),
             });
             continue;
@@ -391,10 +314,10 @@ async function main() {
             db.upsertSnapshot({
               smartAccount: acct.smartAccount,
               ledger: latestLedger,
-              hf7: "999000000",
+              hf7: "no debt",
               state: "WATCH",
-              pRef14: (lastOracle.xlmReflector14 ?? 0n).toString(),
-              pSec14: (lastOracle.xlmRedstone14 ?? 0n).toString(),
+              pRef14: lastOracle.xlmReflector14?.toString() ?? "unavailable",
+              pSec14: lastOracle.xlmRedstone14?.toString() ?? "unavailable",
               timestamp: Date.now(),
             });
             continue;
@@ -445,8 +368,8 @@ async function main() {
           ledger: latestLedger,
           hf7: (inp?.hf7 ?? 0n).toString(),
           state: dec.nextState,
-          pRef14: (lastOracle.xlmReflector14 ?? 0n).toString(),
-          pSec14: (lastOracle.xlmRedstone14 ?? 0n).toString(),
+          pRef14: lastOracle.xlmReflector14?.toString() ?? "unavailable",
+          pSec14: lastOracle.xlmRedstone14?.toString() ?? "unavailable",
           timestamp: Date.now(),
         });
 
@@ -490,7 +413,6 @@ async function main() {
               contextRuleId: ruleId,
               actionIdHex: dec.actionId,
               dryRun,
-              simulationTrack: simulationMode,
             }).catch((err) => {
               db.markAction(recordId, dryRun ? "FAILED" : "UNKNOWN");
               throw err;
@@ -541,7 +463,7 @@ async function main() {
       ttlCheckCounter += 1;
       if (shouldRunTtl) {
         const ttlReport = await runContractTtlJob({
-          realPoolOnly: !simulationMode,
+          realPoolOnly: true,
           rpcUrl: provider.url,
           latestLedger,
           keeperKeypair,

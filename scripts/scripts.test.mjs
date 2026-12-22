@@ -187,6 +187,9 @@ test("preflight evaluators classify PASS, WARN, and FAIL with fix commands clean
 
   assert.equal(evaluateOracleSourceCheck("Real XLM", { status: "OK", ageSecs: 10, spreadBps: 5 }, false).level, "PASS");
   assert.equal(evaluateOracleSourceCheck("Real XLM", { status: "UNAVAILABLE", ageSecs: null, spreadBps: null }, false).level, "FAIL");
+  for (const status of ["DIVERGENCE","STALE"]) {
+    assert.equal(evaluateOracleSourceCheck("Real guard",{status},false).level,"FAIL");
+  }
   assert.equal(evaluateOracleSourceCheck("Sim Oracles", { status: "STALE", ageSecs: 25000, spreadBps: 0 }, true).level, "WARN");
 
   assert.equal(evaluateAccountBalanceCheck("TEST_USER_SECRET", "GABC...WXYZ", 4000, 3100).level, "PASS");

@@ -5,7 +5,6 @@ import {
   fetchLiveTestnetSnapshot,
   fetchOnChainKyroosEvents,
   fetchOracleTickHistory,
-  fetchTokenBalancesAll7,
   type LiveTestnetSnapshot,
   type OnChainKyroosEvent,
   type OracleHistorySnapshot,
@@ -68,10 +67,8 @@ export function App({locale, setLocale, theme, toggleTheme, view, launchApp}: Wo
   const [eventError,setEventError]=useState(false);
   const [watching,setWatching]=useState(false);
   const [raw, setRealSnapshot] = useState<LiveTestnetSnapshot | null>(null);
-  const [simulationSnapshot, setSimulationSnapshot] = useState<LiveTestnetSnapshot | null>(null);
   const [oracleHistory, setOracleHistory] = useState<OracleHistorySnapshot | null>(null);
   const [oracleLoading, setOracleLoading] = useState(true);
-  const [balancesAll7, setBalancesAll7] = useState<{ xlm7: bigint; usdc7: bigint; kusdc7: bigint } | null>(null);
   const [recentEvents, setRecentEvents] = useState<OnChainKyroosEvent[]>([]);
   const [keeperOnline, setKeeperOnline] = useState(false);
   const [keeperMode, setKeeperMode] = useState("Unknown");
@@ -106,31 +103,23 @@ export function App({locale, setLocale, theme, toggleTheme, view, launchApp}: Wo
   const refreshLive = useCallback(async () => {
     const request = ++requests.current.sent;
     try {
-      const [realSnap, simSnap, hist, evs, bals] = await Promise.all([
-        fetchLiveTestnetSnapshot(activePositionAddr, undefined, { simulationMode: false }).catch(() => null),
-        advanced ? fetchLiveTestnetSnapshot(activePositionAddr, undefined, { simulationMode: true }).catch(() => null) : null,
+      const [realSnap, hist, evs] = await Promise.all([
+        fetchLiveTestnetSnapshot(activePositionAddr).catch(() => null),
         fetchOracleTickHistory().catch(() => null),
         activeSa ? fetchOnChainKyroosEvents(activeSa,undefined,15_000,"blend").catch(()=>null) : [],
-        advanced && activeSa
-          ? fetchTokenBalancesAll7((activeSa ?? activePositionAddr)!).catch(() => null)
-          : Promise.resolve(null),
       ]);
       if (request <= requests.current.applied) return;
       requests.current.applied = request;
       setRealSnapshot(realSnap);
-      setSimulationSnapshot(simSnap);
       setOracleHistory(hist);
       setOracleLoading(false);
       setEventError(evs===null);
       setRecentEvents(evs??[]);
-      setBalancesAll7(bals);
     } catch {
       if (request <= requests.current.applied) return;
       requests.current.applied = request;
       setRealSnapshot(null);
-      setSimulationSnapshot(null);
       setOracleHistory(null);
-      setBalancesAll7(null);
       setRecentEvents([]);
       setOracleLoading(false);
     }
@@ -156,8 +145,6 @@ export function App({locale, setLocale, theme, toggleTheme, view, launchApp}: Wo
 
   useEffect(() => {
     setOracleLoading(true);
-    setSimulationSnapshot(null);
-    setBalancesAll7(null);
     setRecentEvents([]);
     void refreshLive();
     const poll = setInterval(() => void refreshLive(), 5000);
@@ -211,7 +198,6 @@ export function App({locale, setLocale, theme, toggleTheme, view, launchApp}: Wo
   const handleDisconnect = async () => {
     await disconnectWallet();
     setSession(null);
-    setBalancesAll7(null);
     setTxPreview(null);
     launchApp("setup");
     toast.info("Disconnected session");
@@ -309,9 +295,6 @@ export function App({locale, setLocale, theme, toggleTheme, view, launchApp}: Wo
                 t={t}
                 session={session}
                 realSnapshot={realSnapshot}
-                simulationSnapshot={simulationSnapshot}
-                simulationGuardStatus={oracleHistory?.simulationGuardStatus ?? null}
-                kusdcBalance7={balancesAll7?.kusdc7 ?? null}
                 recentEvents={recentEvents}
                 keeperOnline={keeperOnline}
                 keeperMode={keeperMode}

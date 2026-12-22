@@ -1,3 +1,4 @@
+import { simulateCrashTrajectory } from "../dist/lab.js";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
@@ -9,7 +10,6 @@ import {
   computeStage1Repay,
   computeStage2Swap,
   dTokensBurnedFloor,
-  simulateCrashTrajectory,
   underlyingCollateralFloor,
   underlyingDebtCeil,
 } from "../src/math.ts";

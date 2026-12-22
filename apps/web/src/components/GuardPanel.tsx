@@ -21,7 +21,6 @@ import {
   simulateProtectPermissionlessClient,
   type LiveTestnetSnapshot,
   type OnChainKyroosEvent,
-  type SimulationGuardStatusSummary,
 } from "@kyroos/sdk";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
@@ -47,15 +46,11 @@ import { ContractRegistry } from "./ContractRegistry";
 import { CrashLab } from "./CrashLab";
 import type { TxPreviewSpec } from "./TxPreviewModal";
 
-const KEEPER_URL = (import.meta.env.VITE_KEEPER_URL as string | undefined) ?? "http://127.0.0.1:8787";
 
 interface Props {
   t: TranslationDict;
   session: ActiveSession;
   realSnapshot: LiveTestnetSnapshot | null;
-  simulationSnapshot: LiveTestnetSnapshot | null;
-  simulationGuardStatus: SimulationGuardStatusSummary | null;
-  kusdcBalance7: bigint | null;
   recentEvents: OnChainKyroosEvent[];
   keeperOnline: boolean;
   keeperMode: string;
@@ -72,9 +67,6 @@ export function GuardPanel({
   t,
   session,
   realSnapshot,
-  simulationSnapshot,
-  simulationGuardStatus,
-  kusdcBalance7,
   recentEvents,
   keeperOnline,
   keeperMode,
@@ -96,9 +88,6 @@ export function GuardPanel({
   const [showSpecs, setShowSpecs] = useState(false);
   const [probeBusy, setProbeBusy] = useState(false);
   const [probeMsg, setProbeMsg] = useState<string | null>(null);
-  const [keeperTokenInput, setKeeperTokenInput] = useState("");
-  const [refreshBusy, setRefreshBusy] = useState(false);
-  const [refreshMsg, setRefreshMsg] = useState<string | null>(null);
 
   const snapshot = realSnapshot;
   const current = activeSa && snapshot?.accountAddress === activeSa ? snapshot : null;
@@ -301,43 +290,6 @@ export function GuardPanel({
     }
   };
 
-  const handleRefreshSimulationOracles = async () => {
-    setRefreshBusy(true);
-    setRefreshMsg("Refreshing SimOracleA and SimOracleB on Testnet via keeper...");
-    try {
-      const resp = await fetch(`${KEEPER_URL}/api/simulation/refresh-oracles`, {
-        method: "POST",
-        headers: {
-          ...(keeperTokenInput.trim() ? { authorization: `Bearer ${keeperTokenInput.trim()}` } : {}),
-        },
-      });
-      const body = (await resp.json().catch(() => ({}))) as {
-        error?: string;
-        xlmPrice7?: string;
-        txA?: string;
-        txB?: string;
-      };
-      if (!resp.ok) {
-        setRefreshMsg(
-          resp.status === 401
-            ? "Keeper returned 401 Unauthorized. Enter your configured keeper token and retry."
-            : `Refresh failed (${resp.status}): ${body.error ?? "Unknown error"}`,
-        );
-        return;
-      }
-      setRefreshMsg(`Refreshed simulation oracle ticks (XLM=${body.xlmPrice7}): A=${body.txA?.slice(0, 8)}… B=${body.txB?.slice(0, 8)}…`);
-      if (!body.txA || !body.txB) { setRefreshMsg("Missing simulation receipts. Check diagnostics."); return; }
-      onTxSuccess("Simulation oracle A refreshed", body.txA);
-      onTxSuccess("Simulation oracle B refreshed", body.txB);
-      onRefreshLive();
-    } catch (err) {
-      setRefreshMsg(err instanceof Error ? err.message : String(err));
-    } finally {
-      setKeeperTokenInput("");
-      setRefreshBusy(false);
-    }
-  };
-
   const myEvents = useMemo(
     () => (activeAddr ? recentEvents.filter((e) => e.smartAccount === activeAddr) : []),
     [recentEvents, activeAddr],
@@ -345,7 +297,6 @@ export function GuardPanel({
 
   const repaid7 = myEvents.filter(e=>e.kind === "PROTECTED")
     .reduce((sum,e)=>sum+(e.stage1Repaid7 ?? 0n)+(e.stage2Repaid7 ?? 0n),0n);
-  const simulationGuardIsStale = Boolean(simulationGuardStatus && simulationGuardStatus.status !== "OK");
 
   return (
     <div className="dash-stack">
@@ -492,7 +443,6 @@ export function GuardPanel({
 
       </>}
       {advanced && <>
-      {/* Isolated Crash Lab (simulation): Simulation Pool, kUSDC, Stale Banner & Oracle Refresh */}
       <Collapsible open={showCrashLab} onOpenChange={setShowCrashLab}>
         <Card className="border-border bg-card">
           <CollapsibleTrigger asChild>
@@ -502,94 +452,14 @@ export function GuardPanel({
             >
               <span className="flex items-center gap-2">
                 <Flame className="size-4 text-emerald-600 dark:text-emerald-400" />
-                Crash Lab (simulation) — Simulation Pool, kUSDC &amp; Scenarios (B, C, D, E, G)
+                Crash Lab (simulation)
               </span>
               {showCrashLab ? <ChevronUp className="size-4" /> : <ChevronDown className="size-4" />}
             </button>
           </CollapsibleTrigger>
           <CollapsibleContent className="space-y-4 border-t border-border p-4">
-            {simulationGuardIsStale && (
-              <Alert className="border-amber-500/40 bg-amber-500/10">
-                <AlertTriangle className="size-4 text-amber-600 dark:text-amber-400" />
-                <AlertTitle className="text-xs font-semibold text-amber-700 dark:text-amber-300">
-                  Simulation price check Stale / Halted ({simulationGuardStatus?.status})
-                </AlertTitle>
-                <AlertDescription className="text-xs text-muted-foreground">
-                  SimulationDualOracleGuard (XLM) is currently {simulationGuardStatus?.status}
-                  {simulationGuardStatus?.ageSecs !== null && simulationGuardStatus?.ageSecs !== undefined
-                    ? ` (age ${simulationGuardStatus.ageSecs}s)`
-                    : ""}
-                  . Use &ldquo;Refresh Simulation Oracle Prices&rdquo; below to seed fresh SimOracleA/B ticks on Testnet.
-                </AlertDescription>
-              </Alert>
-            )}
-
-            <div className="rounded-lg border border-border bg-muted/20 p-4 space-y-3">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div>
-                  <div className="text-xs font-semibold text-foreground">
-                    {t.simulationPoolLabel} &amp; kUSDC ({t.controlledPricesLabel})
-                  </div>
-                  <div className="text-[11px] text-muted-foreground">
-                    Isolated simulation environment only — real views above use Real Blend Pool + Blend USDC.
-                  </div>
-                </div>
-                <Badge variant="outline" className="text-[10px]">
-                  Simulation price check: {simulationGuardStatus?.status ?? t.unavailable}
-                </Badge>
-              </div>
-
-              <div className="grid gap-3 sm:grid-cols-4 text-xs tabular-nums">
-                <div className="rounded-md border border-border bg-card p-2.5">
-                  <div className="text-[10px] text-muted-foreground">Simulation price check XLM</div>
-                  <div className="mt-0.5 font-semibold text-foreground">
-                    {simulationGuardStatus?.guardPrice14
-                      ? `$${(Number(simulationGuardStatus.guardPrice14) / 1e14).toFixed(4)}`
-                      : t.unavailable}
-                  </div>
-                </div>
-                <div className="rounded-md border border-border bg-card p-2.5">
-                  <div className="text-[10px] text-muted-foreground">Simulation Pool Collateral</div>
-                  <div className="mt-0.5 font-semibold text-foreground">
-                    {simulationSnapshot ? `${formatFixed7(simulationSnapshot.collateralXlm7, 2)} XLM` : t.unavailable}
-                  </div>
-                </div>
-                <div className="rounded-md border border-border bg-card p-2.5">
-                  <div className="text-[10px] text-muted-foreground">Simulation Debt (kUSDC)</div>
-                  <div className="mt-0.5 font-semibold text-foreground">
-                    {simulationSnapshot ? `${formatFixed7(simulationSnapshot.debtUsdc7, 2)} kUSDC` : t.unavailable}
-                  </div>
-                </div>
-                <div className="rounded-md border border-border bg-card p-2.5">
-                  <div className="text-[10px] text-muted-foreground">Vault kUSDC Balance</div>
-                  <div className="mt-0.5 font-semibold text-foreground">
-                    {kusdcBalance7 !== null ? `${formatFixed7(kusdcBalance7, 2)} kUSDC` : t.unavailable}
-                  </div>
-                </div>
-              </div>
-
-              <div className="flex flex-wrap items-center gap-2 pt-1">
-                <Input
-                  value={keeperTokenInput}
-                  onChange={(e) => setKeeperTokenInput(e.target.value)}
-                  type="password"
-                  placeholder="Keeper Bearer token (if set)"
-                  className="h-8 max-w-xs text-xs"
-                />
-                <Button
-                  size="sm"
-                  variant="outline"
-                  disabled={refreshBusy}
-                  onClick={handleRefreshSimulationOracles}
-                >
-                  <RefreshCw className={`size-3.5 ${refreshBusy ? "animate-spin" : ""}`} />
-                  Refresh Simulation Oracle Prices
-                </Button>
-              </div>
-              {refreshMsg && <div className="text-[11px] text-muted-foreground">{refreshMsg}</div>}
-            </div>
-
-            <CrashLab t={t} session={session} />
+            <p className="p-4 text-sm text-muted-foreground">Illustrative scenarios only. This lab cannot change live prices or submit a protection transaction.</p>
+            <CrashLab t={t} realSnapshot={current} />
           </CollapsibleContent>
         </Card>
       </Collapsible>

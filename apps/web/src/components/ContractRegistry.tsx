@@ -95,62 +95,6 @@ export function ContractRegistry() {
         note: "Shared Blend V2 Testnet pool (protection layer infrastructure only — Kyroos is not a lender).",
         icon: Landmark,
       },
-      ...(cfg.kyroos.simulationOracleA || cfg.kyroos.simulationOracle
-        ? [
-            {
-              label: "TESTNET SIMULATION ORACLE",
-              ticker: "SIM",
-              category: "oracle" as const,
-              id: cfg.kyroos.simulationOracleA ?? cfg.kyroos.simulationOracle!,
-              role: "Testnet simulation oracle (Kyroos-controlled)",
-              tier: "Simulation Only",
-              note: "Testnet simulation oracle (Kyroos-controlled, 7 decimals) synced from DualOracleGuard validate_price when healthy; Crash Lab infrastructure only.",
-              icon: Radio,
-            },
-          ]
-        : []),
-      ...(cfg.kyroos.simulationDualOracleGuard
-        ? [
-            {
-              label: "SIMULATION DUAL ORACLE GUARD",
-              ticker: "SIM",
-              category: "oracle" as const,
-              id: cfg.kyroos.simulationDualOracleGuard,
-              role: "simulation guard, controlled prices",
-              tier: "Simulation Only",
-              note: "Second instance of dual_oracle_guard.wasm fed by SimOracleA + SimOracleB for gradual crash & guard-halt simulations (real guard stays on Reflector + RedStone).",
-              icon: Radio,
-            },
-          ]
-        : []),
-      ...(cfg.kyroos.simulationPool
-        ? [
-            {
-              label: "KYROOS SIMULATION POOL",
-              ticker: "SIM",
-              category: "defi" as const,
-              id: cfg.kyroos.simulationPool,
-              role: "Blend-compatible Testnet simulation pool",
-              tier: "Simulation Only",
-              note: "Kyroos Blend V2-compatible Testnet simulation pool (XLM 0.75/0.85, kUSDC 0.90/0.95); Crash Lab infrastructure only, not a lender product.",
-              icon: Landmark,
-            },
-          ]
-        : []),
-      ...(cfg.tokens.kusdc
-        ? [
-            {
-              label: "KYROOS SIMULATION USD (kUSDC)",
-              ticker: "TOKEN",
-              category: "defi" as const,
-              id: cfg.tokens.kusdc,
-              role: "SEP-41 Testnet Simulation Token + Faucet",
-              tier: "Simulation Only",
-              note: "Bounded Testnet simulation USD token paired 1:1 with USD oracle feeds & seeded in Soroswap XLM/kUSDC.",
-              icon: Coins,
-            },
-          ]
-        : []),
       {
         label: "REFLECTOR SEP-40",
         ticker: "ORACLE",

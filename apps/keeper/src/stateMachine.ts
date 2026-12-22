@@ -69,6 +69,8 @@ export function evaluateOracleHealth(o: OracleSnapshot): { ok: boolean; reason: 
     o.pSec14 === null ||
     o.tsRef === null ||
     o.tsSec === null ||
+    o.tsSec > o.nowSecs || o.tsRef > o.nowSecs ||
+    o.tsSec <= 0 || o.tsRef <= 0 ||
     o.pRef14 <= 0n ||
     o.pSec14 <= 0n
   ) {

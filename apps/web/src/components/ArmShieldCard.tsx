@@ -108,9 +108,9 @@ export function ArmShieldCard({
   const safetyGate = useMemo(() => {
     const xlmP = snapshot?.xlmPrice.pMin14 ?? null;
     const usdcP = snapshot?.usdcPrice.pMax14 ?? null;
-    if (xlmP === null || usdcP === null || xlmP <= 0n || usdcP <= 0n) return null;
-    const cFactor7 = snapshot?.xlmReserve.cFactor7 ?? 9_000_000n;
-    const lFactor7 = snapshot?.usdcReserve.lFactor7 ?? 9_500_000n;
+    if (!snapshot || snapshot.oracleStatus !== "OK" || xlmP === null || usdcP === null || xlmP <= 0n || usdcP <= 0n) return null;
+    const cFactor7 = snapshot.xlmReserve.cFactor7;
+    const lFactor7 = snapshot.usdcReserve.lFactor7;
     return computePositionThresholds({
       collateralXlm7: snapshot?.collateralXlm7 ?? 0n,
       debtUsdc7: snapshot?.debtUsdc7 ?? 0n,

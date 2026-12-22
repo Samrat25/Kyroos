@@ -413,17 +413,16 @@ test("TelegramAlerter sends alerts with deduplication and TTL job computes dry-r
   assert.equal(ttlRes[0]?.needsExtend, true);
   assert.equal(ttlRes[1]?.action, "OK");
 
-  // Persistent entries test: Reserve, Balance, AccountParams, RuleBound, Runtime, AccountRule
+  // Persistent entries test: AccountParams, RuleBound, Runtime, AccountRule
   const sampleSa = "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD2KM";
   const persistentTargets = collectConfiguredPersistentTargets([
     { smartAccount: sampleSa, ruleId: 2 },
   ]);
-  assert.ok(persistentTargets.some((t) => t.keyTag === "Reserve(XLM)" && t.storageKind === "persistent"));
   assert.ok(persistentTargets.some((t) => t.keyTag?.startsWith("AccountParams(") && t.storageKind === "persistent"));
   assert.ok(persistentTargets.some((t) => t.keyTag?.startsWith("RuleBound(") && t.storageKind === "persistent"));
   assert.ok(persistentTargets.some((t) => t.keyTag?.startsWith("AccountRule(") && t.storageKind === "persistent"));
-  assert.ok(persistentTargets.some((t) => t.keyTag?.startsWith("Positions(") && t.storageKind === "persistent"));
 
+  assert.ok(persistentTargets.every(t=>!/(simulation|kusdc)/i.test(t.label)));
   assert.ok(!persistentTargets.some(t=>t.keyTag?.startsWith("Allowed")));
   const instances=watchedAccountInstances([{smartAccount:sampleSa},{smartAccount:sampleSa}]);
   assert.equal(instances.length,1);
@@ -449,7 +448,7 @@ test("TelegramAlerter sends alerts with deduplication and TTL job computes dry-r
     contracts: persistentTargets.slice(0, 3),
     rpcAdapter: {
       getInstanceTtl: async () => null,
-      getPersistentTtl: async (_id, _k, tag) => (tag === "Reserve(XLM)" ? 1_020_000 : 1_500_000),
+      getPersistentTtl: async (_id, _k, tag) => (tag === persistentTargets[0]!.keyTag ? 1_020_000 : 1_500_000),
       extendTtl: async (_id, _ext, kind, tag) => {
         extendedTags.push(`${kind}:${tag}`);
         return "tx_pers_extended";
@@ -459,78 +458,25 @@ test("TelegramAlerter sends alerts with deduplication and TTL job computes dry-r
   assert.equal(persRes[0]?.storageKind, "persistent");
   assert.equal(persRes[0]?.action, "EXTENDED");
   assert.equal(persRes[0]?.txHash, "tx_pers_extended");
-  assert.deepEqual(extendedTags, ["persistent:Reserve(XLM)"]);
+  assert.deepEqual(extendedTags, ["persistent:"+persistentTargets[0]!.keyTag]);
   assert.equal(persRes[1]?.action, "OK");
 });
 
-test("POST /api/simulation/refresh-oracles requires Bearer auth and enforces Testnet-only guard", async () => {
+test("even authorized clients cannot write oracle prices through the keeper", async () => {
   const db = new KeeperDb(":memory:");
-  let called = 0;
-  const server = new KeeperFeedServer(
-    db,
-    () => ({
-      running: true,
-      mode: "DRY_RUN",
-      latestLedger: 200,
-      rpcEndpoint: "https://soroban-testnet.stellar.org",
-      lastRoundMs: 5,
-      uptimeSecs: 1,
-    }),
-    {
-      refreshSimulationOracles: async () => {
-        called += 1;
-        return {
-          xlmPrice7: "1174000",
-          usdcPrice7: "10000000",
-          txA: "tx_a_hash",
-          txB: "tx_b_hash",
-        };
-      },
-    },
-    { apiToken: "refresh-test-token", corsOrigins: ["http://127.0.0.1:5173"] },
-  );
-
-  const port = await server.listen(0, "127.0.0.1");
+  const server = new KeeperFeedServer(db, () => ({
+    running:true, mode:"DRY_RUN", latestLedger:200, rpcEndpoint:"https://soroban-testnet.stellar.org",
+    lastRoundMs:5, uptimeSecs:1,
+  }), {}, {apiToken:"refresh-test-token"});
+  const port = await server.listen(0);
   try {
-    const unauth = await fetch(`http://127.0.0.1:${port}/api/simulation/refresh-oracles`, { method: "POST" });
-    assert.equal(unauth.status, 401);
-    assert.equal(called, 0);
-
-    const prevNet = process.env.KYROOS_NETWORK;
-    process.env.KYROOS_NETWORK = "mainnet";
-    try {
-      const blockedMainnet = await fetch(`http://127.0.0.1:${port}/api/simulation/refresh-oracles`, {
-        method: "POST",
-        headers: { authorization: "Bearer refresh-test-token" },
+    for (const url of ["/api/simulation/refresh-oracles","/api/simulation-oracle/pause"]) {
+      const res = await fetch(`http://127.0.0.1:${port}${url}`, {
+        method:"POST", headers:{authorization:"Bearer refresh-test-token"},
       });
-      assert.equal(blockedMainnet.status, 403);
-      assert.equal(called, 0);
-    } finally {
-      if (prevNet === undefined) delete process.env.KYROOS_NETWORK;
-      else process.env.KYROOS_NETWORK = prevNet;
+      assert.equal(res.status,404);
     }
-
-    const ok = await fetch(`http://127.0.0.1:${port}/api/simulation/refresh-oracles`, {
-      method: "POST",
-      headers: { authorization: "Bearer refresh-test-token" },
-    });
-    assert.equal(ok.status, 200);
-    assert.ok(ok.headers.get("x-request-id"));
-    const body = (await ok.json()) as { xlmPrice7: string; txA: string; txB: string };
-    assert.equal(body.xlmPrice7, "1174000");
-    assert.equal(body.txA, "tx_a_hash");
-    assert.equal(body.txB, "tx_b_hash");
-    assert.equal(called, 1);
-
-    const diag = await fetch(`http://127.0.0.1:${port}/api/diagnostics`);
-    assert.equal(diag.status, 200);
-    const diagBody = (await diag.json()) as { recentErrors: Array<{ reqId: string; scope: string; message: string }>; errorCount20: number };
-    assert.equal(diagBody.errorCount20, 1);
-    assert.equal(diagBody.recentErrors[0]?.scope, "http.simulation.refresh");
-  } finally {
-    await server.close();
-    db.close();
-  }
+  } finally { await server.close(); db.close(); }
 });
 
 test("KeeperDb records bounded last-20 error diagnostics with request IDs", () => {

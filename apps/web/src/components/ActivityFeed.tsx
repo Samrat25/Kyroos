@@ -125,7 +125,8 @@ export function ActivityFeed({
   }, [smartAccountFilter]);
 
   const handleExportCsv = () => {
-    const csv = buildScheduleVdaCsv(chainEvents, xlmUsdPrice ?? 0);
+    if (!xlmUsdPrice || xlmUsdPrice <= 0) return;
+    const csv = buildScheduleVdaCsv(chainEvents, xlmUsdPrice);
     const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
@@ -155,6 +156,7 @@ export function ActivityFeed({
               size="xs"
               variant="outline"
               className="border-zinc-700 bg-[#1c1c20] text-zinc-200 hover:bg-zinc-800"
+              disabled={!xlmUsdPrice || xlmUsdPrice <= 0}
               onClick={handleExportCsv}
             >
               <Download className="size-3" /> Export Schedule VDA CSV

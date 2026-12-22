@@ -1,105 +1,100 @@
-import { useState } from "react";
-import { Flame, Zap } from "lucide-react";
-import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
+import { useMemo, useState } from "react";
+import { Flame, TrendingDown } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent } from "@/components/ui/card";
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Slider } from "@/components/ui/slider";
 import type { TranslationDict } from "@/i18n";
-import { simulateProtectPermissionlessClient } from "@kyroos/sdk";
-import { getActiveSmartAccountAddress, type ActiveSession } from "@/wallet";
+import { computeHealthFactor7, formatFixed7, type LiveTestnetSnapshot } from "@kyroos/sdk";
+import { matchingRule } from "./health";
 import { CrashSimulator, type SimulationScenarioId } from "./CrashSimulator";
 
 interface Props {
   t: TranslationDict;
-  session: ActiveSession;
+  realSnapshot: LiveTestnetSnapshot | null;
 }
 
-
-export function CrashLab({ t, session }: Props) {
-  const [protectLog, setProtectLog] = useState<string | null>(null);
+// Snapshot in, local projections out. This component has no signer or submission callbacks.
+export function CrashLab({ t, realSnapshot }: Props) {
   const [scenario, setScenario] = useState<SimulationScenarioId>("B");
   const [replay, setReplay] = useState(0);
-  const [busy, setBusy] = useState(false);
-
-  const runSimulatedCrash = () => {
-    setReplay(previous => previous + 1);
-    setProtectLog(`Simulation ${scenario} · Reset to preset inputs. See calculated results below. No transaction.`);
-  };
-
-  const runLiveProtectProbe = async () => {
-    const activeSa = getActiveSmartAccountAddress(session);
-    if (!activeSa) {
-      setProtectLog("Open a Protected Position or Arm Shield first to activate your Personal Vault.");
-      return;
+  const [whatIfDropPct, setWhatIfDropPct] = useState(0);
+  const whatIf = useMemo(() => {
+    const xlmP = realSnapshot?.xlmPrice.pMin14 ?? null;
+    const usdcP = realSnapshot?.usdcPrice.pMax14 ?? null;
+    if (realSnapshot?.oracleStatus !== "OK" || realSnapshot.debtUsdc7 <= 0n || xlmP === null || usdcP === null || xlmP <= 0n || usdcP <= 0n) {
+      return null;
     }
-    setBusy(true);
-    setProtectLog("Running live KyroosProtector::protect() simulation on Stellar Testnet...");
-    try {
-      const res = await simulateProtectPermissionlessClient({smartAccount:activeSa});
-      const via = "Read-only Blend preview";
-      if (res.simulated) {
-        if (res.refused) {
-          setProtectLog(`[${via}] Contract preview refused the action. No transaction.`);
-        } else {
-          const beforeStr = res.hfBefore7 ? (Number(res.hfBefore7) / 1e7).toFixed(2) : "—";
-          const afterStr = res.hfAfter7 ? (Number(res.hfAfter7) / 1e7).toFixed(2) : "—";
-          setProtectLog(`[${via}] Simulation succeeded: HF ${beforeStr} -> ${afterStr} (preview only)`);
-        }
-      } else {
-        setProtectLog(
-          res.healthy
-            ? `[${via}] On-chain invariant #1205 HealthyPosition — Health factor is above your Trigger HF.`
-            : res.error
-              ? `[${via}] On-chain response: ${res.error}`
-              : `[${via}] Simulation completed.`,
-        );
-      }
-    } catch (err) {
-      setProtectLog(err instanceof Error ? err.message : String(err));
-    } finally {
-      setBusy(false);
-    }
-  };
+    const shockedXlm14 = (xlmP * BigInt(100 - whatIfDropPct)) / 100n;
+    const cFactor = realSnapshot.xlmReserve.cFactor7;
+    const lFactor = realSnapshot.usdcReserve.lFactor7;
+    if(cFactor<=0n || lFactor<=0n)return null;
+    const projectedHf7 = computeHealthFactor7(realSnapshot.collateralXlm7,shockedXlm14,cFactor,realSnapshot.debtUsdc7,usdcP,lFactor);
+    const rule=matchingRule(realSnapshot);
+    return {
+      shockedUsd: (Number(shockedXlm14) / 1e14).toFixed(4),
+      projectedHf7,
+      breachesTrigger: rule && !rule.paused && projectedHf7 <= rule.triggerHf7,
+      breachesLiq: projectedHf7 <= 10_000_000n,
+    };
+  }, [realSnapshot, whatIfDropPct]);
 
   return (
     <div className="space-y-4">
-      <Card className="border-border bg-card py-3.5">
-        <CardContent className="flex flex-wrap items-center justify-between gap-3 px-4">
-          <div className="text-xs text-zinc-400">
-            <strong className="text-zinc-100">Crash Lab simulation</strong> Select Scenarios B, C, D, E, G below or probe
-            the Blend Testnet position with <code className="text-zinc-200">protect()</code>.
-          </div>
-          <div className="flex flex-wrap items-center gap-2">
-            <Button
-              size="sm"
-              variant="outline"
-              className="border-red-500/40 bg-red-500/10 text-red-300 hover:bg-red-500/20"
-              onClick={runSimulatedCrash}
-            >
-              <Flame className="size-3.5" /> {t.simulateCrashLabel} (Scenario {scenario})
-            </Button>
-            <Button
-              size="sm"
-              className="bg-zinc-100 text-zinc-950 hover:bg-zinc-200"
-              onClick={runLiveProtectProbe}
-              disabled={busy}
-            >
-              <Zap className="size-3.5" /> {busy ? "Checking On-Chain..." : "Preview Blend repayment (read-only)"}
-            </Button>
-          </div>
-        </CardContent>
-      </Card>
-
-      {protectLog && (
-        <Alert className="border-zinc-700 bg-[#18181b] text-zinc-200">
-          <AlertTitle className="flex items-center justify-between text-xs font-semibold text-zinc-100">
-            <span>Crash &amp; Testnet Probe Output</span>
-
-          </AlertTitle>
-          <AlertDescription className="text-xs text-zinc-400">{protectLog}</AlertDescription>
-        </Alert>
-      )}
-
-      <CrashSimulator key={replay} title={t.simTitle} activeScenario={scenario} onScenarioChange={id=>{setScenario(id);setProtectLog(null)}} />
+        <details className="dash-more"><summary>Price simulation without repayment</summary>
+        <Card className="border-border bg-card">
+          <CardHeader className="pb-2">
+            <CardTitle className="flex items-center gap-1.5 text-sm font-semibold text-foreground">
+              <TrendingDown className="size-4 text-emerald-600 dark:text-emerald-400" />
+              {t.whatIfDropLabel}
+            </CardTitle>
+            <CardDescription className="text-xs text-muted-foreground">
+              See how a lower XLM price would affect your loan.
+            </CardDescription>
+          </CardHeader>
+          <CardContent className="space-y-4">
+            <div className="flex items-center justify-between text-xs tabular-nums">
+              <span className="text-muted-foreground">Price Shock</span>
+              <span className="font-semibold text-foreground">-{whatIfDropPct}% XLM</span>
+            </div>
+            <Slider
+              disabled={!whatIf} aria-label="XLM price drop" value={[whatIfDropPct]}
+              onValueChange={(vals) => setWhatIfDropPct(vals[0] ?? 0)}
+              min={0}
+              max={60}
+              step={1}
+            />
+            {whatIf ? (
+              <div className="space-y-2 rounded-lg border border-border bg-muted/30 p-3 text-xs tabular-nums">
+                <div className="flex justify-between">
+                  <span className="text-muted-foreground">Simulated XLM</span>
+                  <span className="font-medium text-foreground">${whatIf.shockedUsd}</span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-muted-foreground">Projected HF</span>
+                  <span
+                    className={
+                      whatIf.breachesLiq
+                        ? "font-semibold text-red-600 dark:text-red-400"
+                        : whatIf.breachesTrigger
+                          ? "font-semibold text-amber-600 dark:text-amber-400"
+                          : "font-semibold text-emerald-600 dark:text-emerald-400"
+                    }
+                  >
+                    {formatFixed7(whatIf.projectedHf7, 2)}
+                  </span>
+                </div>
+              </div>
+            ) : (
+              <div className="rounded-lg border border-dashed border-border p-3 text-xs text-muted-foreground">
+                Open a position with live oracle pricing to simulate XLM drops.
+              </div>
+            )}
+          </CardContent>
+        </Card></details>
+      <Button variant="outline" onClick={() => setReplay(value => value + 1)}>
+        <Flame className="size-3.5" /> Reset scenario {scenario}
+      </Button>
+      <CrashSimulator key={replay} title={t.simTitle} activeScenario={scenario} onScenarioChange={setScenario} />
     </div>
   );
 }

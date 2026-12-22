@@ -7,7 +7,6 @@ export interface PriceBarDerivedState {
   secDisplay: string;
   refSpotDisplay: string | null;
   secSpotDisplay: string | null;
-  blendDisplay: string;
   devBps: number | null;
   spreadPct: number;
 }
@@ -22,7 +21,6 @@ export function derivePriceBarState(input: {
   pSec14: bigint | null;
   pRefSpot14?: bigint | null;
   pSecSpot14?: bigint | null;
-  blendPoolOracle14?: bigint | null;
   oracleStatus?: OracleStatusKind;
   maxDevBps: bigint;
 }): PriceBarDerivedState {
@@ -37,7 +35,6 @@ export function derivePriceBarState(input: {
       secDisplay: formatUsd14(input.pSec14) ?? "Unavailable",
       refSpotDisplay: formatUsd14(input.pRefSpot14),
       secSpotDisplay: formatUsd14(input.pSecSpot14),
-      blendDisplay: formatUsd14(input.blendPoolOracle14) ?? "Unavailable",
       devBps: null,
       spreadPct: 100,
     };
@@ -68,7 +65,6 @@ export function derivePriceBarState(input: {
     secDisplay: formatUsd14(pSec)!,
     refSpotDisplay: formatUsd14(input.pRefSpot14),
     secSpotDisplay: formatUsd14(input.pSecSpot14),
-    blendDisplay: formatUsd14(input.blendPoolOracle14) ?? "Unavailable",
     devBps,
     spreadPct,
   };

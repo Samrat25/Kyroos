@@ -1,12 +1,8 @@
-import networks from "../../math-vectors/networks.json" with { type: "json" };
-import vectors from "../../math-vectors/vectors.json" with { type: "json" };
-
 export * from "./math.js";
 export * from "./auth.js";
 export * from "./passkey.js";
 export * from "./testnet.js";
 export * from "./mainnetShadow.js";
-export { networks, vectors };
 
 export interface StorageAdapter {
   get(key: string): Promise<string | null>;

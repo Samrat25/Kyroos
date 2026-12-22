@@ -346,7 +346,7 @@ export function BlendPositionPanel({
         <Row label="Blend V2">{targetPoolId.slice(0,7)}…{targetPoolId.slice(-5)}</Row>
         <Row label="Pool status">{snapshot ? snapshot.poolStatus === 0 ? "Active" : String(snapshot.poolStatus) : t.unavailable}</Row>
         <Row label="Collateral / liability factors">{snapshot ? formatFixed7(snapshot.xlmReserve.cFactor7,2)+" / "+formatFixed7(snapshot.usdcReserve.lFactor7,2) : "—"}</Row>
-        <Row label="Pool XLM price · Testnet mock">{snapshot?.blendPoolOracleXlm14 ? "$"+(Number(snapshot.blendPoolOracleXlm14)/1e14).toFixed(4) : t.unavailable}</Row>
+        <p className="dash-note">Blend uses a separate Testnet price for its pool rules. Kyroos uses only Reflector and RedStone.</p>
       </More>
       <button className="dash-link" onClick={()=>go("oracle")}>{t.tabOracle} <ExternalLink size={14}/></button>
       </div></div>}
