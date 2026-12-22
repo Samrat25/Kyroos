@@ -1,5 +1,5 @@
 import { assertTestnetOnly, loadMergedEnv } from "./_testnet-safety.mjs";
-import { readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createHash } from "node:crypto";
@@ -22,6 +22,8 @@ const {
   xdr,
 } = require("@stellar/stellar-sdk");
 
+// Bound the Testnet release to 25 XLM per operation (10 operations).
+const MAX_TESTNET_FEE = 250_000_000n;
 const NETWORKS_PATH = resolve(ROOT, "packages/math-vectors/networks.json");
 const WASM_DIR = resolve(ROOT, "target/wasm32v1-none/release");
 
@@ -43,7 +45,7 @@ async function sendTx(server, kp, op, timeoutSecs = 45) {
     .build();
 
   const prepared = await server.prepareTransaction(built);
-  if (BigInt(prepared.fee) > 50_000_000n) throw new Error("Unusually high upload or deployment fee");
+  if (BigInt(prepared.fee) > MAX_TESTNET_FEE) throw new Error("Unusually high upload or deployment fee");
   prepared.sign(kp);
   const sent = await server.sendTransaction(prepared);
   if (sent.status === "ERROR") {
@@ -157,13 +159,14 @@ async function main() {
     const quote = await server.simulateTransaction(tx);
     if (!rpc.Api.isSimulationSuccess(quote) || quote.restorePreamble) throw new Error("Upload preflight unavailable");
     console.log("Unsigned fee",file,quote.latestLedger,quote.minResourceFee,"stroops");
-    if (BigInt(quote.minResourceFee)+10000n>50_000_000n) affordable=false;
+    if (BigInt(quote.minResourceFee)+10000n>MAX_TESTNET_FEE) affordable=false;
     console.log(file, createHash("sha256").update(wasm).digest("hex"));
   }
-  console.log("All upload quotes within 5 XLM per operation:", affordable);
+  console.log("All upload quotes within 25 XLM per operation:", affordable);
   if (!process.argv.includes("--publish-testnet")) return;
   if (!affordable) throw new Error("Upload cost outside Testnet release budget");
 
+  mkdirSync(resolve(ROOT,"tmp"),{recursive:true});
   // 1. RedStoneSep40Adapter
   const rsWasmHash = await uploadWasm(server, deployer, "redstone_sep40_adapter.wasm");
   const rsFeeds = sortedScvMap([
@@ -232,6 +235,7 @@ async function main() {
   }
   t.kyroos.deployedAt = new Date().toISOString();
   writeFileSync(NETWORKS_PATH,JSON.stringify(networks,null,2)+"\n");
+  writeFileSync(resolve(ROOT,"docs/market-release.json"),JSON.stringify(record,null,2)+"\n");
   console.log("Checked market deployment and updated Testnet registry");
 }
 

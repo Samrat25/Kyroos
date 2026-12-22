@@ -1,0 +1,112 @@
+{
+  "startedAt": "2026-12-22T18:42:26.237Z",
+  "poolId": "CCEBVDYM32YNYCVNRXQKDFFPISJJCV557CDZEIRBEE4NCV4KHPQ44HGF",
+  "note": "Demonstrates Kyroos guard + Stage 1 Reserve-First execution on real Blend Testnet pool CCEBVD using a Trigger-test setup (pool mockOracle is skewed vs guard price); NOT a live XLM price crash. Automatically cleans up borrowed USDC, withdraws XLM collateral, and sweeps unspent XLM back to sponsor.",
+  "sponsor": "GDD353RWK3DCILLY53MY72ZQSIWDTLIGETEPOK2HPANRBEDVOPAH33PU",
+  "caps": {
+    "maxRunXlmFund": 3500,
+    "maxRunUsdcBorrow": 250,
+    "minAccountXlmFloor": 500
+  },
+  "rule": {
+    "trigger": "1.35",
+    "target": "1.65",
+    "repaymentCap": "198.4289280"
+  },
+  "contracts": {
+    "RedStoneSep40Adapter": "CAATMMHWJK25OXJ4DB7MY5Q77DBEMTZS5A3KMLH7Q5YJTZMKTOHG7QGT",
+    "DualOracleGuard": "CDJ5RBBR4UDRBCD3ZNP56S3W2JMBTEPBFFMIT473OYRU4M4DMCGA5NL3",
+    "SwapAdapter": "CCX252QHM5OJKGXQXMQAQRSJZN4C2HEOLJJ3CVAANYDRT4CNUY4QKR27",
+    "KyroosPolicy": "CDSJJQXBDRGR66AN7MKZWAIF6Z45H37Z5ER2FPJSMGJQLMDYHAYM5NLM",
+    "KyroosProtector": "CBBBTQAFGCNRDAJZVJTRYRL76A4IAJA6DDZZ7OUQW7W7AOOJGWG5OL6H"
+  },
+  "balancesBefore": {
+    "sponsorXlm": "11378.9633",
+    "sponsorUsdc": "0.0000"
+  },
+  "txs": {
+    "deploySmartAccount": {
+      "hash": "efd0f933756eca1fff66d6fa31017a132d8b1ae440d94169e839f4928c477260",
+      "url": "https://stellar.expert/explorer/testnet/tx/efd0f933756eca1fff66d6fa31017a132d8b1ae440d94169e839f4928c477260"
+    },
+    "fundSmartAccount": {
+      "hash": "b803208d8113cd9bc018d8078342710575dadf3feb010855e4ea4c9a30365e41",
+      "url": "https://stellar.expert/explorer/testnet/tx/b803208d8113cd9bc018d8078342710575dadf3feb010855e4ea4c9a30365e41"
+    },
+    "supplyAndBorrow": {
+      "hash": "10345a092e3aaf07629b5df37278e6f528c1c519304ab8c2426220d835675042",
+      "url": "https://stellar.expert/explorer/testnet/tx/10345a092e3aaf07629b5df37278e6f528c1c519304ab8c2426220d835675042"
+    },
+    "armPolicy": {
+      "hash": "3a6a24d013679ed5a39502c7647a8ebd52aa09a3b48338806d3456e741774fea",
+      "url": "https://stellar.expert/explorer/testnet/tx/3a6a24d013679ed5a39502c7647a8ebd52aa09a3b48338806d3456e741774fea"
+    },
+    "stage1Protect": {
+      "hash": "b2e926104eafba3cbb7ba4ad5d36bef3ebc3df4c79e7152d7d2694513dd3a0c5",
+      "url": "https://stellar.expert/explorer/testnet/tx/b2e926104eafba3cbb7ba4ad5d36bef3ebc3df4c79e7152d7d2694513dd3a0c5"
+    }
+  },
+  "before": {
+    "collateralXlm": "2499.99",
+    "debtUsdc": "198.42",
+    "reserveUsdc": "198.42",
+    "guardXlmUsd": "0.1105",
+    "poolOracleXlmUsd": "0.4200",
+    "guardHf": "1.1899",
+    "poolOracleHf": "4.5242"
+  },
+  "after": {
+    "collateralXlm": "2500.00",
+    "debtUsdc": "143.10",
+    "reserveUsdc": "143.10",
+    "guardHf": "1.6500",
+    "poolOracleHf": "6.2731"
+  },
+  "cleanup": {
+    "cleanedUp": true,
+    "cleanupTxs": {
+      "usdcInterestDustTopup": {
+        "hash": "73f4fd27afc2025b0427bbbe40da3dec7105a780e39f7db716a0be5aaccc3ee9",
+        "url": "https://stellar.expert/explorer/testnet/tx/73f4fd27afc2025b0427bbbe40da3dec7105a780e39f7db716a0be5aaccc3ee9"
+      },
+      "repayDebt": {
+        "hash": "d9fb2777d81c1ace9c913673a51e2e5ac20be9aeb3dbc7b777c40aa9083092a4",
+        "url": "https://stellar.expert/explorer/testnet/tx/d9fb2777d81c1ace9c913673a51e2e5ac20be9aeb3dbc7b777c40aa9083092a4"
+      },
+      "withdrawCollateral": {
+        "hash": "dd74e078ba95e43cf8e773edc515eea539994ecf30497233a4fe2b9f7000ce09",
+        "url": "https://stellar.expert/explorer/testnet/tx/dd74e078ba95e43cf8e773edc515eea539994ecf30497233a4fe2b9f7000ce09"
+      },
+      "returnResidualUsdc": {
+        "hash": "bef25f2c437c5155c02e56b63ba8add6f6f10537098ad7dcb124e999e20b3ff9",
+        "url": "https://stellar.expert/explorer/testnet/tx/bef25f2c437c5155c02e56b63ba8add6f6f10537098ad7dcb124e999e20b3ff9"
+      },
+      "sweepXlm": {
+        "hash": "87e3f12dc080a5bdeab30a6a55967c5fd74090ac968206b146b6424df4963fd6",
+        "url": "https://stellar.expert/explorer/testnet/tx/87e3f12dc080a5bdeab30a6a55967c5fd74090ac968206b146b6424df4963fd6",
+        "amountXlm": "2600.0076"
+      }
+    },
+    "residualSmartAccount": {
+      "collateralXlm": "0.0000",
+      "debtUsdc": "0.0000",
+      "xlm": "0.0000",
+      "usdc": "0.0000"
+    }
+  },
+  "balancesAfter": {
+    "sponsorXlm": "11377.7889",
+    "sponsorUsdc": "0.0000",
+    "netDeltaXlm": "-1.1744"
+  },
+  "smartAccount": "CDNIOCUYIRSOIHJBTQIXGRMV7KZFNKU4UHEBRMZUBDQNRRJ76E73AYBH",
+  "ruleId": 1,
+  "resources": {
+    "cpuInstructions": 64205576,
+    "readEntries": 46,
+    "writeEntries": 8,
+    "readBytes": 0,
+    "writeBytes": 1672,
+    "minResourceFee": "2568026"
+  }
+}

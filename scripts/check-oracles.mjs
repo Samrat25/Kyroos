@@ -261,6 +261,43 @@ async function inspectAsset(server, nowSecs, symbol, assetId) {
   }
 }
 
+// Published Stellar feed IDs. The proxy has a different heartbeat than the two guard sources.
+const proxyIds = {
+  XLM: "017be2f55a000332000000000000000000000000000000000000000000000000",
+  USDC: "01a80ff216000332000000000000000000000000000000000000000000000000",
+};
+
+async function candidates(server) {
+  const {normalizePrice, normalizeTimestamp} = await import("../packages/sdk/dist/index.js");
+  const o = cfg.oracles;
+  const read = async (id, method, ...args) => {
+    const res = await simRead(server, id, method, args);
+    return res.ok ? res.value : null;
+  };
+  for (const [symbol, id] of Object.entries(proxyIds)) {
+    const other = encodeOtherAsset(symbol);
+    const stellar = encodeStellarAsset(symbol==="XLM" ? cfg.tokens.xlmSac : cfg.tokens.blendUsdc);
+    const proxy = precision => read(o.chainlinkProxy, "latest_round",
+      xdr.ScVal.scvBytes(Buffer.from(id,"hex")), xdr.ScVal.scvU32(precision));
+    const [ref, dec, red, round, check, pyth, sdex, fx] = await Promise.all([
+      read(o.reflectorExternalCexDex,"lastprice", other), read(o.reflectorExternalCexDex,"decimals"),
+      read(o.redstoneMultiFeedAdapter,"read_price_data_for_feed", xdr.ScVal.scvString(symbol)),
+      proxy(18), proxy(8), read(o.pyth,"lastprice", other),
+      read(o.reflectorSdex,"lastprice",stellar),read(o.reflectorFx,"lastprice",other)
+    ]);
+    const {nowSecs,ledgerSeq} = await getLedgerNowSecs();
+    const show = (raw, decimals, ts) => raw && ts && decimals != null ? {
+      raw, decimals, ts, age:nowSecs-normalizeTimestamp(ts), p:normalizePrice(raw,decimals)
+    } : null;
+    const r = show(ref?.price,dec,ref?.timestamp);
+    const s = show(red?.price,o.redstoneSourceDecimals,red?.package_timestamp);
+    const c = show(round?.answer,18,round?.timestamp);
+    console.log(JSON.stringify({symbol, ledgerSeq,nowSecs,reflector:r,redstone:s,chainlink:c,round8:check,
+      bpsRefRed:r&&s&&spreadBps(r.p,s.p),bpsChainRef:c&&r&&spreadBps(c.p,r.p),
+      bpsChainRed:c&&s&&spreadBps(c.p,s.p),pythSep40:pyth,sdex,fx},(_,v)=>typeof v==="bigint"?String(v):v));
+  }
+}
+
 async function main() {
   const env = loadMergedEnv(ROOT);
   assertTestnetOnly({ networkPassphrase: cfg.networkPassphrase, rpcUrl: RPC_URL, env });
@@ -274,6 +311,7 @@ async function main() {
   console.log(`Blend MockOracle (shared): ${cfg.blendV2.mockOracle}`);
 
   const server = new rpc.Server(RPC_URL);
+  if (process.argv.includes("--candidates")) return candidates(server);
   const guardCfg = await simRead(server, cfg.kyroos.dualOracleGuard, "get_config", []);
   console.log(`DualOracleGuard.get_config():`, guardCfg.ok ? JSON.stringify(guardCfg.value, (_, v) => (typeof v === "bigint" ? v.toString() : v)) : guardCfg.error);
 

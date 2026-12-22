@@ -1,3 +1,64 @@
+# Stellar Testnet evidence · 22 December 2026
+
+**Stage 1 executed on the shared Blend V2 pool.** The [protector receipt](https://stellar.expert/explorer/testnet/tx/b2e926104eafba3cbb7ba4ad5d36bef3ebc3df4c79e7152d7d2694513dd3a0c5) records **55.3194901 USDC repaid, 0 XLM sold** and a guard health factor of **1.1900011 → 1.6500005**. A second RPC check found all 20 transactions successful, all five deployed Wasm hashes matching the release, and zero remaining debt, collateral, XLM and USDC at ledger 6388650.
+
+The trigger was deliberate. Blend’s shared Testnet oracle (`CAZOKR…`) is a skewed mock outside our control. The pool used $0.4200 per XLM while the Kyroos guard reported $0.1105. The pool still applies its own rules. Kyroos used only Reflector and RedStone for protection. The proof script made no oracle writes. This demonstrates a signed repayment on a real Testnet pool. It does not demonstrate an actual price crash, imminent liquidation, a Stage 2 sale or a guaranteed outcome.
+
+## Deployment
+
+[Release manifest](market-release.json) · [Pinned registry](../packages/math-vectors/networks.json) · [Oracle evaluation](ORACLE_DEBUG.md)
+
+| Contract | Testnet ID | Wasm SHA-256 |
+| --- | --- | --- |
+| RedStoneSep40Adapter | `CAATMMHWJK25OXJ4DB7MY5Q77DBEMTZS5A3KMLH7Q5YJTZMKTOHG7QGT` | `889b754aae5c3652cc233ea511c730bc10229dbf6d668912eb8f8a1eac82bc2d` |
+| DualOracleGuard | `CDJ5RBBR4UDRBCD3ZNP56S3W2JMBTEPBFFMIT473OYRU4M4DMCGA5NL3` | `3861051740a07c844ac584ee93f59072bfb945aef7282e885de97f417c3f1815` |
+| SwapAdapter | `CCX252QHM5OJKGXQXMQAQRSJZN4C2HEOLJJ3CVAANYDRT4CNUY4QKR27` | `b6b4e1262bcafce8c909fa829c3bd987901efc2c3b413b7953d8166e00a09445` |
+| KyroosPolicy | `CDSJJQXBDRGR66AN7MKZWAIF6Z45H37Z5ER2FPJSMGJQLMDYHAYM5NLM` | `a90d3196c052d021b468bdea54552ff2a90884d72f7ffd6ee1578c915630f583` |
+| KyroosProtector | `CBBBTQAFGCNRDAJZVJTRYRL76A4IAJA6DDZZ7OUQW7W7AOOJGWG5OL6H` | `78ce6b12740cb6a5a4795b1c280c9ed006fb3b045ff27d0ad52ebe9815fb494f` |
+
+| Ledger | Operation | Testnet transaction |
+| --- | --- | --- |
+| 6388240 | Upload redstone_sep40_adapter.wasm | [`01abb81aed5879d62a5375ea04aa36f84560e6ca50950e1c2ee5fc1913820583`](https://stellar.expert/explorer/testnet/tx/01abb81aed5879d62a5375ea04aa36f84560e6ca50950e1c2ee5fc1913820583) |
+| 6388241 | Deploy RedStoneSep40Adapter | [`5bbc1f83c7752a7ddf3ed105d0fc861a322bb8a7f43e8abfd66ff53a4cc4e018`](https://stellar.expert/explorer/testnet/tx/5bbc1f83c7752a7ddf3ed105d0fc861a322bb8a7f43e8abfd66ff53a4cc4e018) |
+| 6388242 | Upload dual_oracle_guard.wasm | [`aeac011efe45e79890d7585e97cfe95f36876ea3fc8b131d3daf37c6e285f9a9`](https://stellar.expert/explorer/testnet/tx/aeac011efe45e79890d7585e97cfe95f36876ea3fc8b131d3daf37c6e285f9a9) |
+| 6388243 | Deploy DualOracleGuard | [`b1fea42226a13edfa04d934a92cbe500d1f289c466b101ecc3ea22d8bcfec550`](https://stellar.expert/explorer/testnet/tx/b1fea42226a13edfa04d934a92cbe500d1f289c466b101ecc3ea22d8bcfec550) |
+| 6388244 | Upload swap_adapter.wasm | [`397528c9eb55f11f4e522a51e47baecfb0fc8460aec44da445ff079d261d281d`](https://stellar.expert/explorer/testnet/tx/397528c9eb55f11f4e522a51e47baecfb0fc8460aec44da445ff079d261d281d) |
+| 6388245 | Deploy SwapAdapter | [`a92b6bc33ba38aada0fa52a2e688b3e2a06e85765ffce2ec68ef4d43fbe69638`](https://stellar.expert/explorer/testnet/tx/a92b6bc33ba38aada0fa52a2e688b3e2a06e85765ffce2ec68ef4d43fbe69638) |
+| 6388246 | Upload kyroos_policy.wasm | [`bd1b9d3e9c97ff0a2ab6d89a44ceed08c6de183736dc5a5068e824bcffcdfd2e`](https://stellar.expert/explorer/testnet/tx/bd1b9d3e9c97ff0a2ab6d89a44ceed08c6de183736dc5a5068e824bcffcdfd2e) |
+| 6388247 | Deploy KyroosPolicy | [`d1369ea4b1ca23b476a833a3acd957b5e4842a687fbf911ff23ecbcad4cf90b7`](https://stellar.expert/explorer/testnet/tx/d1369ea4b1ca23b476a833a3acd957b5e4842a687fbf911ff23ecbcad4cf90b7) |
+| 6388248 | Upload kyroos_protector.wasm | [`4bb8b0c2ae6de8040cb644cb9f4d9bb8e67576180203065f515aac099c59c130`](https://stellar.expert/explorer/testnet/tx/4bb8b0c2ae6de8040cb644cb9f4d9bb8e67576180203065f515aac099c59c130) |
+| 6388249 | Deploy KyroosProtector | [`dc8236956d1a919460cd8b5b751327770f226b59954f2899ba446a3afcfec8b2`](https://stellar.expert/explorer/testnet/tx/dc8236956d1a919460cd8b5b751327770f226b59954f2899ba446a3afcfec8b2) |
+
+## Position and cleanup
+
+- Pool `CCEBVDYM32YNYCVNRXQKDFFPISJJCV557CDZEIRBEE4NCV4KHPQ44HGF` and temporary smart account `CDNIOCUYIRSOIHJBTQIXGRMV7KZFNKU4UHEBRMZUBDQNRRJ76E73AYBH`.
+- A scripted software passkey authorized account setup. The sponsor funded 2,600 XLM. The account supplied 2,500 XLM and borrowed 198.4289280 Blend USDC, held as the repayment reserve. The signed rule used a 1.35 trigger, 1.65 target and 198.4289280 USDC cap.
+- [Before and after snapshots](market-stage1.json) give a guard estimate of 1.1899 → 1.6500 and a separate pool-price estimate of **4.5242 → 6.2731**. These are displayed at four decimal places at different reads. The execution receipt above is authoritative for the guard during repayment.
+- Execution was enabled only within the proof process for one protect call. Cleanup used a small existing USDC balance for accrued interest, repaid the balance, withdrew collateral, returned residual USDC and swept 2,600.0076 XLM. The sponsor’s displayed XLM change over this proof was −1.1744. Nothing was minted. The keeper was verified in dry-run mode afterward. No existing borrower rule was migrated.
+
+| Ledger | Operation | Testnet transaction |
+| --- | --- | --- |
+| 6388259 | deploySmartAccount | [`efd0f933756eca1fff66d6fa31017a132d8b1ae440d94169e839f4928c477260`](https://stellar.expert/explorer/testnet/tx/efd0f933756eca1fff66d6fa31017a132d8b1ae440d94169e839f4928c477260) |
+| 6388260 | fundSmartAccount | [`b803208d8113cd9bc018d8078342710575dadf3feb010855e4ea4c9a30365e41`](https://stellar.expert/explorer/testnet/tx/b803208d8113cd9bc018d8078342710575dadf3feb010855e4ea4c9a30365e41) |
+| 6388262 | supplyAndBorrow | [`10345a092e3aaf07629b5df37278e6f528c1c519304ab8c2426220d835675042`](https://stellar.expert/explorer/testnet/tx/10345a092e3aaf07629b5df37278e6f528c1c519304ab8c2426220d835675042) |
+| 6388264 | armPolicy | [`3a6a24d013679ed5a39502c7647a8ebd52aa09a3b48338806d3456e741774fea`](https://stellar.expert/explorer/testnet/tx/3a6a24d013679ed5a39502c7647a8ebd52aa09a3b48338806d3456e741774fea) |
+| 6388265 | stage1Protect | [`b2e926104eafba3cbb7ba4ad5d36bef3ebc3df4c79e7152d7d2694513dd3a0c5`](https://stellar.expert/explorer/testnet/tx/b2e926104eafba3cbb7ba4ad5d36bef3ebc3df4c79e7152d7d2694513dd3a0c5) |
+| 6388267 | usdcInterestDustTopup | [`73f4fd27afc2025b0427bbbe40da3dec7105a780e39f7db716a0be5aaccc3ee9`](https://stellar.expert/explorer/testnet/tx/73f4fd27afc2025b0427bbbe40da3dec7105a780e39f7db716a0be5aaccc3ee9) |
+| 6388268 | repayDebt | [`d9fb2777d81c1ace9c913673a51e2e5ac20be9aeb3dbc7b777c40aa9083092a4`](https://stellar.expert/explorer/testnet/tx/d9fb2777d81c1ace9c913673a51e2e5ac20be9aeb3dbc7b777c40aa9083092a4) |
+| 6388270 | withdrawCollateral | [`dd74e078ba95e43cf8e773edc515eea539994ecf30497233a4fe2b9f7000ce09`](https://stellar.expert/explorer/testnet/tx/dd74e078ba95e43cf8e773edc515eea539994ecf30497233a4fe2b9f7000ce09) |
+| 6388271 | returnResidualUsdc | [`bef25f2c437c5155c02e56b63ba8add6f6f10537098ad7dcb124e999e20b3ff9`](https://stellar.expert/explorer/testnet/tx/bef25f2c437c5155c02e56b63ba8add6f6f10537098ad7dcb124e999e20b3ff9) |
+| 6388272 | sweepXlm | [`87e3f12dc080a5bdeab30a6a55967c5fd74090ac968206b146b6424df4963fd6`](https://stellar.expert/explorer/testnet/tx/87e3f12dc080a5bdeab30a6a55967c5fd74090ac968206b146b6424df4963fd6) |
+
+## Read-only verification
+
+Run `node scripts/verify-market-release.mjs` and `node scripts/verify-blend-receipt.mjs` after building. RPC receipt history is finite. An expired receipt cannot be reproduced by re-running a deployment. See [the market boundary review](NO_MOCK_AUDIT.md) for scope and remaining checks.
+
+---
+
+## Archived releases prior to the market-only build
+
+Older commands, environment variables and results below are historical. Simulation results use controlled prices. Retired market IDs are abbreviated here and in the handoff. See commit `03e3f9a` for the originals. Use only the release manifest above for the current configuration.
+
 # TESTNET_PROOF.md — Stellar Testnet Deployment & End-to-End Verification Proof
 
 **Scope:** Stellar Testnet only (`KEEPER_EXECUTE=false` default for daemon). All addresses, WASM hashes, transaction hashes, resource measurements, and network limits below are recorded directly from live toolchain/RPC outputs.
@@ -133,7 +194,7 @@ Re-verified on-chain against `CBDVWXT...` (backstop), `CA5UT...` (Comet 80:20 `B
   - `KyroosPolicy::enforce()` (`contracts/kyroos-policy/src/lib.rs:292-315,409-448`) calls `DualOracleGuard::validate_price` (and receives `p_min_14`/`p_max_14` from `set_execution_oracle_bounds`) to enforce swap `min_out >= oracle_floor`.
   - `SwapAdapter::swap_exact_in()` (`contracts/swap-adapter/src/lib.rs:149-173`) calls `DualOracleGuard::validate_price` to enforce `min_out >= oracle_floor`.
 - **Two-Guard Separation:**
-  - **Real Guard (`CCHRNP3KGTZGB2VPRXXI6NJ2M2PVBDIYAYTL6J5DCE5D4JLHGPFFSXER`):** Stays strictly on live **Reflector CEX/DEX** + **RedStone SEP-40 Adapter** (`CCV3CLXAT5KMKXWNCETEA3ISTLS7Y32PODDZUJ4L3O7HOUXM4VBOQBEF`). `kUSDC` is aliased to `Asset::Other("USDC")` (`"USDC"` RedStone feed) so it tracks 1:1 USD (`~$0.9998`).
+  - **Real Guard (`CCHRNP3K…`):** Stays strictly on live **Reflector CEX/DEX** + **RedStone SEP-40 Adapter** (`CCV3CLXA…`). `kUSDC` is aliased to `Asset::Other("USDC")` (`"USDC"` RedStone feed) so it tracks 1:1 USD (`~$0.9998`).
   - **Demo Guard — `"demo guard, controlled prices"` (`CBLYJ36IKBXJYMXBORAOAEJCJJED6V2ESP4OUZJ473MK3DLT7GZDLELK`):** A second instance of the exact same `dual_oracle_guard.wasm` (`sha256 = b53d80bc...`), fed by two controlled `kyroos-demo-oracle` instances (**DemoOracleA** `CBOLL...` and **DemoOracleB** `CB2RL...`). Both store 7-decimal ticks keyed directly by `Asset::Stellar(xlmSac)` and `Asset::Stellar(kUSDC)` (6 initial spaced ticks via `seed_ticks`, matching `min_ticks = 6`). Paired with `demoSwapAdapter`, `demoKyroosPolicy`, and `demoKyroosProtector`.
 - **Crash Modes & Keeper Sync Pause:**
   - **Keeper pause:** `KEEPER_DEMO_CRASH_PAUSED=true` (or `POST /api/demo-oracle/pause` behind Bearer auth) pauses `syncTestnetDemoOracle` so the keeper does not overwrite crashed prices back to live Reflector/RedStone.
@@ -152,11 +213,11 @@ Re-verified on-chain against `CBDVWXT...` (backstop), `CA5UT...` (Comet 80:20 `B
 | `DemoOracleB` | `CB2RLYLC7OEJJ6SOKFDWOIIFJ4O42EV3SKYDUWD7FFIEIAT5XJA35R36` | [`4a533660822eadaeef24d1196bb38e64ff4be9fd979444adfddc06e7e6f74347`](https://stellar.expert/explorer/testnet/tx/4a533660822eadaeef24d1196bb38e64ff4be9fd979444adfddc06e7e6f74347) | `Testnet demo oracle (Kyroos-controlled)` B (6 ticks seeded `8818095a...`) |
 | `DemoDualOracleGuard` | `CBLYJ36IKBXJYMXBORAOAEJCJJED6V2ESP4OUZJ473MK3DLT7GZDLELK` | [`023fa9ba452f9ad70f69209e25b05121f44eb6a25aedf4d8f3b7f403b236ea2c`](https://stellar.expert/explorer/testnet/tx/023fa9ba452f9ad70f69209e25b05121f44eb6a25aedf4d8f3b7f403b236ea2c) | **`demo guard, controlled prices`** (same `dual_oracle_guard.wasm`) |
 | `KyroosDemoPool` | `CCSPLVYGT57Y7BCNXXXBG4TRPXS73DC4AMUKNXGYT62KWSBWUWLRLCAG` | [`684a3a708b5707bd222fe5826899cb507cf6ff4e66d5ea6960dda6fc466afba5`](https://stellar.expert/explorer/testnet/tx/684a3a708b5707bd222fe5826899cb507cf6ff4e66d5ea6960dda6fc466afba5) | Blend-compatible Testnet demo pool; seeded `50,000 kUSDC` (`fed271a5...`) |
-| `RedStoneSep40Adapter` | `CCV3CLXAT5KMKXWNCETEA3ISTLS7Y32PODDZUJ4L3O7HOUXM4VBOQBEF` | [`6e0f40a7ff800d0c54ed7f1bbdc058fbd2ede54507c3c75ffbd4f09bb3099d19`](https://stellar.expert/explorer/testnet/tx/6e0f40a7ff800d0c54ed7f1bbdc058fbd2ede54507c3c75ffbd4f09bb3099d19) | Core (real stack, includes `kUSDC -> "USDC"`) |
-| `DualOracleGuard` (real) | `CCHRNP3KGTZGB2VPRXXI6NJ2M2PVBDIYAYTL6J5DCE5D4JLHGPFFSXER` | [`461dd2bbb52433ce57dde1b22ede3625b76afde9232dea2b92a2f2311f2b7d40`](https://stellar.expert/explorer/testnet/tx/461dd2bbb52433ce57dde1b22ede3625b76afde9232dea2b92a2f2311f2b7d40) | Core real guard (Reflector CEX/DEX + RedStone SEP-40 Adapter) |
-| `SwapAdapter` (real) | `CBOVU5ALIS6MDILSQVOYQ2VHAE5VJANOGQ6CMT5VMF3RYDGWKPZXQGGF` | [`801df3d503f10fdf441b1a853c7b860bbdfe13f9d8b4170af465657e561279c9`](https://stellar.expert/explorer/testnet/tx/801df3d503f10fdf441b1a853c7b860bbdfe13f9d8b4170af465657e561279c9) | Core real swap adapter |
-| `KyroosPolicy` (real) | `CADNNOFQE7JD5FQIIUGPB22S4ASTUAAVAAN7BACT7K5JUBMQH57YFAGK` | [`352c0a908dc33eb01a8759d451f229511a44cca91bc8d26da9e7bbef97b67cc3`](https://stellar.expert/explorer/testnet/tx/352c0a908dc33eb01a8759d451f229511a44cca91bc8d26da9e7bbef97b67cc3) | Core real policy (`initial_pools = [CCSPLV..., CCEBVD...]`) |
-| `KyroosProtector` (real) | `CBFCPY3DTGMKCKYEFEOAQMAVROKE44BTSCZ2YPM7GXLW2XFCEQL5XZ4Q` | [`8d9f61851afc46f4a97381feb4c4d8af8d0dab3ba236f0e4523723a4462d907e`](https://stellar.expert/explorer/testnet/tx/8d9f61851afc46f4a97381feb4c4d8af8d0dab3ba236f0e4523723a4462d907e) | Core real protector (`kyroos_protector.wasm` upload [`a258f66d...`](https://stellar.expert/explorer/testnet/tx/a258f66d109371ae82af3ba13c556a3e806a46a23148069788c5d288c18b44d9)) |
+| `RedStoneSep40Adapter` | `CCV3CLXA…` | [`6e0f40a7ff800d0c54ed7f1bbdc058fbd2ede54507c3c75ffbd4f09bb3099d19`](https://stellar.expert/explorer/testnet/tx/6e0f40a7ff800d0c54ed7f1bbdc058fbd2ede54507c3c75ffbd4f09bb3099d19) | Core (real stack, includes `kUSDC -> "USDC"`) |
+| `DualOracleGuard` (real) | `CCHRNP3K…` | [`461dd2bbb52433ce57dde1b22ede3625b76afde9232dea2b92a2f2311f2b7d40`](https://stellar.expert/explorer/testnet/tx/461dd2bbb52433ce57dde1b22ede3625b76afde9232dea2b92a2f2311f2b7d40) | Core real guard (Reflector CEX/DEX + RedStone SEP-40 Adapter) |
+| `SwapAdapter` (real) | `CBOVU5AL…` | [`801df3d503f10fdf441b1a853c7b860bbdfe13f9d8b4170af465657e561279c9`](https://stellar.expert/explorer/testnet/tx/801df3d503f10fdf441b1a853c7b860bbdfe13f9d8b4170af465657e561279c9) | Core real swap adapter |
+| `KyroosPolicy` (real) | `CADNNOFQ…` | [`352c0a908dc33eb01a8759d451f229511a44cca91bc8d26da9e7bbef97b67cc3`](https://stellar.expert/explorer/testnet/tx/352c0a908dc33eb01a8759d451f229511a44cca91bc8d26da9e7bbef97b67cc3) | Core real policy (`initial_pools = [CCSPLV..., CCEBVD...]`) |
+| `KyroosProtector` (real) | `CBFCPY3D…` | [`8d9f61851afc46f4a97381feb4c4d8af8d0dab3ba236f0e4523723a4462d907e`](https://stellar.expert/explorer/testnet/tx/8d9f61851afc46f4a97381feb4c4d8af8d0dab3ba236f0e4523723a4462d907e) | Core real protector (`kyroos_protector.wasm` upload [`a258f66d...`](https://stellar.expert/explorer/testnet/tx/a258f66d109371ae82af3ba13c556a3e806a46a23148069788c5d288c18b44d9)) |
 | `SwapAdapter` (simulation) | `CCTSGAMJOYUSBQY22SFV6WU2UWF2HPVQFQBX7MHAVGID7ZWSIUQGC2LU` | [`64ca4cc3ed64dcd4b3d85b643e2fa463a1d2eb2c34a30cab16cfd29b8f70e652`](https://stellar.expert/explorer/testnet/tx/64ca4cc3ed64dcd4b3d85b643e2fa463a1d2eb2c34a30cab16cfd29b8f70e652) | Simulation stack swap adapter (reads `SimulationDualOracleGuard`) |
 | `KyroosPolicy` (simulation) | `CBN2SORHZVUCL4VSBPIRHDBUV2TJH7LGRBCXRZOWIX52GM4MT63VQ7QC` | [`68339a4ffdfc30106c0f6913f44dc67c10fafdd2afd61ed94d1d9dcd92c97374`](https://stellar.expert/explorer/testnet/tx/68339a4ffdfc30106c0f6913f44dc67c10fafdd2afd61ed94d1d9dcd92c97374) | Simulation stack policy (`initial_pools = [CCSPLV...]`) |
 | `KyroosProtector` (simulation) | `CCBCBX7HWLXK73PIZZBA22HL4GNEZKL4NHDEGRUTNC72JOLNVHIET6KA` | [`f95e84fa948469f65fc8bb2bc6ea51298e0afa293a6706e06a620f826f63d61c`](https://stellar.expert/explorer/testnet/tx/f95e84fa948469f65fc8bb2bc6ea51298e0afa293a6706e06a620f826f63d61c) | Simulation stack protector (reads `SimulationDualOracleGuard` & enforces bounded `swap_deadline`) |
@@ -220,7 +281,7 @@ Soroban Testnet per-transaction limits queried directly from RPC `getLedgerEntri
 
 ## 7. Real Blend Pool (`CCEBVD...`) Live Stage 1 Execution (Real Guard, Zero Oracle Writes)
 
-Opened a real position on `CCEBVDYM32YNYCVNRXQKDFFPISJJCV557CDZEIRBEE4NCV4KHPQ44HGF` (`1,000 XLM` supplied, `95 Blend USDC` borrowed and kept in the Smart Account as the emergency reserve) using the real-guard contracts (`CBFCPY3DTGMKCKYEFEOAQMAVROKE44BTSCZ2YPM7GXLW2XFCEQL5XZ4Q`, `CADNNOFQE7JD5FQIIUGPB22S4ASTUAAVAAN7BACT7K5JUBMQH57YFAGK`, `CCHRNP3KGTZGB2VPRXXI6NJ2M2PVBDIYAYTL6J5DCE5D4JLHGPFFSXER`) with zero oracle writes. Because the real guard prices XLM at `~$0.1206` while Blend's external `mockOracle` prices XLM at `$0.4200`, the position starts below the `1.15` trigger in guard units (`1.0858`) while remaining healthy (`3.7800`) on the pool oracle.
+Opened a real position on `CCEBVDYM32YNYCVNRXQKDFFPISJJCV557CDZEIRBEE4NCV4KHPQ44HGF` (`1,000 XLM` supplied, `95 Blend USDC` borrowed and kept in the Smart Account as the emergency reserve) using the real-guard contracts (`CBFCPY3D…`, `CADNNOFQ…`, `CCHRNP3K…`) with zero oracle writes. Because the real guard prices XLM at `~$0.1206` while Blend's external `mockOracle` prices XLM at `$0.4200`, the position starts below the `1.15` trigger in guard units (`1.0858`) while remaining healthy (`3.7800`) on the pool oracle.
 
 | Step | TX Hash / Explorer Link | Guard HF (`$0.1206/XLM`) | Pool-Oracle HF (`$0.42/XLM`) | Notes |
 | --- | --- | ---: | ---: | --- |

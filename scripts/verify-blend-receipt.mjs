@@ -40,7 +40,7 @@ function matches(call, contract, method) {
 
 async function main() {
   assertTestnetOnly({ networkPassphrase: cfg.networkPassphrase, rpcUrl: cfg.sorobanRpc });
-  const file = findLatestRunFile(root, "real-pool-stage1-last-run.json");
+  const file = findLatestRunFile(root, "real-pool-stage1-last-run.json") ?? new URL("../docs/market-stage1.json", import.meta.url);
   const hash = process.argv[2] ?? (file && JSON.parse(readFileSync(file, "utf8")).txs?.stage1Protect?.hash);
   requireProof(typeof hash === "string" && /^[a-f0-9]{64}$/i.test(hash), "Provide a Testnet protect transaction hash");
   const server = new rpc.Server(cfg.sorobanRpc);
@@ -77,6 +77,10 @@ async function main() {
   console.log("Current debt (USDC)", formatFixed7(snap.debtUsdc7, 7), "collateral (XLM)", formatFixed7(snap.collateralXlm7, 7));
   console.log("The pool uses a separate test price feed. These results do not demonstrate a market crash.");
   requireProof(snap.oracleStatus === "OK", "Current guard unavailable or halted");
+  if (snap.debtUsdc7 === 0n) {
+    console.log("No debt remains. Skipping protection preview.");
+    return;
+  }
   if (snap.protectorRuleId === null || !snap.policyState?.enabled || snap.policyState.paused) {
     console.log("No active policy verified for the current account. Skipping preview.");
     return;
