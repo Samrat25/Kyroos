@@ -39,10 +39,6 @@ const ROOT = resolve(import.meta.dirname, "..");
 test("Renamed presentation scripts and simulation proof files exist and old demo names do not", () => {
   const mustExist = [
     "scripts/mentor-session.ps1",
-    "scripts/crash-lab-driver.mjs",
-    "scripts/verify-simulation-e2e.mjs",
-    "scripts/deploy-simulation-pool.mjs",
-    "scripts/deploy-simulation-track.mjs",
     "scripts/preflight.mjs",
     "docs/simulation-e2e-last-run.json",
   ];
@@ -56,6 +52,10 @@ test("Renamed presentation scripts and simulation proof files exist and old demo
     "scripts/verify-demo-pool-e2e.mjs",
     "scripts/deploy-demo-pool.mjs",
     "scripts/deploy-demo-track.mjs",
+    "scripts/crash-lab-driver.mjs",
+    "scripts/verify-simulation-e2e.mjs",
+    "scripts/deploy-simulation-pool.mjs",
+    "scripts/deploy-simulation-track.mjs",
     "docs/demo-e2e-last-run.json",
   ];
   for (const rel of mustNotExist) {

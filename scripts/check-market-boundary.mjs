@@ -28,7 +28,6 @@ for (const dir of ["apps/keeper/src","packages/sdk/src","apps/web/src"]) {
   for (const file of readdirSync(dir,{recursive:true})) {
     if (!/\.tsx?$/.test(file)||/mainnetShadow\.ts$/.test(file)) continue;
     if (dir==="packages/sdk/src" && file==="lab.ts") continue;
-    if (dir==="apps/web/src" && /(?:CrashLab|CrashSimulator|PreWalletHook)\.tsx$/.test(file)) continue;
     inspect(join(dir,file));
   }
 }

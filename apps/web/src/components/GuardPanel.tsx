@@ -5,7 +5,6 @@ import {
   ChevronDown,
   ChevronUp,
   ExternalLink,
-  Flame,
   Pause,
   Play,
   RefreshCw,
@@ -43,7 +42,6 @@ import {
   type ActiveSession,
 } from "@/wallet";
 import { ContractRegistry } from "./ContractRegistry";
-import { CrashLab } from "./CrashLab";
 import type { TxPreviewSpec } from "./TxPreviewModal";
 
 
@@ -84,7 +82,6 @@ export function GuardPanel({
   const [limits, setLimits] = useState(false);
   const [edits, setEdits] = useState<Record<string,string>>({});
   const edit = (key:string) => (value:string) => setEdits(prev => ({...prev,[key]:value}));
-  const [showCrashLab, setShowCrashLab] = useState(false);
   const [showSpecs, setShowSpecs] = useState(false);
   const [probeBusy, setProbeBusy] = useState(false);
   const [probeMsg, setProbeMsg] = useState<string | null>(null);
@@ -443,27 +440,6 @@ export function GuardPanel({
 
       </>}
       {advanced && <>
-      <Collapsible open={showCrashLab} onOpenChange={setShowCrashLab}>
-        <Card className="border-border bg-card">
-          <CollapsibleTrigger asChild>
-            <button
-              type="button"
-              className="flex w-full items-center justify-between px-5 py-4 text-left text-sm font-semibold text-foreground hover:bg-muted/20"
-            >
-              <span className="flex items-center gap-2">
-                <Flame className="size-4 text-emerald-600 dark:text-emerald-400" />
-                Crash Lab (simulation)
-              </span>
-              {showCrashLab ? <ChevronUp className="size-4" /> : <ChevronDown className="size-4" />}
-            </button>
-          </CollapsibleTrigger>
-          <CollapsibleContent className="space-y-4 border-t border-border p-4">
-            <p className="p-4 text-sm text-muted-foreground">Illustrative scenarios only. This lab cannot change live prices or submit a protection transaction.</p>
-            <CrashLab t={t} realSnapshot={current} />
-          </CollapsibleContent>
-        </Card>
-      </Collapsible>
-
       <Collapsible open={showSpecs} onOpenChange={setShowSpecs}>
         <Card className="border-border bg-card">
           <CollapsibleTrigger asChild>

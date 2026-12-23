@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import test from "node:test";
 import { TRANSLATIONS } from "../src/i18n.ts";
@@ -41,8 +41,9 @@ test("Web SPA has full en/hi/bn translation parity, 5 sidebar sections, Light+Da
   assert.equal(TRANSLATIONS.en.xlmReserveUnusedLabel, "reserve (not yet used by Kyroos)");
   assert.equal(TRANSLATIONS.en.feeStatusLabel, "fee: TODO (owner decides)");
 
-  const preWallet = readFileSync(resolve(import.meta.dirname, "../src/components/PreWalletHook.tsx"), "utf8");
-  assert.equal(preWallet.toLowerCase().includes("whipsaw"), false);
+  assert.equal(existsSync(resolve(import.meta.dirname, "../src/components/PreWalletHook.tsx")), false);
+  assert.equal(existsSync(resolve(import.meta.dirname, "../src/components/CrashLab.tsx")), false);
+  assert.equal(existsSync(resolve(import.meta.dirname, "../src/components/CrashSimulator.tsx")), false);
   const priceBar = readFileSync(resolve(import.meta.dirname, "../src/components/PriceBar.tsx"), "utf8");
   assert.ok(priceBar.includes('s.refSpotDisplay ?? "Unavailable"'));
   assert.ok(priceBar.includes('s.secSpotDisplay ?? "Unavailable"'));
@@ -94,7 +95,8 @@ test("Default views use Real Blend Pool + blendUsdc while simulation/kUSDC live 
   assert.equal(guard.includes("triggerKeeperProtectCheck"), false);
   assert.equal(guard.includes("VITE_KEEPER_API_TOKEN"), false);
   assert.equal(guard.includes("stage2Enabled"), false);
-  assert.ok(guard.includes("Crash Lab (simulation)"));
+  assert.equal(guard.includes("Crash Lab (simulation)"), false);
+  assert.equal(guard.includes("CrashLab"), false);
   assert.equal(guard.includes("refresh-oracles"), false);
   assert.ok(guard.includes("total_repaid_usd"));
   assert.equal(guard.includes("0.05"), false);
