@@ -1,5 +1,9 @@
 # CONTRACTS.md — Soroban Contract Specifications & Math
 
+## Local D1 revision
+
+See [the rule guide](D1.md) for the new account parameters and errors 1012, 1212 and 1213. Both contracts enforce the new minimum in reserve-only mode. The legacy sale path remains available when this mode is disabled.
+
 ## 1. Crate Inventory (`contracts/`)
 - `kyroos-common`: Fixed-point `i128` directed-rounding Blend math (`SCALAR_7`, `SCALAR_12`, `SCALAR_14`, `BPS_DENOM`), SEP-40 trait definitions, Blend V2 `RequestType` (`0..=9`), and shared errors.
 - `kyroos-policy`: Implements `stellar_accounts::policies::Policy` (`AccountParams`, `install`, `uninstall`, `enforce`), per-account `PolicyConfig`, cooldown tracking, daily repay window, and 8 atomic enforcement checks.

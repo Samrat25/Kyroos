@@ -23,7 +23,7 @@ pnpm demo:verify b2e926104eafba3cbb7ba4ad5d36bef3ebc3df4c79e7152d7d2694513dd3a0c
 
 The verifier checks the pinned protector, smart account authorization, shared pool, repayment asset and amount, health factor change and zero collateral sold. It then reads the same account's current position. This proof closed the position. The verifier skips a new protection preview for zero debt. Receipt availability depends on Testnet RPC history retention. No signer or running keeper is required.
 
-The Guard panel's preview uses unsigned Testnet RPC. The current policy permits collateral sales within its cost limit. A minimum USDC balance and a strict prohibition on sales are proposed work. The shared pool has a separate test price feed, so historical repayment evidence cannot establish a real market crash.
+The Guard panel's preview uses unsigned Testnet RPC. The deployed pre-D1 policy permits collateral sales within its cost limit. Local [D1 code](D1.md) adds reserve-only mode and a signed minimum. The keeper checks the spendable amount in both the manual and scheduled paths before reserving an action. The shared pool has a separate test price feed, so historical repayment evidence cannot establish a real market crash.
 
 ## Acceptance Checklist
 - [x] Dual-RPC round pinning & state machine documented

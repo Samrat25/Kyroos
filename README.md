@@ -6,6 +6,12 @@ Kyroos monitors a borrower’s Blend V2 position on Stellar Testnet. The borrowe
 
 **What remains simulated** — Stage 2 collateral sales and Status 3 operation are covered by local tests and [lab scenarios](lab/src/scenarios.ts). Crash Lab changes local calculations only. An actual Stage 2 sale on the shared Blend pool, wallet signing by hand, archival recovery, a continuous 24-hour dry run and Docker/Caddy testing remain open. The contracts are unaudited.
 
+## D1 local implementation
+
+[Borrower and integration guide](docs/D1.md) · [17 acceptance results](docs/D1_TEST_LOG.txt) · [Independent verification prompt](docs/D1_ANTIGRAVITY.md)
+
+The local source adds a signed USDC minimum and a reserve-only rule. The Testnet addresses, earlier Stage 1 receipt and deployment manifest still describe the pre-D1 contracts. The new rule has not been deployed or exercised on a live loan.
+
 ## Safety and evidence
 
 - Use Testnet only. Keep `KEEPER_EXECUTE=false`. Never share or commit `.env`. The read-only checks below do not need transaction submission.

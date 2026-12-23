@@ -1,0 +1,36 @@
+Kyroos D1 | local acceptance log | 23 December 2026
+Code f23078848cf7709dafb99cc317dbedf2d6e070d2
+Scope: Soroban native test host. No Testnet submission.
+
+$ cargo test --workspace d1_
+test tests::d1::d1_01_only_uses_surplus ... ok
+test tests::d1::d1_02_stops_exactly_at_minimum ... ok
+test tests::d1::d1_03_equal_rejected ... ok
+test tests::d1::d1_04_below_rejected ... ok
+test tests::d1::d1_05_shortfall_is_partial ... ok
+test tests::d1::d1_06_no_collateral_withdrawal ... ok
+test tests::d1::d1_07_no_swap_even_when_target_unmet ... ok
+test tests::d1::d1_08_action_cap ... ok
+test tests::d1::d1_09_daily_remaining_and_reset ... ok
+test tests::d1_10_keeper_cannot_edit_rule ... ok
+test tests::d1_11_owner_can_change_minimum_and_mode ... ok
+test tests::d1_12_rejects_invalid_settings ... ok
+test tests::d1_13_paused_rule_rejects ... ok
+test tests::d1::d1_14_stale_or_divergent_prices_halt ... ok
+test tests::d1_15_policy_alone_guards_every_transfer ... ok
+test tests::d1::d1_16_cooldown_after_partial_payment ... ok
+test tests::d1::d1_17_refreshes_all_rule_bindings ... ok
+
+17/17 named cases passed. Five policy cases and twelve integration cases.
+
+Workspace checks
+Cargo formatting and Clippy with warnings denied passed.
+78 Rust tests passed including the 17 cases above.
+66 SDK, keeper, web, lab wrapper and script tests passed.
+Typecheck, production build and market boundary scan passed.
+Eight deterministic lab scenarios passed separately (simulation only).
+
+Stellar CLI local build, SHA-256
+kyroos_policy.wasm 0aed9676fd2391552224b4b10e4da9c7af7b766349e881b4decc5cd406e8d426
+kyroos_protector.wasm 54b431b0b645986e635afc4f166437916adbd88d5e79f4c21a7058791d59ccc0
+Local artifacts only. Deployment addresses and historical receipts are unchanged.
