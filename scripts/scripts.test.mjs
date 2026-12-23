@@ -262,3 +262,22 @@ test("D2 Testnet deployment archive matches its signed transactions and role sep
     }
   }
 });
+
+test("historical oracle check counts distinct fresh timestamps and handles extra Reflector observations", async () => {
+  const { assessHistory } = await import("./oracle-history.mjs");
+  const sample = JSON.parse(readFileSync(new URL("../docs/d2/feeds-6396691.json", import.meta.url)));
+  const now = Date.parse(sample.time) / 1000;
+  const inspect = rows => assessHistory(rows, now, sample.guard.min_ticks, Number(sample.guard.max_age_secs));
+  const ticks = rows => rows.map(t => ({ ts: t.timestamp, p14: BigInt(t.price) }));
+  const r = ticks(sample.USDC.reflector);
+  assert.ok(r.length > sample.guard.min_ticks);
+  assert.equal(inspect(r).meetsHistory, true);
+  const stale = ticks(sample.USDC.redstone);
+  assert.equal(inspect(stale).fresh, 4);
+  assert.equal(inspect(stale).meetsHistory, false);
+  assert.equal(inspect([...r, stale[0]]).meetsHistory, false);
+  assert.equal(inspect([...r, null]).meetsHistory, false);
+  assert.equal(inspect(Array(6).fill(r[0])).meetsHistory, false);
+  assert.equal(inspect(r.slice(0, 5)).meetsHistory, false);
+  assert.equal(inspect([...r, { ...r[0], ts: now + 1 }]).meetsHistory, false);
+});

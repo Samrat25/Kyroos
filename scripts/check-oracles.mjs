@@ -1,3 +1,4 @@
+import { assessHistory } from "./oracle-history.mjs";
 import { readFileSync } from "node:fs";
 import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -298,6 +299,77 @@ async function candidates(server) {
   }
 }
 
+// Read-only supplemental check. Never a price input for an execution.
+async function historyReview(server) {
+  const { normalizePrice, normalizeTimestamp } = await import("../packages/sdk/dist/index.js");
+  const { latestLedger, liveHash, save, observe } = await import("./d2-common.mjs");
+  if (RPC_URL !== cfg.sorobanRpc || (await server.getNetwork()).passphrase !== Networks.TESTNET)
+    throw new Error("Expected the pinned Testnet endpoint");
+  const o = cfg.oracles;
+  const providers = {};
+  for (const key of ["bandTestnet","diaTestnet","pyth","chainlinkProxy"]) {
+    const id = o[key];
+    const wasm = await liveHash(id);
+    const methods = wasm ? (await server.getContractMethods(id, Networks.TESTNET)).map(m => m.name) : [];
+    providers[key] = { id, wasm: wasm ?? null, methods };
+    console.log(key, wasm ? methods.join(",") : "no active instance");
+  }
+  const sample = await observe();
+  const guard = sample.guard;
+  const limit = Number(guard.max_age_secs);
+  const depth = guard.min_ticks;
+  const evidence = { guardSample: sample.ledger, limit, depth, providers, assets: {} };
+  const query = async (id, method, ...args) => {
+    const result = await simRead(server, id, method, args);
+    return result.ok ? result.value : null;
+  };
+  const refDecimals = await query(o.reflectorExternalCexDex, "decimals");
+  const adapterDecimals = await query(cfg.kyroos.redstoneSep40Adapter, "decimals");
+  if (refDecimals == null || adapterDecimals == null) throw new Error("Unavailable scale");
+  for (const [symbol, id] of Object.entries(proxyIds)) {
+    const feed = xdr.ScVal.scvBytes(Buffer.from(id, "hex"));
+    const latest = d => query(o.chainlinkProxy,"latest_round",feed,xdr.ScVal.scvU32(d));
+    const [spot, cross, red, fx, sdex, pyth] = await Promise.all([
+      latest(18), latest(8),
+      query(o.redstoneMultiFeedAdapter,"read_price_data_for_feed",xdr.ScVal.scvString(symbol)),
+      query(o.reflectorFx,"lastprice",encodeOtherAsset(symbol)),
+      query(o.reflectorSdex,"lastprice",encodeStellarAsset(symbol==="XLM" ? cfg.tokens.xlmSac : cfg.tokens.blendUsdc)),
+      query(o.pyth,"lastprice",encodeOtherAsset(symbol))
+    ]);
+    const rounds = [];
+    if (spot?.round_id >= BigInt(depth)) {
+      for (let i=0;i<depth;i++) {
+        const n = BigInt(spot.round_id)-BigInt(i);
+        const round = await query(o.chainlinkProxy,"get_round",feed,nativeToScVal(n,{type:"u64"}),xdr.ScVal.scvU32(18));
+        rounds.push(round && BigInt(round.round_id)===n ? round : null);
+      }
+    }
+    const ledger = await latestLedger();
+    const now = Number(ledger.closeTime);
+    function quote(raw, decimals, ts) {
+      if (!raw || raw<=0 || !ts || ts<=0) return null;
+      const age = now-normalizeTimestamp(ts);
+      return {raw, decimals, ts, age, p14:normalizePrice(raw,decimals), fresh:age>=0 && age<=limit};
+    }
+    const history = records => assessHistory(records, now, depth, limit);
+    const reflector = history(sample[symbol].reflector.map(t=>quote(t.price,refDecimals,t.timestamp)));
+    const redstone = history(sample[symbol].redstone.map(t=>quote(t.price,adapterDecimals,t.timestamp)));
+    const chainlink = history(rounds.map(t=>quote(t?.answer,18,t?.timestamp)));
+    const a = reflector.records.reduce((a,b)=>!b || (a && a.age<b.age) ? a : b,null);
+    const b = quote(red?.price,o.redstoneSourceDecimals,red?.package_timestamp);
+    const c = quote(spot?.answer,18,spot?.timestamp);
+    const scaleChecked = Boolean(c && cross && cross.timestamp===spot.timestamp &&
+      cross.round_id===spot.round_id && BigInt(cross.answer)===BigInt(spot.answer)/10000000000n);
+    evidence.assets[symbol] = {ledger:ledger.sequence, now, reflector, redstone, chainlink, feedId:id,
+      redstoneSpot:b, chainlinkSpot:c, round:spot?.round_id, cross, scaleChecked,
+      chainlinkVsRefBps: c && a && spreadBps(c.p14,a.p14), chainlinkVsRedBps: c && b && spreadBps(c.p14,b.p14),
+      redVsRefBps:b && a && spreadBps(b.p14,a.p14), pyth, fx, sdex};
+    console.log(symbol, ledger.sequence, "fresh readings", reflector.fresh, redstone.fresh, chainlink.fresh,
+      "Chainlink age",c?.age,"scale",scaleChecked);
+  }
+  save("oracle-review-"+sample.ledger,evidence);
+}
+
 async function main() {
   const env = loadMergedEnv(ROOT);
   assertTestnetOnly({ networkPassphrase: cfg.networkPassphrase, rpcUrl: RPC_URL, env });
@@ -311,6 +383,7 @@ async function main() {
   console.log(`Blend MockOracle (shared): ${cfg.blendV2.mockOracle}`);
 
   const server = new rpc.Server(RPC_URL);
+  if (process.argv.includes("--history")) return historyReview(server);
   if (process.argv.includes("--candidates")) return candidates(server);
   const guardCfg = await simRead(server, cfg.kyroos.dualOracleGuard, "get_config", []);
   console.log(`DualOracleGuard.get_config():`, guardCfg.ok ? JSON.stringify(guardCfg.value, (_, v) => (typeof v === "bigint" ? v.toString() : v)) : guardCfg.error);

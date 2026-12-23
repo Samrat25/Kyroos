@@ -21,6 +21,7 @@ test tests::d1::d1_09_daily_remaining_and_reset ... ok
 test tests::d1::status_shared_post_action_cases ... ok
 
 Full Rust workspace passed 80 tests including these 19.
-TypeScript and JavaScript passed 67 tests (SDK 26, keeper 15, web 17, lab wrapper 1, scripts 8).
+TypeScript and JavaScript passed 68 tests (SDK 26, keeper 15, web 17, lab wrapper 1, scripts 9).
 The offline receipt verification passed on all five real Testnet transactions.
 The eight lab scenarios are simulations and excluded from live evidence.
+The historical oracle regression used recorded Testnet readings. The alternate source check is read-only.

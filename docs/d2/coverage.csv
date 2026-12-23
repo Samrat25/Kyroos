@@ -17,5 +17,5 @@ D2,5,First repayment,Partial,0.5,Prior repayment supports the mechanism. No D2 m
 D2,6,Reject at the floor,Missing,0,Record an on-chain rejection at the signed minimum after cooldown.,Pending,"6-7, 11",D2 release a892a62
 D2,7,Lower and repay,Missing,0,Show the owner lowering the minimum and a second repayment stopping there.,Pending,"6-7, 11",D2 release a892a62
 D2,8,Pause and reject,Missing,0,Record pause and a rejected payment with the pause diagnostic.,Pending,"6-7, 11",D2 release a892a62
-D2,9,Market-only evidence,Partial,0.5,USDC halt recorded. No D2 payment under fresh prices yet.,feeds-6396564.json,"6-7, 11",D2 release a892a62
+D2,9,Market-only evidence,Partial,0.5,USDC halt recorded. No D2 payment under fresh prices yet.,feeds-6396712.json,"6-7, 11",D2 release a892a62
 D2,10,Evidence archive,Partial,0.5,Release and funding receipts saved. Borrower envelopes and diagnostics pending.,transactions.csv,"6-7, 11",D2 release a892a62

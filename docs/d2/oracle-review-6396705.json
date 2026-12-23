@@ -1,0 +1,467 @@
+{
+  "guardSample": 6396705,
+  "limit": 21600,
+  "depth": 6,
+  "providers": {
+    "bandTestnet": {
+      "id": "CBRV5ZEQSSCQ4FFO64OF46I3UASBVEJNE5C2MCFWVIXL4Z7DMD7PJJMF",
+      "wasm": null,
+      "methods": []
+    },
+    "diaTestnet": {
+      "id": "CAEDPEZDRCEJCF73ASC5JGNKCIJDV2QJQSW6DJ6B74MYALBNKCJ5IFP4",
+      "wasm": null,
+      "methods": []
+    },
+    "pyth": {
+      "id": "CAYFT5JE3UQTKT4Q6ZOZK4FXVYVT6RE3MFC7STA4UB6WAEGBT65MRU52",
+      "wasm": "2cb81d38107d5c1a66c7d01c5a36b394cbcac150bda43898fd9260b33be5e145",
+      "methods": [
+        "upgrade",
+        "__constructor",
+        "verify_update",
+        "list_trusted_signers",
+        "update_trusted_signer"
+      ]
+    },
+    "chainlinkProxy": {
+      "id": "CBUF6IADAWPWIDWRTHJNINKXHG2UTIQ6TU2F2HRAXWAI7OT3KJPKK6O4",
+      "wasm": "b64a1ccb7b8e7be002a13b698aecfc7632870c9aa888ddefb400ed9f900f4daa",
+      "methods": [
+        "upgrade",
+        "version",
+        "decimals",
+        "get_cache",
+        "get_owner",
+        "get_round",
+        "set_cache",
+        "description",
+        "latest_round",
+        "__constructor",
+        "recover_tokens",
+        "accept_ownership",
+        "get_min_decimals",
+        "set_min_decimals",
+        "type_and_version",
+        "renounce_ownership",
+        "transfer_ownership"
+      ]
+    }
+  },
+  "assets": {
+    "XLM": {
+      "ledger": 6396706,
+      "now": 1798007188,
+      "reflector": {
+        "records": [
+          {
+            "raw": "11270561847780",
+            "decimals": 14,
+            "ts": "1798007100",
+            "age": 88,
+            "p14": "11270561847780",
+            "fresh": true
+          },
+          {
+            "raw": "11247185818051",
+            "decimals": 14,
+            "ts": "1798006800",
+            "age": 388,
+            "p14": "11247185818051",
+            "fresh": true
+          },
+          {
+            "raw": "11262410296036",
+            "decimals": 14,
+            "ts": "1798006500",
+            "age": 688,
+            "p14": "11262410296036",
+            "fresh": true
+          },
+          {
+            "raw": "11257351135931",
+            "decimals": 14,
+            "ts": "1798006200",
+            "age": 988,
+            "p14": "11257351135931",
+            "fresh": true
+          },
+          {
+            "raw": "11260546301590",
+            "decimals": 14,
+            "ts": "1798005900",
+            "age": 1288,
+            "p14": "11260546301590",
+            "fresh": true
+          },
+          {
+            "raw": "11257578862404",
+            "decimals": 14,
+            "ts": "1798005600",
+            "age": 1588,
+            "p14": "11257578862404",
+            "fresh": true
+          },
+          {
+            "raw": "11269841618181",
+            "decimals": 14,
+            "ts": "1798005300",
+            "age": 1888,
+            "p14": "11269841618181",
+            "fresh": true
+          }
+        ],
+        "fresh": 7,
+        "distinct": 7,
+        "meetsHistory": true
+      },
+      "redstone": {
+        "records": [
+          {
+            "raw": "11325825000000",
+            "decimals": 14,
+            "ts": "1797994730",
+            "age": 12458,
+            "p14": "11325825000000",
+            "fresh": true
+          },
+          {
+            "raw": "11304145000000",
+            "decimals": 14,
+            "ts": "1797998350",
+            "age": 8838,
+            "p14": "11304145000000",
+            "fresh": true
+          },
+          {
+            "raw": "11287503000000",
+            "decimals": 14,
+            "ts": "1797998660",
+            "age": 8528,
+            "p14": "11287503000000",
+            "fresh": true
+          },
+          {
+            "raw": "11347050000000",
+            "decimals": 14,
+            "ts": "1798000350",
+            "age": 6838,
+            "p14": "11347050000000",
+            "fresh": true
+          },
+          {
+            "raw": "11287646000000",
+            "decimals": 14,
+            "ts": "1798001980",
+            "age": 5208,
+            "p14": "11287646000000",
+            "fresh": true
+          },
+          {
+            "raw": "11228125000000",
+            "decimals": 14,
+            "ts": "1798003590",
+            "age": 3598,
+            "p14": "11228125000000",
+            "fresh": true
+          }
+        ],
+        "fresh": 6,
+        "distinct": 6,
+        "meetsHistory": true
+      },
+      "chainlink": {
+        "records": [
+          {
+            "raw": "112781667207447900",
+            "decimals": 18,
+            "ts": "1798007144",
+            "age": 44,
+            "p14": "11278166720744",
+            "fresh": true
+          },
+          {
+            "raw": "112194300006479100",
+            "decimals": 18,
+            "ts": "1798003619",
+            "age": 3569,
+            "p14": "11219430000647",
+            "fresh": true
+          },
+          {
+            "raw": "112816345028024600",
+            "decimals": 18,
+            "ts": "1798002014",
+            "age": 5174,
+            "p14": "11281634502802",
+            "fresh": true
+          },
+          {
+            "raw": "113425137157887900",
+            "decimals": 18,
+            "ts": "1798000319",
+            "age": 6869,
+            "p14": "11342513715788",
+            "fresh": true
+          },
+          {
+            "raw": "112825525943600800",
+            "decimals": 18,
+            "ts": "1797996299",
+            "age": 10889,
+            "p14": "11282552594360",
+            "fresh": true
+          },
+          {
+            "raw": "113429372721279500",
+            "decimals": 18,
+            "ts": "1797994739",
+            "age": 12449,
+            "p14": "11342937272127",
+            "fresh": true
+          }
+        ],
+        "fresh": 6,
+        "distinct": 6,
+        "meetsHistory": true
+      },
+      "feedId": "017be2f55a000332000000000000000000000000000000000000000000000000",
+      "redstoneSpot": {
+        "raw": "11228125",
+        "decimals": 8,
+        "ts": "1798003590000",
+        "age": 3598,
+        "p14": "11228125000000",
+        "fresh": true
+      },
+      "chainlinkSpot": {
+        "raw": "112781667207447900",
+        "decimals": 18,
+        "ts": "1798007144",
+        "age": 44,
+        "p14": "11278166720744",
+        "fresh": true
+      },
+      "round": "4701",
+      "cross": {
+        "answer": "11278166",
+        "round_id": "4701",
+        "timestamp": "1798007144"
+      },
+      "scaleChecked": true,
+      "chainlinkVsRefBps": 6,
+      "chainlinkVsRedBps": 44,
+      "redVsRefBps": 37,
+      "pyth": null,
+      "fx": null,
+      "sdex": null
+    },
+    "USDC": {
+      "ledger": 6396706,
+      "now": 1798007188,
+      "reflector": {
+        "records": [
+          {
+            "raw": "99974484258251",
+            "decimals": 14,
+            "ts": "1798007100",
+            "age": 88,
+            "p14": "99974484258251",
+            "fresh": true
+          },
+          {
+            "raw": "99974419915428",
+            "decimals": 14,
+            "ts": "1798006800",
+            "age": 388,
+            "p14": "99974419915428",
+            "fresh": true
+          },
+          {
+            "raw": "99974150135422",
+            "decimals": 14,
+            "ts": "1798006500",
+            "age": 688,
+            "p14": "99974150135422",
+            "fresh": true
+          },
+          {
+            "raw": "99972940996997",
+            "decimals": 14,
+            "ts": "1798006200",
+            "age": 988,
+            "p14": "99972940996997",
+            "fresh": true
+          },
+          {
+            "raw": "99971268541057",
+            "decimals": 14,
+            "ts": "1798005900",
+            "age": 1288,
+            "p14": "99971268541057",
+            "fresh": true
+          },
+          {
+            "raw": "99970432683747",
+            "decimals": 14,
+            "ts": "1798005600",
+            "age": 1588,
+            "p14": "99970432683747",
+            "fresh": true
+          },
+          {
+            "raw": "99971162467847",
+            "decimals": 14,
+            "ts": "1798005300",
+            "age": 1888,
+            "p14": "99971162467847",
+            "fresh": true
+          }
+        ],
+        "fresh": 7,
+        "distinct": 7,
+        "meetsHistory": true
+      },
+      "redstone": {
+        "records": [
+          {
+            "raw": "99987888000000",
+            "decimals": 14,
+            "ts": "1797983500",
+            "age": 23688,
+            "p14": "99987888000000",
+            "fresh": false
+          },
+          {
+            "raw": "99988385000000",
+            "decimals": 14,
+            "ts": "1797983810",
+            "age": 23378,
+            "p14": "99988385000000",
+            "fresh": false
+          },
+          {
+            "raw": "99986881000000",
+            "decimals": 14,
+            "ts": "1797994420",
+            "age": 12768,
+            "p14": "99986881000000",
+            "fresh": true
+          },
+          {
+            "raw": "99979853000000",
+            "decimals": 14,
+            "ts": "1797994730",
+            "age": 12458,
+            "p14": "99979853000000",
+            "fresh": true
+          },
+          {
+            "raw": "99977422000000",
+            "decimals": 14,
+            "ts": "1797998350",
+            "age": 8838,
+            "p14": "99977422000000",
+            "fresh": true
+          },
+          {
+            "raw": "99977887000000",
+            "decimals": 14,
+            "ts": "1797998660",
+            "age": 8528,
+            "p14": "99977887000000",
+            "fresh": true
+          }
+        ],
+        "fresh": 4,
+        "distinct": 4,
+        "meetsHistory": false
+      },
+      "chainlink": {
+        "records": [
+          {
+            "raw": "999793480000000000",
+            "decimals": 18,
+            "ts": "1797969674",
+            "age": 37514,
+            "p14": "99979348000000",
+            "fresh": false
+          },
+          {
+            "raw": "999767330000000000",
+            "decimals": 18,
+            "ts": "1797883319",
+            "age": 123869,
+            "p14": "99976733000000",
+            "fresh": false
+          },
+          {
+            "raw": "999835420000000000",
+            "decimals": 18,
+            "ts": "1797796964",
+            "age": 210224,
+            "p14": "99983542000000",
+            "fresh": false
+          },
+          {
+            "raw": "999950585709853800",
+            "decimals": 18,
+            "ts": "1797710609",
+            "age": 296579,
+            "p14": "99995058570985",
+            "fresh": false
+          },
+          {
+            "raw": "999770620000000000",
+            "decimals": 18,
+            "ts": "1797624253",
+            "age": 382935,
+            "p14": "99977062000000",
+            "fresh": false
+          },
+          {
+            "raw": "999770010000000000",
+            "decimals": 18,
+            "ts": "1797537884",
+            "age": 469304,
+            "p14": "99977001000000",
+            "fresh": false
+          }
+        ],
+        "fresh": 0,
+        "distinct": 0,
+        "meetsHistory": false
+      },
+      "feedId": "01a80ff216000332000000000000000000000000000000000000000000000000",
+      "redstoneSpot": {
+        "raw": "99977887",
+        "decimals": 8,
+        "ts": "1797998660000",
+        "age": 8528,
+        "p14": "99977887000000",
+        "fresh": true
+      },
+      "chainlinkSpot": {
+        "raw": "999793480000000000",
+        "decimals": 18,
+        "ts": "1797969674",
+        "age": 37514,
+        "p14": "99979348000000",
+        "fresh": false
+      },
+      "round": "98",
+      "cross": {
+        "answer": "99979348",
+        "round_id": "98",
+        "timestamp": "1797969674"
+      },
+      "scaleChecked": true,
+      "chainlinkVsRefBps": 0,
+      "chainlinkVsRedBps": 0,
+      "redVsRefBps": 0,
+      "pyth": null,
+      "fx": null,
+      "sdex": null
+    }
+  }
+}

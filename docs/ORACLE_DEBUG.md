@@ -1,4 +1,31 @@
-# Oracle evaluation · Stellar Testnet · 22 December 2026
+# D2 oracle recheck · 23 December 2026
+
+**Halted before borrowing.** At [ledger 6396712](d2/feeds-6396712.json), 06:26:58 UTC, the live guard accepted XLM and rejected USDC with 1102. The oldest two RedStone USDC records were 23,718 and 23,408 seconds old. The maximum is 21,600 seconds. A current spot quote does not clear stale history. Only Reflector had sufficient fresh USDC history. There is no second eligible provider among those tested.
+
+## Comparison
+
+[Raw histories and contract interfaces](d2/oracle-review-6396705.json) · [Latest prices, units and timestamps](d2/oracle-prices.csv) · [Guard sample](d2/feeds-6396705.json)
+
+The following observations use the close of ledger 6396706 at 06:26:28 UTC for age. The guard was sampled at ledger 6396705. Price integers are divided by ten raised to the stated decimal count. RedStone spot age uses the original package timestamp in milliseconds. The RedStone adapter exposes history in seconds with 14 decimals. Reflector returned seven samples when asked for six. All seven were checked. Chainlink returned six rounds per asset. Its latest round at eight decimals agreed with truncation of the 18-decimal answer.
+
+| Asset | Provider | Raw price | Decimals | Timestamp | Age (s) | Fresh / returned |
+| --- | --- | ---: | ---: | --- | ---: | ---: |
+| XLM | Reflector | 11270561847780 | 14 | 1798007100 s | 88 | 7/7 |
+| XLM | RedStone | 11228125 | 8 | 1798003590000 ms | 3,598 | 6/6 |
+| XLM | Chainlink | 112781667207447900 | 18 | 1798007144 s | 44 | 6/6 |
+| USDC | Reflector | 99974484258251 | 14 | 1798007100 s | 88 | 7/7 |
+| USDC | RedStone | 99977887 | 8 | 1797998660000 ms | 8,528 | 4/6 |
+| USDC | Chainlink | 999793480000000000 | 18 | 1797969674 s | 37,514 | 0/6 |
+
+The XLM spot spread was 37 bps between Reflector and RedStone. Chainlink differed by 6 bps from Reflector and 44 bps from RedStone. All three USDC spot spreads were below one basis point. Agreement does not override the age check.
+
+[Stellar's Testnet provider directory](https://developers.stellar.org/docs/data/oracles/oracle-providers) lists Band and DIA. Neither address returned an active contract instance on the checked Testnet RPC. The Pyth contract exports update verification and signer management. It supplied no stored prices. Reflector's SDEX and FX lookups returned no usable pair and would not add a separate provider. The [Chainlink proxy](https://docs.chain.link/data-feeds/stellar) returned zero fresh USDC rounds out of six.
+
+The diagnostic command is `node scripts/check-oracles.mjs --history`. It does not sign or choose prices for the keeper. The two additional Testnet addresses are for inspection only. No third provider, new deployment, price writer or relaxed guard was used. Even a two-of-three rule would fail the USDC check at this observation. The SOW requires the existing two feeds and guard for D2.
+
+---
+
+## Oracle evaluation · Stellar Testnet · 22 December 2026
 
 **Keep both required sources.** A read-only probe at ledger 6388120 (18:30:57 UTC, Unix 1797964257) found Chainlink USDC older than the 21,600 second guard limit. The Pyth contract did not supply a readable pair. No third source or fallback was enabled.
 

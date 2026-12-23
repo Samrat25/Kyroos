@@ -1,0 +1,143 @@
+{
+  "ledger": 6396712,
+  "time": "2026-12-23T06:26:58.000Z",
+  "pool": "CCEBVDYM32YNYCVNRXQKDFFPISJJCV557CDZEIRBEE4NCV4KHPQ44HGF",
+  "poolStatus": 0,
+  "poolInternalOracle": "CAZOKR2Y5E2OSWSIBRVZMJ47RUTQPIGVWSAQ2UISGAVC46XKPGDG5PKI",
+  "guardId": "CDJ5RBBR4UDRBCD3ZNP56S3W2JMBTEPBFFMIT473OYRU4M4DMCGA5NL3",
+  "guard": {
+    "max_age_secs": "21600",
+    "max_dev_bps": "300",
+    "min_ticks": 6,
+    "reflector": "CCYOZJCOPG34LLQQ7N24YXBM7LL62R7ONMZ3G6WZAAYPB5OYKOMJRN63",
+    "secondary": "CAATMMHWJK25OXJ4DB7MY5Q77DBEMTZS5A3KMLH7Q5YJTZMKTOHG7QGT"
+  },
+  "XLM": {
+    "validated": {
+      "p_max_14": "11295895500000",
+      "p_min_14": "11260178486676",
+      "p_ref_14": "11260178486676",
+      "p_sec_14": "11295895500000",
+      "ts_ref": "1798007100",
+      "ts_sec": "1798003590"
+    },
+    "redstone": [
+      {
+        "price": "11325825000000",
+        "timestamp": "1797994730"
+      },
+      {
+        "price": "11304145000000",
+        "timestamp": "1797998350"
+      },
+      {
+        "price": "11287503000000",
+        "timestamp": "1797998660"
+      },
+      {
+        "price": "11347050000000",
+        "timestamp": "1798000350"
+      },
+      {
+        "price": "11287646000000",
+        "timestamp": "1798001980"
+      },
+      {
+        "price": "11228125000000",
+        "timestamp": "1798003590"
+      }
+    ],
+    "reflector": [
+      {
+        "price": "11270561847780",
+        "timestamp": "1798007100"
+      },
+      {
+        "price": "11247185818051",
+        "timestamp": "1798006800"
+      },
+      {
+        "price": "11262410296036",
+        "timestamp": "1798006500"
+      },
+      {
+        "price": "11257351135931",
+        "timestamp": "1798006200"
+      },
+      {
+        "price": "11260546301590",
+        "timestamp": "1798005900"
+      },
+      {
+        "price": "11257578862404",
+        "timestamp": "1798005600"
+      },
+      {
+        "price": "11269841618181",
+        "timestamp": "1798005300"
+      }
+    ]
+  },
+  "USDC": {
+    "validated": {
+      "halt": "#1102"
+    },
+    "redstone": [
+      {
+        "price": "99987888000000",
+        "timestamp": "1797983500"
+      },
+      {
+        "price": "99988385000000",
+        "timestamp": "1797983810"
+      },
+      {
+        "price": "99986881000000",
+        "timestamp": "1797994420"
+      },
+      {
+        "price": "99979853000000",
+        "timestamp": "1797994730"
+      },
+      {
+        "price": "99977422000000",
+        "timestamp": "1797998350"
+      },
+      {
+        "price": "99977887000000",
+        "timestamp": "1797998660"
+      }
+    ],
+    "reflector": [
+      {
+        "price": "99974484258251",
+        "timestamp": "1798007100"
+      },
+      {
+        "price": "99974419915428",
+        "timestamp": "1798006800"
+      },
+      {
+        "price": "99974150135422",
+        "timestamp": "1798006500"
+      },
+      {
+        "price": "99972940996997",
+        "timestamp": "1798006200"
+      },
+      {
+        "price": "99971268541057",
+        "timestamp": "1798005900"
+      },
+      {
+        "price": "99970432683747",
+        "timestamp": "1798005600"
+      },
+      {
+        "price": "99971162467847",
+        "timestamp": "1798005300"
+      }
+    ]
+  },
+  "ready": false
+}

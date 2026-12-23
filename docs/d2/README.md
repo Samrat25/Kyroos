@@ -1,10 +1,12 @@
 # D1 and D2 evidence · 23 December 2026
 
-D1 implementation `f230788` and guide `a1039ed` remain local. The [named log](../D1_TEST_LOG.txt) contains all 17 passing cases. D2 code and deployment evidence are at `a892a62`. The local release tests passed again with 80 Rust tests including D1, 67 JavaScript and TypeScript tests, and 8 separate lab scenarios. Formatting, Clippy, both contract builds, type checks, the production build and market boundary checks passed. Native fixtures and lab runs are excluded from the Testnet count.
+D1 implementation `f230788` and guide `a1039ed` remain local. The [named log](../D1_TEST_LOG.txt) contains all 17 passing cases. D2 code and deployment evidence are at `a892a62`. The local release tests passed again with 80 Rust tests including D1, 68 JavaScript and TypeScript tests, and 8 separate lab scenarios. Formatting, Clippy, both contract builds, type checks, the production build and market boundary checks passed. Native fixtures and lab runs are excluded from the Testnet count.
 
 ## Live status
 
-At 06:14:38 UTC, [ledger 6396564](feeds-6396564.json), Blend was active. The XLM guard passed. The USDC guard returned 1102 (SecondaryStale). RedStone's two oldest USDC observations were 22,978 and 22,668 seconds old against the 21,600-second limit. All six must qualify. The runner stopped before creating the borrower or opening debt. No rule signature, repayment or rejection is claimed. These reads have ledger numbers, not transaction hashes. No new oracle or price fallback was introduced.
+At 06:26:58 UTC, [ledger 6396712](feeds-6396712.json), Blend was active. XLM passed. USDC returned error 1102 (SecondaryStale). Two RedStone USDC records exceeded the six-hour limit. Chainlink had no fresh USDC history. No alternate provider qualified. No new loan, rule signature, repayment or borrower rejection occurred. The five deployment and funding transactions were reverified. Oracle reads are unsigned and have no transaction hashes.
+
+[Detailed provider review](../ORACLE_DEBUG.md) · [Timestamp and price table](oracle-prices.csv) · [Raw comparison](oracle-review-6396705.json)
 
 Blend independently checks its internal Testnet oracle `CAZOKR2Y5E2OSWSIBRVZMJ47RUTQPIGVWSAQ2UISGAVC46XKPGDG5PKI`. The Kyroos guard uses only Reflector and RedStone. No shared oracle write, mint or price crash occurred. See the [transaction links and threat model](../../README.md#d2--stellar-testnet-release-23-december-2026).
 
