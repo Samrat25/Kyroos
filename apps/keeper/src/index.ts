@@ -17,7 +17,7 @@ import {
 import type { LiveOracleRead } from "./oracleFeed.js";
 import { DualRpcPool, HttpSorobanRpcProvider } from "./rpcPool.js";
 import { KeeperFeedServer, structuredLog, type KeeperStatusSnapshot } from "./server.js";
-import { buildDeterministicActionId, evaluateVaultDecisions } from "./stateMachine.js";
+import { buildDeterministicActionId, evaluateVaultDecisions, reserveAllowance } from "./stateMachine.js";
 
 export * from "./db.js";
 export * from "./executor.js";
@@ -151,6 +151,8 @@ async function main() {
         if (!preview && (!snap.policyState?.enabled || snap.policyState.paused)) {
           throw new Error("Active policy required");
         }
+        const allowance = reserveAllowance(snap.walletUsdcBalance7, snap.policyState, snap.ledgerSequence);
+        if (allowance.reserveStop) throw new Error(allowance.reserveStop);
         if (!preview && !db.tryReserveAction(actionId, smartAccount, snap.ledgerSequence)) {
           throw new Error("Protection already requested for this cooldown window");
         }
@@ -326,7 +328,7 @@ async function main() {
             smartAccount: acct.smartAccount,
             hf7: snap.hf7,
             guardOk: snap.oracleStatus === "OK" && lastOracle.status === "OK",
-            reserveUsdc7: snap.walletUsdcBalance7,
+            ...reserveAllowance(snap.walletUsdcBalance7, snap.policyState, snap.ledgerSequence),
             triggerHf7: snap.policyState?.triggerHf7 ?? 11_500_000n,
             warnMargin7: 600_000n,
             lastActionLedger: snap.policyState?.lastActionLedger ?? 0,

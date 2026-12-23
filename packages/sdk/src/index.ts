@@ -23,7 +23,9 @@ export class MemoryStorageAdapter implements StorageAdapter {
   }
 }
 
-export interface PolicyDraft {
+import { validateReserveSettings, type ReserveSettings } from "./testnet.js";
+
+export interface PolicyDraft extends Partial<ReserveSettings> {
   smartAccount: string;
   triggerHf7: bigint;
   targetHf7: bigint;
@@ -35,6 +37,11 @@ export interface PolicyDraft {
 
 export function validatePolicyDraft(draft: PolicyDraft): string[] {
   const errs: string[] = [];
+  try {
+    validateReserveSettings(draft.minUsdcBalance, draft.reserveOnly);
+  } catch {
+    errs.push("Set a nonnegative USDC minimum and enable reserve-only to protect it.");
+  }
   if (draft.triggerHf7 < 11_000_000n) errs.push("Trigger HF must be >= 1.10");
   if (draft.targetHf7 <= draft.triggerHf7) errs.push("Target HF must exceed Trigger HF");
   if (draft.targetHf7 > 20_000_000n) errs.push("Target HF must be <= 2.00");

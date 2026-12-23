@@ -16,6 +16,7 @@ import {
   buildDeterministicActionId,
   computeStaggeredTrigger7,
   evaluateVaultDecisions,
+  reserveAllowance,
   MAX_CPU_INSTRUCTIONS,
 } from "../src/stateMachine.ts";
 
@@ -497,5 +498,36 @@ test("KeeperDb records bounded last-20 error diagnostics with request IDs", () =
     assert.equal(last20[19]?.reqId, "req-6");
   } finally {
     db.close();
+  }
+});
+
+
+const d1Rule = {
+  reserveOnly: true, minUsdcBalance: 500n, maxRepayPerAction: 300n, dailyCap: 400n,
+  dailyRepaid: 250n, windowStartLedger: 100,
+};
+
+test("reserve allowance preserves the signed minimum, both caps and the daily boundary", () => {
+  assert.equal(reserveAllowance(501n, d1Rule, 100).reserveUsdc7, 1n);
+  assert.equal(reserveAllowance(999n, d1Rule, 17379).reserveUsdc7, 150n);
+  assert.equal(reserveAllowance(999n, d1Rule, 17380).reserveUsdc7, 300n);
+  assert.equal(reserveAllowance(100n, { ...d1Rule, reserveOnly: false, minUsdcBalance: 0n }, 101).reserveUsdc7, 100n);
+  const large = 2n ** 68n;
+  assert.equal(reserveAllowance(large + 1n, { ...d1Rule, minUsdcBalance: large }, 101).reserveUsdc7, 1n);
+});
+
+test("reserve-only stop precedes swap decisions and never reserves a submission", () => {
+  for (const [balance, dailyRepaid, reason] of [
+    [500n, 0n, "MinimumBalance"], [499n, 0n, "MinimumBalance"], [600n, 400n, "DailyCapExhausted"],
+  ] as const) {
+    const budget = reserveAllowance(balance, { ...d1Rule, dailyRepaid }, 101);
+    const [result] = evaluateVaultDecisions([{
+      ...budget, smartAccount: "acct", hf7: 10_500_000n, triggerHf7: 11_500_000n,
+      warnMargin7: 500_000n, lastActionLedger: 0, cooldownLedgers: 12, paused: false,
+      estSwapCostBps: 500n, maxCostBps: 200n,
+    }], { pRef14: 100n, pSec14: 100n, tsRef: 1000, tsSec: 1000,
+      nowSecs: 1010, maxAgeSecs: 600, maxDevBps: 200n }, 101);
+    assert.equal(result.reason, reason);
+    assert.equal(result.shouldAct, false);
   }
 });

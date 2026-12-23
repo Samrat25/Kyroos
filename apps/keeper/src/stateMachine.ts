@@ -1,11 +1,31 @@
 import { createHash } from "node:crypto";
-import { checkOracleBand } from "@kyroos/sdk";
+import { checkOracleBand, type LivePolicyView } from "@kyroos/sdk";
 import type { KeeperState } from "./db.js";
 
 export const MAX_CPU_INSTRUCTIONS = 400_000_000;
 export const MAX_ACCOUNTS_PER_LEDGER = 2;
 
+type RuleBudget = Pick<LivePolicyView, "reserveOnly" | "minUsdcBalance" | "maxRepayPerAction" |
+  "dailyCap" | "dailyRepaid" | "windowStartLedger">;
+
+// Mirror the policy window in ledgers. Only the signed rule can disable sales.
+export function reserveAllowance(balance: bigint, rule: RuleBudget | null, ledger: number) {
+  if (!rule?.reserveOnly) return { reserveUsdc7: balance };
+  const minimum = rule.minUsdcBalance;
+  const used = ledger - rule.windowStartLedger >= 17_280 ? 0n : rule.dailyRepaid;
+  const daily = rule.dailyCap - used;
+  const surplus = balance - minimum;
+  const cap = daily < rule.maxRepayPerAction ? daily : rule.maxRepayPerAction;
+  if (minimum < 0n || used < 0n || !Number.isSafeInteger(rule.windowStartLedger)) {
+    return { reserveUsdc7: 0n, reserveStop: "InvalidReserveSettings" };
+  }
+  if (surplus <= 0n) return { reserveUsdc7: 0n, reserveStop: "MinimumBalance" };
+  if (cap <= 0n) return { reserveUsdc7: 0n, reserveStop: "DailyCapExhausted" };
+  return { reserveUsdc7: surplus < cap ? surplus : cap };
+}
+
 export interface MonitoredVault {
+  reserveStop?: string;
   smartAccount: string;
   hf7: bigint;
   guardOk?: boolean;
@@ -148,6 +168,14 @@ export function evaluateVaultDecisions(
         shouldAct: false,
         actionId,
         reason: "PolicyPaused",
+      });
+      continue;
+    }
+
+    if (v.reserveStop && v.hf7 <= v.triggerHf7) {
+      decisions.push({
+        smartAccount: v.smartAccount, nextState: "WARN", effectiveTrigger7: effTrigger,
+        shouldAct: false, actionId, reason: v.reserveStop,
       });
       continue;
     }

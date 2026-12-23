@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { Keypair, rpc, nativeToScVal } from "@stellar/stellar-sdk";
+import { Keypair, rpc, nativeToScVal, scValToNative } from "@stellar/stellar-sdk";
 import {
   classifyOracleReportStatus,
   fetchLiveTestnetSnapshot,
@@ -13,6 +13,8 @@ import {
   encodeAuthPayloadV08,
   encodeBlendRequests,
   encodeKyroosAccountParams,
+  decodeReserveSettings,
+  validatePolicyDraft,
   encodeProtectParams,
   encodeSignerDelegated,
   estimateContractCallFeeXlm7,
@@ -40,7 +42,7 @@ test("getTestnetConfig loads pinned Kyroos Testnet deployment IDs", () => {
 
 test("encodeKyroosAccountParams produces canonically sorted ScMap entries", () => {
   const cfg = getTestnetConfig();
-  const sc = encodeKyroosAccountParams({
+  const legacy = {
     protector: cfg.kyroos.kyroosProtector,
     blendPool: cfg.blendV2.pool,
     swapAdapter: cfg.kyroos.swapAdapter,
@@ -52,12 +54,31 @@ test("encodeKyroosAccountParams produces canonically sorted ScMap entries", () =
     maxRepayPerAction: 50_000_000_000n,
     dailyCap: 100_000_000_000n,
     cooldownLedgers: 12,
-  });
+  };
+  const sc = encodeKyroosAccountParams(legacy);
   const mapEntries = sc.map();
   assert.equal(mapEntries.length, 11);
   const keys = mapEntries.map((e) => e.key().sym().toString());
   const sortedKeys = [...keys].sort();
   assert.deepEqual(keys, sortedKeys);
+  assert.equal(decodeReserveSettings(scValToNative(sc)), null);
+  for (const settings of [
+    { minUsdcBalance: 99_999_999_999_999_999n, reserveOnly: true },
+    { minUsdcBalance: 0n, reserveOnly: true },
+    { minUsdcBalance: 0n, reserveOnly: false },
+  ]) {
+    const encoded = encodeKyroosAccountParams({ ...legacy, ...settings });
+    const fields = encoded.map().map(entry => entry.key().sym().toString());
+    assert.equal(fields.length, 13);
+    assert.deepEqual(fields, [...fields].sort());
+    assert.deepEqual(decodeReserveSettings(scValToNative(encoded)), settings);
+  }
+  for (const settings of [
+    { reserveOnly: true }, { minUsdcBalance: 1n },
+    { minUsdcBalance: 1n, reserveOnly: false },
+    { minUsdcBalance: -1n, reserveOnly: true },
+    { minUsdcBalance: 1n << 127n, reserveOnly: true },
+  ]) assert.throws(() => encodeKyroosAccountParams({ ...legacy, ...settings }), /minimum/);
 });
 
 test("encodeProtectParams, encodeBlendRequests, and encodeAuthPayloadV08 serialize cleanly", () => {
@@ -284,4 +305,20 @@ test("market reads fail closed on substituted source or weakened limits", async 
       {min_ticks:5},{max_age_secs:21601n},{max_dev_bps:301n}]) {
     assert.throws(() => checkMarketSources({...valid,...change}));
   }
+});
+
+test("signed minimum rejects incomplete or malformed policy reads and invalid drafts", () => {
+  for (const raw of [
+    { reserve_only: true }, { min_usdc_balance: 1n },
+    { reserve_only: "true", min_usdc_balance: 0n },
+    { reserve_only: false, min_usdc_balance: 5n },
+    { reserve_only: true, min_usdc_balance: -1n },
+  ]) assert.throws(() => decodeReserveSettings(raw), /minimum/);
+  const draft = {
+    smartAccount: "owner", triggerHf7: 11_500_000n, targetHf7: 13_000_000n,
+    maxCostBps: 200n, dailyCap7: 200n, maxRepayPerAction7: 100n, cooldownLedgers: 12,
+    minUsdcBalance: 50n, reserveOnly: true,
+  };
+  assert.deepEqual(validatePolicyDraft(draft), []);
+  assert.ok(validatePolicyDraft({ ...draft, reserveOnly: false }).length);
 });

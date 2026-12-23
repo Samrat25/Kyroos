@@ -29,6 +29,8 @@ pub enum ProtectorError {
     RuleNotBound = 1209,
     SwapDeadlineExpired = 1210,
     SwapDeadlineTooFar = 1211,
+    MinimumBalance = 1212,
+    DailyCapExhausted = 1213,
 }
 
 /// Maximum allowed keeper-supplied swap deadline horizon (10 minutes ahead of ledger timestamp).
@@ -47,6 +49,8 @@ pub struct KyroosAccountParams {
     pub max_cost_bps: i128,
     pub max_repay_per_action: i128,
     pub daily_cap: i128,
+    pub min_usdc_balance: i128,
+    pub reserve_only: bool,
     pub cooldown_ledgers: u32,
 }
 
@@ -427,7 +431,30 @@ impl KyroosProtector {
 
         // Stage 1: Reserve-First USDC Repayment (Zero Swap, Zero Flash Loan)
         let usdc_token = TokenClient::new(&e, &cfg.debt_asset);
-        let reserve_usdc = usdc_token.balance(&smart_account);
+        let balance = usdc_token.balance(&smart_account);
+        let reserve_usdc = if cfg.reserve_only {
+            let surplus = balance.saturating_sub(cfg.min_usdc_balance);
+            if surplus <= 0 {
+                return Err(ProtectorError::MinimumBalance);
+            }
+            let used = if e
+                .ledger()
+                .sequence()
+                .saturating_sub(state.runtime.window_start_ledger)
+                >= DAY_IN_LEDGERS
+            {
+                0
+            } else {
+                state.runtime.daily_repaid
+            };
+            remaining_cap = remaining_cap.min(cfg.daily_cap.saturating_sub(used));
+            if remaining_cap <= 0 {
+                return Err(ProtectorError::DailyCapExhausted);
+            }
+            surplus
+        } else {
+            balance
+        };
         if reserve_usdc > 0 && debt_u > 0 {
             let exact_needed_1 = compute_stage1_repay(
                 col_u,
@@ -446,7 +473,9 @@ impl KyroosProtector {
                 .min(remaining_cap)
                 .min(debt_u);
             let min_hint_1 = (exact_needed_1 / 2).min(max_hint_1);
-            let needed_1 = if params.stage1_hint_7 > 0
+            // A keeper hint must never change a signed reserve-only payment.
+            let needed_1 = if !cfg.reserve_only
+                && params.stage1_hint_7 > 0
                 && params.stage1_hint_7 >= min_hint_1
                 && params.stage1_hint_7 <= max_hint_1
             {
@@ -496,7 +525,8 @@ impl KyroosProtector {
 
         // Option A pre-check: if estimated Stage 2 swap cost exceeds cap before withdrawing collateral,
         // emit persistent ProtectionRefused without touching Blend collateral.
-        if curr_hf.saturating_add(1) < cfg.target_hf_7
+        if !cfg.reserve_only
+            && curr_hf.saturating_add(1) < cfg.target_hf_7
             && params.est_cost_bps > cfg.max_cost_bps
             && remaining_cap > 0
             && col_u > 0
@@ -516,7 +546,8 @@ impl KyroosProtector {
 
         let mut round = 0u32;
         // Permit 1-unit (1e-7) HF rounding tolerance from Blend's floor d_token burn.
-        while !refused
+        while !cfg.reserve_only
+            && !refused
             && curr_hf.saturating_add(1) < cfg.target_hf_7
             && round < max_rounds
             && remaining_cap > 0
@@ -704,6 +735,12 @@ impl KyroosProtector {
             &cfg.collateral_asset,
             &cfg.debt_asset,
         );
+        if cfg.reserve_only {
+            if usdc_token.balance(&smart_account) < cfg.min_usdc_balance {
+                return Err(ProtectorError::MinimumBalance);
+            }
+            partial = hf_after_7.saturating_add(1) < cfg.target_hf_7;
+        }
         if hf_after_7 <= hf_before_7 {
             policy_client.abort_execution(&smart_account, &params.context_rule_id);
             return Err(ProtectorError::HealthNotImproved);
@@ -940,6 +977,8 @@ mod tests {
                     max_cost_bps: 200,
                     max_repay_per_action: 50_000_000_000,
                     daily_cap: 100_000_000_000,
+                    min_usdc_balance: 0,
+                    reserve_only: false,
                     cooldown_ledgers: 12,
                 },
                 runtime: PolicyRuntime {

@@ -40,6 +40,7 @@ pub enum KyroosPolicyError {
     UnauthorizedCaller = 1009,
     ExecutionNotActive = 1010,
     TimelockActive = 1011,
+    MinimumBalance = 1012,
 }
 
 #[contracttype]
@@ -55,6 +56,8 @@ pub struct KyroosAccountParams {
     pub max_cost_bps: i128,
     pub max_repay_per_action: i128,
     pub daily_cap: i128,
+    pub min_usdc_balance: i128,
+    pub reserve_only: bool,
     pub cooldown_ledgers: u32,
 }
 
@@ -157,7 +160,9 @@ fn validate_params(e: &Env, p: &KyroosAccountParams) {
             panic_with_error!(e, KyroosPolicyError::UnauthorizedDestination);
         }
     }
-    if p.trigger_hf_7 < MIN_TRIGGER_HF_7
+    if p.min_usdc_balance < 0
+        || (!p.reserve_only && p.min_usdc_balance != 0)
+        || p.trigger_hf_7 < MIN_TRIGGER_HF_7
         || p.target_hf_7 <= p.trigger_hf_7
         || p.target_hf_7 > MAX_TARGET_HF_7
         || p.max_cost_bps <= 0
@@ -181,6 +186,25 @@ fn validate_params(e: &Env, p: &KyroosAccountParams) {
     if !pool_ok || !adapter_ok {
         panic_with_error!(e, KyroosPolicyError::UnauthorizedDestination);
     }
+}
+
+// Both the smart-account auth walk and the execution session must start
+// from the signed limits. Reserve-only never spends expected swap proceeds.
+fn payment_budget(e: &Env, account: &Address, p: &KyroosAccountParams, r: &PolicyRuntime) -> i128 {
+    let used = if e.ledger().sequence().saturating_sub(r.window_start_ledger) >= DAY_IN_LEDGERS {
+        0
+    } else {
+        r.daily_repaid
+    };
+    let cap = p
+        .max_repay_per_action
+        .min(p.daily_cap.saturating_sub(used))
+        .max(0);
+    if !p.reserve_only {
+        return cap;
+    }
+    let balance = soroban_sdk::token::TokenClient::new(e, &p.debt_asset).balance(account);
+    cap.min(balance.saturating_sub(p.min_usdc_balance).max(0))
 }
 
 fn require_bound_rule(e: &Env, smart_account: &Address, context_rule_id: u32) {
@@ -282,14 +306,7 @@ impl Policy for KyroosPolicy {
         }
 
         if contract == params.protector && fn_name == symbol_short!("protect") {
-            let daily_repaid_eff =
-                if current_ledger.saturating_sub(runtime.window_start_ledger) >= DAY_IN_LEDGERS {
-                    0
-                } else {
-                    runtime.daily_repaid
-                };
-            let remaining_daily = params.daily_cap.saturating_sub(daily_repaid_eff);
-            let remaining_debt_cap = params.max_repay_per_action.min(remaining_daily).max(0);
+            let remaining_debt_cap = payment_budget(e, &smart_account, &params, &runtime);
             let mut budget = ExecutionBudget {
                 ledger: current_ledger,
                 remaining_debt_cap,
@@ -368,6 +385,9 @@ impl Policy for KyroosPolicy {
                 panic_with_error!(e, KyroosPolicyError::UnauthorizedDestination);
             }
             for req in requests.iter() {
+                if params.reserve_only && req.request_type != RequestType::Repay as u32 {
+                    panic_with_error!(e, KyroosPolicyError::UnauthorizedDestination);
+                }
                 if req.amount <= 0 {
                     panic_with_error!(e, KyroosPolicyError::DailyCapExceeded);
                 }
@@ -397,7 +417,7 @@ impl Policy for KyroosPolicy {
         }
 
         if contract == params.swap_adapter {
-            if fn_name != Symbol::new(e, "swap_exact_in") || args.len() < 6 {
+            if params.reserve_only || fn_name != Symbol::new(e, "swap_exact_in") || args.len() < 6 {
                 panic_with_error!(e, KyroosPolicyError::UnauthorizedDestination);
             }
             let user = Address::try_from_val(e, &args.get_unchecked(0)).unwrap_or_else(|_| {
@@ -483,6 +503,9 @@ impl Policy for KyroosPolicy {
                 .unwrap_or_else(|_| panic_with_error!(e, KyroosPolicyError::InvalidConfig));
 
             if from != smart_account || amount <= 0 {
+                panic_with_error!(e, KyroosPolicyError::UnauthorizedDestination);
+            }
+            if params.reserve_only && (contract != params.debt_asset || to != params.blend_pool) {
                 panic_with_error!(e, KyroosPolicyError::UnauthorizedDestination);
             }
             if to != params.blend_pool && to != params.swap_adapter {
@@ -817,14 +840,7 @@ impl KyroosPolicy {
         {
             panic_with_error!(&e, KyroosPolicyError::CooldownActive);
         }
-        let daily_repaid_eff =
-            if current_ledger.saturating_sub(runtime.window_start_ledger) >= DAY_IN_LEDGERS {
-                0
-            } else {
-                runtime.daily_repaid
-            };
-        let remaining_daily = params.daily_cap.saturating_sub(daily_repaid_eff);
-        let remaining_debt_cap = params.max_repay_per_action.min(remaining_daily).max(0);
+        let remaining_debt_cap = payment_budget(&e, &smart_account, &params, &runtime);
         let budget = ExecutionBudget {
             ledger: current_ledger,
             remaining_debt_cap,
@@ -892,6 +908,12 @@ impl KyroosPolicy {
         let active_key = PolicyStorageKey::ActiveExecution(smart_account.clone());
         e.storage().temporary().remove(&active_key);
 
+        if params.reserve_only
+            && soroban_sdk::token::TokenClient::new(&e, &params.debt_asset).balance(&smart_account)
+                < params.min_usdc_balance
+        {
+            panic_with_error!(&e, KyroosPolicyError::MinimumBalance);
+        }
         if repaid_amount <= 0 || repaid_amount > params.max_repay_per_action {
             panic_with_error!(&e, KyroosPolicyError::DailyCapExceeded);
         }
@@ -919,10 +941,18 @@ impl KyroosPolicy {
             POLICY_TTL_THRESHOLD,
             POLICY_EXTEND_AMOUNT,
         );
-        let bound_key = PolicyStorageKey::RuleBound(smart_account.clone(), context_rule_id);
-        e.storage()
-            .persistent()
-            .extend_ttl(&bound_key, POLICY_TTL_THRESHOLD, POLICY_EXTEND_AMOUNT);
+        // Activation installs multiple context rules. Refresh all bindings,
+        // including those not exercised by this particular repayment.
+        let rules_key = PolicyStorageKey::InstalledRules(smart_account.clone());
+        let store = e.storage().persistent();
+        let rules: Vec<u32> = store
+            .get(&rules_key)
+            .unwrap_or_else(|| panic_with_error!(&e, KyroosPolicyError::NotInstalled));
+        store.extend_ttl(&rules_key, POLICY_TTL_THRESHOLD, POLICY_EXTEND_AMOUNT);
+        for id in rules.iter() {
+            let key = PolicyStorageKey::RuleBound(smart_account.clone(), id);
+            store.extend_ttl(&key, POLICY_TTL_THRESHOLD, POLICY_EXTEND_AMOUNT);
+        }
 
         PolicyActionCommitted {
             smart_account,
@@ -1079,6 +1109,8 @@ mod tests {
             max_cost_bps: 200,
             max_repay_per_action: 50_000_000_000,
             daily_cap: 100_000_000_000,
+            min_usdc_balance: 0,
+            reserve_only: false,
             cooldown_ledgers: 12,
         };
         PolicyFixture {
@@ -1670,5 +1702,270 @@ mod tests {
                 KyroosPolicyError::InvalidConfig as u32
             )))
         );
+    }
+
+    #[contract]
+    struct TestReserve;
+    #[contractimpl]
+    impl TestReserve {
+        pub fn balance(_e: Env, _owner: Address) -> i128 {
+            1_000
+        }
+    }
+
+    fn signed_change(f: &PolicyFixture, p: &KyroosAccountParams, signer: &Address, nonce: i64) {
+        let e = &f.e;
+        auth_for(
+            e,
+            signer,
+            &f.policy_addr,
+            "update_params",
+            std::vec![
+                to_scval(e, f.sa.clone()),
+                to_scval(e, 0u32),
+                to_scval(e, p.clone())
+            ],
+            nonce,
+        );
+    }
+
+    #[test]
+    fn d1_10_keeper_cannot_edit_rule() {
+        let f = setup_policy();
+        install_rule(&f, 0, &f.protector, &f.params, 1);
+        let client = KyroosPolicyClient::new(&f.e, &f.policy_addr);
+        let mut p = f.params.clone();
+        p.reserve_only = true;
+        p.min_usdc_balance = 950;
+        let keeper = f.e.register(TestAuthAccount, ());
+        signed_change(&f, &p, &keeper, 2);
+        assert!(client.try_update_params(&f.sa, &0, &p).is_err());
+        assert_eq!(client.get_canonical_params(&f.sa), Some(f.params));
+    }
+
+    #[test]
+    fn d1_11_owner_can_change_minimum_and_mode() {
+        let f = setup_policy();
+        install_rule(&f, 0, &f.protector, &f.params, 1);
+        let client = KyroosPolicyClient::new(&f.e, &f.policy_addr);
+        let mut p = f.params.clone();
+        for (nonce, min, mode) in [(2, 950, true), (3, 850, true), (4, 0, false)] {
+            p.reserve_only = mode;
+            p.min_usdc_balance = min;
+            signed_change(&f, &p, &f.sa, nonce);
+            client.update_params(&f.sa, &0, &p);
+            assert_eq!(client.get_canonical_params(&f.sa), Some(p.clone()));
+        }
+    }
+
+    #[test]
+    fn d1_12_rejects_invalid_settings() {
+        let f = setup_policy();
+        install_rule(&f, 0, &f.protector, &f.params, 1);
+        let client = KyroosPolicyClient::new(&f.e, &f.policy_addr);
+        for (nonce, min, mode) in [(2, -1, true), (3, 1, false)] {
+            let mut p = f.params.clone();
+            p.reserve_only = mode;
+            p.min_usdc_balance = min;
+            signed_change(&f, &p, &f.sa, nonce);
+            assert_eq!(
+                client.try_update_params(&f.sa, &0, &p),
+                Err(Ok(soroban_sdk::Error::from_contract_error(
+                    KyroosPolicyError::InvalidConfig as u32
+                )))
+            );
+            assert_eq!(client.get_canonical_params(&f.sa), Some(f.params.clone()));
+        }
+    }
+
+    fn reserve_fixture() -> PolicyFixture {
+        let mut f = setup_policy();
+        f.usdc = f.e.register(TestReserve, ());
+        f.params.debt_asset = f.usdc.clone();
+        f.params.min_usdc_balance = 950;
+        f.params.reserve_only = true;
+        install_rule(&f, 0, &f.protector, &f.params, 1);
+        install_rule(&f, 1, &f.pool, &f.params, 2);
+        install_rule(&f, 2, &f.adapter, &f.params, 3);
+        install_rule(&f, 3, &f.usdc, &f.params, 4);
+        install_rule(&f, 4, &f.xlm, &f.params, 5);
+        f
+    }
+    fn sign_begin(f: &PolicyFixture) {
+        auth_for(
+            &f.e,
+            &f.protector,
+            &f.policy_addr,
+            "begin_execution",
+            std::vec![to_scval(&f.e, f.sa.clone()), to_scval(&f.e, 0u32)],
+            7,
+        );
+    }
+    #[test]
+    fn d1_13_paused_rule_rejects() {
+        let f = reserve_fixture();
+        let e = &f.e;
+        let client = KyroosPolicyClient::new(e, &f.policy_addr);
+        auth_for(
+            e,
+            &f.sa,
+            &f.policy_addr,
+            "set_paused",
+            std::vec![to_scval(e, f.sa.clone()), to_scval(e, true)],
+            6,
+        );
+        client.set_paused(&f.sa, &true);
+        sign_begin(&f);
+        assert_eq!(
+            client.try_begin_execution(&f.sa, &0),
+            Err(Ok(soroban_sdk::Error::from_contract_error(
+                KyroosPolicyError::Paused as u32
+            )))
+        );
+    }
+
+    #[test]
+    fn d1_15_policy_alone_guards_every_transfer() {
+        let f = reserve_fixture();
+        let e = &f.e;
+        let client = KyroosPolicyClient::new(e, &f.policy_addr);
+        sign_begin(&f);
+        client.begin_execution(&f.sa, &0);
+        auth_for(
+            e,
+            &f.protector,
+            &f.policy_addr,
+            "set_execution_oracle_bounds",
+            std::vec![
+                to_scval(e, f.sa.clone()),
+                to_scval(e, 0u32),
+                to_scval(e, 10i128),
+                to_scval(e, 100i128)
+            ],
+            8,
+        );
+        client.set_execution_oracle_bounds(&f.sa, &0, &10, &100);
+        let check = |id: u32,
+                     target: &Address,
+                     name: &str,
+                     args: Vec<Val>,
+                     nonce: i64,
+                     expected: Option<KyroosPolicyError>| {
+            let rule = dummy_rule(e, id, target);
+            let ctx = Context::Contract(ContractContext {
+                contract: target.clone(),
+                fn_name: Symbol::new(e, name),
+                args,
+            });
+            let signers = Vec::<Signer>::new(e);
+            auth_for(
+                e,
+                &f.sa,
+                &f.policy_addr,
+                "enforce",
+                std::vec![
+                    to_scval(e, ctx.clone()),
+                    to_scval(e, signers.clone()),
+                    to_scval(e, rule.clone()),
+                    to_scval(e, f.sa.clone())
+                ],
+                nonce,
+            );
+            let result = client.try_enforce(&ctx, &signers, &rule, &f.sa);
+            if let Some(err) = expected {
+                assert_eq!(
+                    result,
+                    Err(Ok(soroban_sdk::Error::from_contract_error(err as u32)))
+                );
+            } else {
+                assert_eq!(result, Ok(Ok(())));
+            }
+        };
+        let transfer = |to: &Address, amount: i128| {
+            Vec::from_array(
+                e,
+                [
+                    f.sa.clone().into_val(e),
+                    to.clone().into_val(e),
+                    amount.into_val(e),
+                ],
+            )
+        };
+        let denied = Some(KyroosPolicyError::UnauthorizedDestination);
+        let excess = Some(KyroosPolicyError::DailyCapExceeded);
+        check(
+            2,
+            &f.adapter,
+            "swap_exact_in",
+            Vec::from_array(
+                e,
+                [
+                    f.sa.clone().into_val(e),
+                    f.xlm.clone().into_val(e),
+                    f.usdc.clone().into_val(e),
+                    10i128.into_val(e),
+                    1i128.into_val(e),
+                    9_999_999_999u64.into_val(e),
+                ],
+            ),
+            9,
+            denied,
+        );
+        check(3, &f.usdc, "transfer", transfer(&f.adapter, 1), 10, denied);
+        check(
+            3,
+            &f.usdc,
+            "transfer",
+            transfer(&Address::generate(e), 1),
+            11,
+            denied,
+        );
+        check(4, &f.xlm, "transfer", transfer(&f.pool, 1), 12, denied);
+        check(3, &f.usdc, "transfer", transfer(&f.pool, 51), 13, excess);
+        let submit = |asset: &Address, kind: RequestType, amount: i128| {
+            let reqs = Vec::from_array(
+                e,
+                [Request {
+                    address: asset.clone(),
+                    request_type: kind as u32,
+                    amount,
+                }],
+            );
+            Vec::from_array(
+                e,
+                [
+                    f.sa.clone().into_val(e),
+                    f.sa.clone().into_val(e),
+                    f.sa.clone().into_val(e),
+                    reqs.into_val(e),
+                ],
+            )
+        };
+        check(
+            1,
+            &f.pool,
+            "submit",
+            submit(&f.xlm, RequestType::WithdrawCollateral, 1),
+            14,
+            denied,
+        );
+        check(
+            1,
+            &f.pool,
+            "submit",
+            submit(&f.usdc, RequestType::Repay, 51),
+            15,
+            excess,
+        );
+        check(
+            1,
+            &f.pool,
+            "submit",
+            submit(&f.usdc, RequestType::Repay, 50),
+            16,
+            None,
+        );
+        check(3, &f.usdc, "transfer", transfer(&f.pool, 50), 17, None);
+        check(3, &f.usdc, "transfer", transfer(&f.pool, 1), 18, excess);
     }
 }

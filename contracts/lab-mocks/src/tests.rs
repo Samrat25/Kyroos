@@ -53,6 +53,15 @@ struct TestFixture<'a> {
 }
 
 fn setup_fixture<'a>() -> TestFixture<'a> {
+    setup_with_limits(false, 0, 50_000_000_000, 100_000_000_000)
+}
+
+fn setup_with_limits<'a>(
+    reserve_only: bool,
+    min_usdc_balance: i128,
+    max_repay_per_action: i128,
+    daily_cap: i128,
+) -> TestFixture<'a> {
     let e = Env::default();
     e.cost_estimate().budget().reset_unlimited();
     e.ledger().with_mut(|l| {
@@ -229,8 +238,10 @@ fn setup_fixture<'a>() -> TestFixture<'a> {
         trigger_hf_7: 11_500_000,
         target_hf_7: 13_000_000,
         max_cost_bps: 200,
-        max_repay_per_action: 50_000_000_000, // $5,000
-        daily_cap: 100_000_000_000,           // $10,000
+        max_repay_per_action,
+        daily_cap,
+        min_usdc_balance,
+        reserve_only,
         cooldown_ledgers: 12,
     };
     let r_prot = KyroosProtectorClient::new(&e, &protector).activate_policy(
@@ -246,6 +257,8 @@ fn setup_fixture<'a>() -> TestFixture<'a> {
             max_cost_bps: k_params.max_cost_bps,
             max_repay_per_action: k_params.max_repay_per_action,
             daily_cap: k_params.daily_cap,
+            min_usdc_balance: k_params.min_usdc_balance,
+            reserve_only: k_params.reserve_only,
             cooldown_ledgers: k_params.cooldown_ledgers,
         },
     );
@@ -352,62 +365,8 @@ fn real_auth_stage1_reserve_first_zero_signer_policy_succeeds() {
         swap_deadline: e.ledger().timestamp() + 300,
     };
 
-    // Build expected auth tree for Stage 1 Reserve-First Repay:
-    // 1. protector.protect(smart_account, protect_params) -> rule_protector
-    // 2. pool.submit(sa, sa, sa, [Repay(usdc, 23_564_307_693)]) -> rule_pool
-    // 3. usdc.transfer(sa, pool, 23_564_307_693) -> rule_usdc
-    let repay_amt: i128 = 23_564_307_693;
-    let mut repay_reqs = Vec::new(e);
-    repay_reqs.push_back(Request {
-        address: f.usdc.clone(),
-        amount: repay_amt,
-        request_type: RequestType::Repay as u32,
-    });
+    authorize_payment(&f, &protect_params, 23_564_307_693, 42);
 
-    let inv_usdc = fn_inv(
-        &f.usdc,
-        "transfer",
-        std::vec![
-            to_scval(e, &f.smart_account),
-            to_scval(e, &f.pool),
-            to_scval(e, repay_amt)
-        ],
-        std::vec![],
-    );
-    let inv_pool = fn_inv(
-        &f.pool,
-        "submit",
-        std::vec![
-            to_scval(e, &f.smart_account),
-            to_scval(e, &f.smart_account),
-            to_scval(e, &f.smart_account),
-            to_scval(e, repay_reqs),
-        ],
-        std::vec![inv_usdc],
-    );
-    let inv_protect = fn_inv(
-        &f.protector,
-        "protect",
-        std::vec![to_scval(e, &f.smart_account), to_scval(e, &protect_params)],
-        std::vec![inv_pool],
-    );
-
-    let payload = AuthPayload {
-        signers: Map::new(e), // ZERO signers: permissionless keeper trigger enforced solely by KyroosPolicy!
-        context_rule_ids: Vec::from_array(e, [f.rule_protector, f.rule_pool, f.rule_usdc]),
-    };
-
-    let auth_entry = SorobanAuthorizationEntry {
-        credentials: SorobanCredentials::Address(SorobanAddressCredentials {
-            address: (&f.smart_account).into(),
-            nonce: 42,
-            signature_expiration_ledger: 2000,
-            signature: to_scval(e, payload),
-        }),
-        root_invocation: inv_protect,
-    };
-
-    e.set_auths(&[auth_entry]);
     // Advance ledger timestamp by 15s between auth signing/simulation and execution:
     // proves Stage 2 SorobanAuthorizedInvocation does not drift on ledger close.
     e.ledger().with_mut(|l| {
@@ -738,6 +697,8 @@ fn activate_policy_installs_all_5_rules_atomically() {
         max_cost_bps: 200,
         max_repay_per_action: 50_000_000_000,
         daily_cap: 100_000_000_000,
+        min_usdc_balance: 0,
+        reserve_only: false,
         cooldown_ledgers: 12,
     };
     let rule_id = client.activate_policy(&fresh_sa, &params);
@@ -1127,6 +1088,8 @@ fn real_auth_stage2_mode_b_swap_and_repay_zero_signer_policy_succeeds() {
         max_cost_bps: 200,
         max_repay_per_action: 50_000_000_000,
         daily_cap: 100_000_000_000,
+        min_usdc_balance: 0,
+        reserve_only: false,
         cooldown_ledgers: 12,
     };
     let r2_prot =
@@ -1613,6 +1576,8 @@ fn protect_stage1_and_stage2_against_kyroos_demo_pool_succeeds() {
             max_cost_bps: 200,
             max_repay_per_action: 50_000_000_000,
             daily_cap: 100_000_000_000,
+            min_usdc_balance: 0,
+            reserve_only: false,
             cooldown_ledgers: 12,
         },
     );
@@ -1735,3 +1700,70 @@ fn real_auth_zero_signer_distant_expiration_ledger_accepted_by_sa_while_swap_dea
         Err(Ok(ProtectorError::SwapDeadlineTooFar))
     );
 }
+
+// Authorize precisely one repayment, or only the root invocation on a refusal.
+fn authorize_payment(f: &TestFixture, protect_params: &ProtectParams, repay_amt: i128, nonce: i64) {
+    let e = &f.e;
+    let mut repay_reqs = Vec::new(e);
+    repay_reqs.push_back(Request {
+        address: f.usdc.clone(),
+        amount: repay_amt,
+        request_type: RequestType::Repay as u32,
+    });
+
+    let inv_usdc = fn_inv(
+        &f.usdc,
+        "transfer",
+        std::vec![
+            to_scval(e, &f.smart_account),
+            to_scval(e, &f.pool),
+            to_scval(e, repay_amt)
+        ],
+        std::vec![],
+    );
+    let inv_pool = fn_inv(
+        &f.pool,
+        "submit",
+        std::vec![
+            to_scval(e, &f.smart_account),
+            to_scval(e, &f.smart_account),
+            to_scval(e, &f.smart_account),
+            to_scval(e, repay_reqs),
+        ],
+        std::vec![inv_usdc],
+    );
+    let inv_protect = fn_inv(
+        &f.protector,
+        "protect",
+        std::vec![to_scval(e, &f.smart_account), to_scval(e, protect_params)],
+        if repay_amt > 0 {
+            std::vec![inv_pool]
+        } else {
+            std::vec![]
+        },
+    );
+
+    let payload = AuthPayload {
+        signers: Map::new(e), // ZERO signers: permissionless keeper trigger enforced solely by KyroosPolicy!
+        context_rule_ids: if repay_amt > 0 {
+            Vec::from_array(e, [f.rule_protector, f.rule_pool, f.rule_usdc])
+        } else {
+            Vec::from_array(e, [f.rule_protector])
+        },
+    };
+
+    let auth_entry = SorobanAuthorizationEntry {
+        credentials: SorobanCredentials::Address(SorobanAddressCredentials {
+            address: (&f.smart_account).into(),
+            nonce,
+            signature_expiration_ledger: e.ledger().sequence() + 500,
+            signature: to_scval(e, payload),
+        }),
+        root_invocation: inv_protect,
+    };
+
+    e.set_auths(&[auth_entry]);
+}
+
+#[path = "d1.rs"]
+mod d1;

@@ -97,7 +97,22 @@ export function getTestnetConfig(): TestnetConfig {
   };
 }
 
-export interface KyroosAccountParamsInput {
+export interface ReserveSettings {
+  minUsdcBalance: bigint;
+  reserveOnly: boolean;
+}
+
+// The deployed pre-D1 pair has neither field. Never reinterpret a partial pair.
+export function validateReserveSettings(minimum: unknown, mode: unknown): ReserveSettings | null {
+  if (minimum === undefined && mode === undefined) return null;
+  if (typeof minimum !== "bigint" || minimum < 0n || minimum >= (1n << 127n) ||
+      typeof mode !== "boolean" || (!mode && minimum !== 0n)) {
+    throw new Error("Invalid signed minimum or reserve-only setting");
+  }
+  return { minUsdcBalance: minimum, reserveOnly: mode };
+}
+
+export interface KyroosAccountParamsInput extends Partial<ReserveSettings> {
   protector: string;
   blendPool: string;
   swapAdapter: string;
@@ -176,7 +191,12 @@ export function encodeContextRuleTypeCallContract(contractAddress: string): xdr.
  * Encodes `KyroosAccountParams` as a Soroban ScMap with alphabetically sorted keys.
  */
 export function encodeKyroosAccountParams(p: KyroosAccountParamsInput): xdr.ScVal {
+  const settings = validateReserveSettings(p.minUsdcBalance, p.reserveOnly);
   return sortedScvMap([
+    ...(settings ? [
+      { key: xdr.ScVal.scvSymbol("min_usdc_balance"), val: nativeToScVal(settings.minUsdcBalance, { type: "i128" }) },
+      { key: xdr.ScVal.scvSymbol("reserve_only"), val: xdr.ScVal.scvBool(settings.reserveOnly) },
+    ] : []),
     { key: xdr.ScVal.scvSymbol("blend_pool"), val: Address.fromString(p.blendPool).toScVal() },
     { key: xdr.ScVal.scvSymbol("collateral_asset"), val: Address.fromString(p.collateralAsset).toScVal() },
     { key: xdr.ScVal.scvSymbol("cooldown_ledgers"), val: xdr.ScVal.scvU32(p.cooldownLedgers) },
@@ -264,7 +284,12 @@ export interface LiveBlendReserve {
   dSupply: bigint;
 }
 
-export interface LivePolicyView {
+export function decodeReserveSettings(p: Record<string, unknown>): ReserveSettings | null {
+  return validateReserveSettings(p.min_usdc_balance, p.reserve_only);
+}
+
+export interface LivePolicyView extends ReserveSettings {
+  windowStartLedger: number;
   ruleId: number;
   protector: string;
   blendPool: string;
@@ -812,7 +837,10 @@ export async function createTestnetRoundReader(
         if (psRaw?.params && psRaw?.runtime) {
           const p = psRaw.params;
           const r = psRaw.runtime;
+          const settings = decodeReserveSettings(p);
           policyState = {
+            ...(settings ?? { minUsdcBalance: 0n, reserveOnly: false }),
+            windowStartLedger: Number(r.window_start_ledger),
             ruleId: protectorRuleId,
             protector: String(p.protector),
             blendPool: String(p.blend_pool),
