@@ -10,7 +10,31 @@ Kyroos monitors a borrower’s Blend V2 position on Stellar Testnet. The borrowe
 
 [Borrower and integration guide](docs/D1.md) · [17 acceptance results](docs/D1_TEST_LOG.txt) · [Independent verification prompt](docs/D1_ANTIGRAVITY.md)
 
-The local source adds a signed USDC minimum and a reserve-only rule. The Testnet addresses, earlier Stage 1 receipt and deployment manifest still describe the pre-D1 contracts. The new rule has not been deployed or exercised on a live loan.
+## D2 · Stellar Testnet release, 23 December 2026
+
+The new pair is deployed. The seven borrower events are pending. The previous dashboard and its default keeper still target the earlier pair. The dedicated D2 runner uses the new [registry entries](packages/math-vectors/networks.json) and its own fee key. No previous receipt counts toward D2.
+
+- Policy `CAUUH2JSDWWYBEFMGRGYINKUJKGKK4P4RHAXCCYSPX2WQ7E5K4YYEXDO`
+- Protector `CCU22PH2N5E7WTCNP2PEFLUDJQDF3YRXAWMFTFXKRLHC6MN6GMBSITRA`
+- Existing price guard `CDJ5RBBR4UDRBCD3ZNP56S3W2JMBTEPBFFMIT473OYRU4M4DMCGA5NL3`
+- Existing swap adapter `CCX252QHM5OJKGXQXMQAQRSJZN4C2HEOLJJ3CVAANYDRT4CNUY4QKR27`
+- Shared Blend TestnetV2 pool `CCEBVDYM32YNYCVNRXQKDFFPISJJCV557CDZEIRBEE4NCV4KHPQ44HGF`
+
+| Confirmed Testnet operation | Ledger | Transaction |
+| --- | --- | --- |
+| Upload policy code | 6396481 | [`910facf21663250430f696bebd33a209b9563d11c952e793a966d98a89dca803`](https://stellar.expert/explorer/testnet/tx/910facf21663250430f696bebd33a209b9563d11c952e793a966d98a89dca803) |
+| Deploy policy with separate admin | 6396482 | [`37428f47bc93e110e176f13c1f36d328c7a4bc90842ba12bd398404180f7cd67`](https://stellar.expert/explorer/testnet/tx/37428f47bc93e110e176f13c1f36d328c7a4bc90842ba12bd398404180f7cd67) |
+| Upload protector code | 6396483 | [`d2e308f1ac6f0d1a852fc9470769ec7a82a8e3d54384518bba8b2d7249d8cca1`](https://stellar.expert/explorer/testnet/tx/d2e308f1ac6f0d1a852fc9470769ec7a82a8e3d54384518bba8b2d7249d8cca1) |
+| Deploy protector with existing guard | 6396484 | [`4a6813c964d60c1d49a030a62a7c05870bcde20c2449d37e2469d7be6220627f`](https://stellar.expert/explorer/testnet/tx/4a6813c964d60c1d49a030a62a7c05870bcde20c2449d37e2469d7be6220627f) |
+| Fund the fee-only keeper with 10 Testnet XLM | 6396485 | [`cfb205c3b8f204455143e88bdfef93998c8d610f52467569dbdde86cfe1437d0`](https://stellar.expert/explorer/testnet/tx/cfb205c3b8f204455143e88bdfef93998c8d610f52467569dbdde86cfe1437d0) |
+
+[Raw evidence and feed checks](docs/d2/README.md) · [Transaction index](docs/d2/transactions.csv) · [Keys by public role and code hashes](docs/d2/release.json)
+
+### Trust, threats and failure behavior
+
+The smart account owner authorizes changes and pause. A stolen owner key can compromise the account. The fee payer has no owner signature. The policy and protector independently enforce repayment limits. The admin controls allowlist changes subject to the contract timelock. The keeper, admin and deployer have separate keys for this release. A keeper outage can leave loans unprotected. A public transaction may still fail or incur fees.
+
+Kyroos uses only the deployed Reflector and RedStone guard. Missing, old or divergent data stops protection, which can leave a borrower exposed. Blend applies its own test oracle internally. No Kyroos transaction writes that oracle or uses it to trigger a payment. This release is unaudited. No automatic protection is guaranteed.
 
 ## Safety and evidence
 

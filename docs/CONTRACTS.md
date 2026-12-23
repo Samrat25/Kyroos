@@ -1,6 +1,6 @@
 # CONTRACTS.md — Soroban Contract Specifications & Math
 
-## Local D1 revision
+## D1 rule and [D2 Testnet release](d2/README.md)
 
 See [the rule guide](D1.md) for the new account parameters and errors 1012, 1212 and 1213. Both contracts enforce the new minimum in reserve-only mode. The legacy sale path remains available when this mode is disabled.
 

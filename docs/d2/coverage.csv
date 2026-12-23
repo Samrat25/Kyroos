@@ -1,0 +1,21 @@
+Deliverable,Check,Requirement,Coverage,Points out of 1,Finding and next step,Source or local evidence,SOW pages,Test or release
+D1,1,Signed settings,Present,1,Both signed fields are validated together. Negative and inconsistent settings are rejected.,contracts/kyroos-policy/src/lib.rs,"5-6, 10-11","11, 12"
+D1,2,Per-action and daily caps,Present,1,"The minimum, action limit and remaining daily room all constrain repayment.",contracts/kyroos-policy/src/lib.rs + contracts/kyroos-protector/src/lib.rs,"5-6, 10-11","08, 09"
+D1,3,Repayment size,Present,1,The protector limits repayment to the surplus and reports partial progress.,contracts/kyroos-protector/src/lib.rs,"5-6, 10-11","01, 02, 05"
+D1,4,At or below minimum,Present,1,The protector refuses an empty surplus with MinimumBalance.,contracts/kyroos-protector/src/lib.rs,"5-6, 10-11","03, 04"
+D1,5,Independent enforcement,Present,1,The policy checks destinations and transfer budgets. The protector skips sales.,contracts/kyroos-policy/src/lib.rs + contracts/kyroos-protector/src/lib.rs,"5-6, 10-11","06, 07, 15"
+D1,6,Owner control,Present,1,The owner can edit and pause the rule. The keeper cannot change the terms.,contracts/kyroos-policy/src/lib.rs,"5-6, 10-11","10, 11, 13"
+D1,7,Cooldown and prices,Present,1,Stale or divergent prices and early retries halt the action.,contracts/kyroos-protector/src/lib.rs,"5-6, 10-11","14, 16"
+D1,8,Rule storage lifetime,Present,1,"Repayment refreshes rule bindings, policy state and protector records.",contracts/kyroos-policy/src/lib.rs + contracts/kyroos-protector/src/lib.rs,"5-6, 10-11",17
+D1,9,SDK and keeper,Present,1,SDK encoding and decoding support both fields. Keeper checks scheduled and manual actions.,packages/sdk/src/testnet.ts + apps/keeper/src/stateMachine.ts,"5-6, 10-11",SDK and keeper suites
+D1,10,Acceptance package,Partial,0.5,"Local source, comparison, guide and test log are included. The public pinned commit is withheld at the owner's request.",docs/D1.md + docs/D1_TEST_LOG.txt,"5-6, 10-11",Pending public commit
+D2,1,New contract pair,Present,1,Both contracts deployed with their pinned dependencies. Old pair unchanged.,release.json and four deployment receipts,"6-7, 11",D2 release a892a62
+D2,2,Separate roles,Present,1,"Distinct deployment, administration and fee-paying identities confirmed.",deploy-kyroos_policy.json and fund-keeper.json,"6-7, 11",D2 release a892a62
+D2,3,Borrower setup,Present,1,Prior borrower setup is reusable. New D2 account creation remains blocked by the guard.,"Prior setup only, docs/TESTNET_PROOF.md","6-7, 11",D2 release a892a62
+D2,4,Sign the new rule,Missing,0,Await an owner-signed D2 rule on a new account.,Pending,"6-7, 11",D2 release a892a62
+D2,5,First repayment,Partial,0.5,Prior repayment supports the mechanism. No D2 minimum has been proven on the pool.,"Prior repayment only, docs/TESTNET_PROOF.md","6-7, 11",D2 release a892a62
+D2,6,Reject at the floor,Missing,0,Record an on-chain rejection at the signed minimum after cooldown.,Pending,"6-7, 11",D2 release a892a62
+D2,7,Lower and repay,Missing,0,Show the owner lowering the minimum and a second repayment stopping there.,Pending,"6-7, 11",D2 release a892a62
+D2,8,Pause and reject,Missing,0,Record pause and a rejected payment with the pause diagnostic.,Pending,"6-7, 11",D2 release a892a62
+D2,9,Market-only evidence,Partial,0.5,USDC halt recorded. No D2 payment under fresh prices yet.,feeds-6396564.json,"6-7, 11",D2 release a892a62
+D2,10,Evidence archive,Partial,0.5,Release and funding receipts saved. Borrower envelopes and diagnostics pending.,transactions.csv,"6-7, 11",D2 release a892a62

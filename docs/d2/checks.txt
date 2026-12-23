@@ -1,0 +1,26 @@
+Local checks on 23 December 2026
+
+test tests::d1_12_rejects_invalid_settings ... ok
+test tests::d1_11_owner_can_change_minimum_and_mode ... ok
+test tests::d1_10_keeper_cannot_edit_rule ... ok
+test tests::d1_13_paused_rule_rejects ... ok
+test tests::d1_15_policy_alone_guards_every_transfer ... ok
+test tests::d1::d1_03_equal_rejected ... ok
+test tests::d1::d1_04_below_rejected ... ok
+test tests::d1::d1_05_shortfall_is_partial ... ok
+test tests::d1::d1_06_no_collateral_withdrawal ... ok
+test tests::d1::d1_08_action_cap ... ok
+test tests::d1::d1_07_no_swap_even_when_target_unmet ... ok
+test tests::d1::d1_01_only_uses_surplus ... ok
+test tests::d1::d1_02_stops_exactly_at_minimum ... ok
+test tests::d1::d1_14_stale_or_divergent_prices_halt ... ok
+test tests::d1::d1_16_cooldown_after_partial_payment ... ok
+test tests::d1::d1_17_refreshes_all_rule_bindings ... ok
+test tests::d1::status_query_reads_actual_rule_without_authorization_or_spending ... ok
+test tests::d1::d1_09_daily_remaining_and_reset ... ok
+test tests::d1::status_shared_post_action_cases ... ok
+
+Full Rust workspace passed 80 tests including these 19.
+TypeScript and JavaScript passed 67 tests (SDK 26, keeper 15, web 17, lab wrapper 1, scripts 8).
+The offline receipt verification passed on all five real Testnet transactions.
+The eight lab scenarios are simulations and excluded from live evidence.
