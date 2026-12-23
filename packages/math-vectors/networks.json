@@ -4,6 +4,20 @@
     "sorobanRpc": "https://soroban-testnet.stellar.org",
     "horizon": "https://horizon-testnet.stellar.org",
     "friendbot": "https://friendbot.stellar.org",
+    "d2": {
+      "policy": "CAUUH2JSDWWYBEFMGRGYINKUJKGKK4P4RHAXCCYSPX2WQ7E5K4YYEXDO",
+      "protector": "CCU22PH2N5E7WTCNP2PEFLUDJQDF3YRXAWMFTFXKRLHC6MN6GMBSITRA",
+      "keeper": "GAVMUR2SMSLH2DEAAOEH4ZTD234EMFBM44NO4FYRB5LETCPJ6OX4UZK7",
+      "admin": "GDVFV7JMY5DVQGQUTNN4USEFN7YE5UYFIFH432CLJLC3COPXLW2A7RXD",
+      "deployer": "GDEUWH5KSWBPO5SEEBUX4XUJUAQ5EA76LJZFWRL7T4RGO6FSCJ6MUBSW",
+      "transactions": {
+        "upload-kyroos_policy": "910facf21663250430f696bebd33a209b9563d11c952e793a966d98a89dca803",
+        "deploy-kyroos_policy": "37428f47bc93e110e176f13c1f36d328c7a4bc90842ba12bd398404180f7cd67",
+        "upload-kyroos_protector": "d2e308f1ac6f0d1a852fc9470769ec7a82a8e3d54384518bba8b2d7249d8cca1",
+        "deploy-kyroos_protector": "4a6813c964d60c1d49a030a62a7c05870bcde20c2449d37e2469d7be6220627f",
+        "fund-keeper": "cfb205c3b8f204455143e88bdfef93998c8d610f52467569dbdde86cfe1437d0"
+      }
+    },
     "ozSmartAccountV080": {
       "wasmHash": "c514d35ea67eaea9bfc1fb3327854c0c06111bc1ddebd4fe217c504c1004b9e1",
       "webauthnVerifier": "CC7EKIHQP3TN4CARQDND6CEOY2UXLWWC2X5GHTD5NLAT7BG5GPZIOM3F",

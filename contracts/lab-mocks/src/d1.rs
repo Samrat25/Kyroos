@@ -194,3 +194,111 @@ fn d1_17_refreshes_all_rule_bindings() {
         )
     });
 }
+
+#[test]
+fn status_query_reads_actual_rule_without_authorization_or_spending() {
+    use kyroos_protector::StopReason;
+    let f = fixture(BALANCE - PAYMENT);
+    f.e.set_auths(&[]);
+    let c = KyroosProtectorClient::new(&f.e, &f.protector);
+    let before = c.rule_status(&f.smart_account);
+    assert_eq!(before.spendable_7, PAYMENT);
+    assert_eq!(before.reason, StopReason::Ready);
+    assert_eq!(balance(&f), BALANCE);
+    pay(&f, PAYMENT, 53);
+    f.e.set_auths(&[]);
+    assert_eq!(c.rule_status(&f.smart_account).reason, StopReason::Cooldown);
+    f.e.ledger().with_mut(|l| l.sequence_number += 12);
+    assert_eq!(c.rule_status(&f.smart_account).reason, StopReason::Minimum);
+    f.e.ledger().with_mut(|l| l.timestamp += 601);
+    assert_eq!(
+        c.rule_status(&f.smart_account).reason,
+        StopReason::PriceUnavailable
+    );
+}
+
+#[test]
+fn status_shared_post_action_cases() {
+    use kyroos_policy::PolicyRuntime;
+    let cases = include_str!("../../../packages/math-vectors/rule-status.csv");
+    let mut counts = [0; 4];
+    for line in cases.lines().skip(1) {
+        let fields: std::vec::Vec<_> = line.split(',').collect();
+        let number = |i: usize| fields[i].parse::<i128>().unwrap() * 10_000_000;
+        let amount = number(1);
+        let mut col = 1_600_000_000_000i128;
+        let mut debt = 140_000_000_000i128;
+        let mut wallet = BALANCE;
+        let action = match fields[0] {
+            "supply" => {
+                col += amount * 100 / 102;
+                0
+            }
+            "borrow" => {
+                debt += amount * 100 / 105;
+                wallet += amount;
+                1
+            }
+            "repay" => {
+                debt -= amount * 100 / 105;
+                wallet -= amount;
+                2
+            }
+            "withdraw" => {
+                col -= amount * 100 / 102;
+                3
+            }
+            _ => panic!("unknown action"),
+        };
+        counts[action] += 1;
+        let f = setup_with_limits(true, number(2), number(3), number(4));
+        let e = &f.e;
+        let mut c = Map::new(e);
+        c.set(0u32, col);
+        let mut d = Map::new(e);
+        d.set(1u32, debt);
+        crate::MockBlendPoolClient::new(e, &f.pool).seed_positions(
+            &f.smart_account,
+            &Positions {
+                collateral: c,
+                liabilities: d,
+                supply: Map::new(e),
+            },
+        );
+        if wallet > BALANCE {
+            StellarAssetClient::new(e, &f.usdc).mint(&f.smart_account, &(wallet - BALANCE));
+        } else if wallet < BALANCE {
+            TokenClient::new(e, &f.usdc).transfer(&f.smart_account, &f.pool, &(BALANCE - wallet));
+        }
+        e.as_contract(&f.policy, || {
+            let key = PolicyStorageKey::Runtime(f.smart_account.clone());
+            let mut r: PolicyRuntime = e.storage().persistent().get(&key).unwrap();
+            r.daily_repaid = number(5);
+            r.paused = fields[6] == "1";
+            if fields[7] == "1" {
+                r.last_action_ledger = e.ledger().sequence();
+            }
+            e.storage().persistent().set(&key, &r);
+        });
+        match fields[8] {
+            "stale" => e.ledger().with_mut(|l| l.timestamp += 601),
+            "divergent" => set_dual_prices(
+                e,
+                &f.reflector,
+                &f.redstone_raw,
+                &f.xlm,
+                &f.usdc,
+                13_800_000_000_000,
+                106_000_000,
+            ),
+            "valid" => (),
+            _ => panic!("unknown price state"),
+        }
+        e.set_auths(&[]);
+        let actual = KyroosProtectorClient::new(e, &f.protector).rule_status(&f.smart_account);
+        assert_eq!(actual.spendable_7, number(9), "{line}");
+        assert_eq!(std::format!("{:?}", actual.reason), fields[10], "{line}");
+        assert_eq!(balance(&f), wallet);
+    }
+    assert_eq!(counts, [3, 3, 3, 3]);
+}

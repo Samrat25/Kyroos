@@ -141,6 +141,7 @@ pub struct ProtectionRefused {
 
 #[contractclient(name = "KyroosPolicyClient")]
 pub trait KyroosPolicyInterface {
+    fn get_policy_state(e: &Env, smart_account: Address, context_rule_id: u32) -> PolicyState;
     fn begin_execution(e: &Env, smart_account: Address, context_rule_id: u32) -> PolicyState;
     fn set_execution_oracle_bounds(
         e: &Env,
@@ -257,6 +258,26 @@ fn evaluate_pool_hf(
     )
 }
 
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum StopReason {
+    Paused,
+    Cooldown,
+    PriceUnavailable,
+    Divergent,
+    Healthy,
+    Minimum,
+    DailyCap,
+    Ready,
+}
+
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct RuleStatus {
+    pub spendable_7: i128,
+    pub reason: StopReason,
+}
+
 #[contract]
 pub struct KyroosProtector;
 
@@ -344,6 +365,88 @@ impl KyroosProtector {
             .persistent()
             .extend_ttl(&rule_key, ACTION_TTL_THRESHOLD, ACTION_EXTEND_AMOUNT);
         Ok(protector_rule_id)
+    }
+
+    /// Spending room before sizing to the target. A stop reason prevents execution.
+    /// Priority matches protect: pause, cooldown, guard, health, minimum, daily cap.
+    pub fn rule_status(e: Env, smart_account: Address) -> Result<RuleStatus, ProtectorError> {
+        let id = Self::get_protector_rule(e.clone(), smart_account.clone())
+            .ok_or(ProtectorError::RuleNotBound)?;
+        let policy: Address = e
+            .storage()
+            .instance()
+            .get(&ProtectorKey::PolicyContract)
+            .ok_or(ProtectorError::NotInitialized)?;
+        let state = KyroosPolicyClient::new(&e, &policy).get_policy_state(&smart_account, &id);
+        let p = state.params;
+        let r = state.runtime;
+        let now = e.ledger().sequence();
+        let balance = TokenClient::new(&e, &p.debt_asset).balance(&smart_account);
+        let available = balance.saturating_sub(p.min_usdc_balance).max(0);
+        let used = if now.saturating_sub(r.window_start_ledger) >= DAY_IN_LEDGERS {
+            0
+        } else {
+            r.daily_repaid
+        };
+        let remaining = p.daily_cap.saturating_sub(used).max(0);
+        let room = available.min(p.max_repay_per_action).min(remaining);
+        let status = |reason| {
+            Ok(RuleStatus {
+                spendable_7: room,
+                reason,
+            })
+        };
+        if !r.enabled || r.paused {
+            return status(StopReason::Paused);
+        }
+        if r.last_action_ledger > 0 && now < r.last_action_ledger.saturating_add(p.cooldown_ledgers)
+        {
+            return status(StopReason::Cooldown);
+        }
+        let guard = Self::get_oracle_guard(e.clone())?;
+        let oracle = DualOracleGuardClient::new(&e, &guard);
+        let pool = BlendPoolClient::new(&e, &p.blend_pool);
+        let positions = pool.get_positions(&smart_account);
+        let mut divergent = false;
+        // Never substitute a zero or pegged asset when validation fails.
+        for asset in pool.get_reserve_list().iter() {
+            let index = pool.get_reserve(&asset).config.index;
+            if asset != p.collateral_asset
+                && asset != p.debt_asset
+                && positions.collateral.get(index).unwrap_or(0) == 0
+                && positions.liabilities.get(index).unwrap_or(0) == 0
+            {
+                continue;
+            }
+            match oracle.try_validate_price(&Asset::Stellar(asset)) {
+                Ok(Ok(_)) => (),
+                Err(Ok(error)) if error == soroban_sdk::Error::from_contract_error(1105) => {
+                    divergent = true
+                }
+                _ => return status(StopReason::PriceUnavailable),
+            }
+        }
+        if divergent {
+            return status(StopReason::Divergent);
+        }
+        let (health, ..) = evaluate_pool_hf(
+            &e,
+            &pool,
+            &oracle,
+            &smart_account,
+            &p.collateral_asset,
+            &p.debt_asset,
+        );
+        if health > p.trigger_hf_7 {
+            return status(StopReason::Healthy);
+        }
+        if p.reserve_only && available == 0 {
+            return status(StopReason::Minimum);
+        }
+        if remaining == 0 {
+            return status(StopReason::DailyCap);
+        }
+        status(StopReason::Ready)
     }
 
     pub fn protect(

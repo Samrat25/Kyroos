@@ -3,7 +3,7 @@ use soroban_sdk::{Address, BytesN, Env};
 include!(concat!(env!("OUT_DIR"), "/pins.rs"));
 
 // Stellar contract IDs are determined by the network, publisher and salt.
-// This release reserves five distinct slots, including the policy/protector cycle.
+// Slots 71–73 retain their original deployments. 74 and 75 remain the legacy pair.
 fn release(e: &Env, slot: u8) -> Address {
     e.deployer()
         .with_address(publisher(e), BytesN::from_array(e, &[slot; 32]))
@@ -19,8 +19,8 @@ pub fn swap(e: &Env) -> Address {
     release(e, 73)
 }
 pub fn policy(e: &Env) -> Address {
-    release(e, 74)
+    release(e, 76)
 }
 pub fn protector(e: &Env) -> Address {
-    release(e, 75)
+    release(e, 77)
 }

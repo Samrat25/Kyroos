@@ -5,7 +5,7 @@ const root = new URL("../", import.meta.url);
 const cfg = JSON.parse(readFileSync(new URL("packages/math-vectors/networks.json", root))).testnet;
 const bannedIds = [cfg.blendV2.mockOracle,cfg.tokens.kusdc,...Object.entries(cfg.kyroos)
   .filter(([k,v])=>/^simulation/.test(k) && typeof v==="string").map(([,v])=>v)];
-const market = [cfg.blendV2.pool,cfg.tokens.xlmSac,cfg.tokens.blendUsdc,cfg.oracles.redstoneMultiFeedAdapter,
+const market = [cfg.d2.policy,cfg.d2.protector,cfg.blendV2.pool,cfg.tokens.xlmSac,cfg.tokens.blendUsdc,cfg.oracles.redstoneMultiFeedAdapter,
   cfg.oracles.reflectorExternalCexDex,...["kyroosPolicy","kyroosProtector","dualOracleGuard","swapAdapter","redstoneSep40Adapter"].map(k=>cfg.kyroos[k])];
 if (new Set(market).size!==market.length || market.some(id=>!/^C[A-Z2-7]{55}$/.test(id)||bannedIds.includes(id)))
   throw new Error("Missing, duplicate or controlled market address");
@@ -33,5 +33,6 @@ for (const dir of ["apps/keeper/src","packages/sdk/src","apps/web/src"]) {
   }
 }
 inspect("scripts/deploy-testnet.mjs");
+for (const file of ["d2-common","d2-proof","d2-release","d2-verify"]) inspect("scripts/"+file+".mjs");
 if (problems.length) throw new Error("Controlled-price reference at "+problems.join(", "));
 console.log("Market boundary check passed");

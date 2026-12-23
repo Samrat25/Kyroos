@@ -223,3 +223,42 @@ test("preflight distinguishes a guard rejection from an observed keeper halt", (
   assert.equal(evaluateLastRunCheck(real, { ...sim, smartAccount: "other" }).level, "WARN");
   assert.equal(evaluateLastRunCheck(real, { ...sim, suddenDrop: { ...suddenDrop, keeperHaltState: null } }).level, "WARN");
 });
+
+
+test("D2 Testnet deployment archive matches its signed transactions and role separation", async () => {
+  const { createRequire } = await import("node:module");
+  const { TransactionBuilder, Networks, xdr, scValToNative, hash, Keypair } =
+    createRequire(new URL("../packages/sdk/package.json", import.meta.url))("@stellar/stellar-sdk");
+  const load = file => JSON.parse(readFileSync(new URL("../docs/d2/"+file+".json", import.meta.url)));
+  const r = load("release");
+  const pins = JSON.parse(readFileSync(new URL("../packages/math-vectors/networks.json",import.meta.url))).testnet;
+  assert.equal(new Set([r.keeper, r.admin, r.deployer]).size,3);
+  assert.deepEqual(r.transactions,pins.d2.transactions);
+  assert.equal(Object.keys(r.transactions).length,5);
+  for (const [name,id] of Object.entries(r.transactions)) {
+    const a=load(name);
+    const tx=TransactionBuilder.fromXDR(a.envelopeXdr,Networks.TESTNET);
+    assert.equal(tx.hash().toString("hex"),id);
+    assert.equal(tx.source,r.deployer);
+    assert.ok(Keypair.fromPublicKey(r.deployer).verify(tx.hash(),tx.signatures[0].signature()));
+    assert.equal(xdr.TransactionResult.fromXDR(a.resultXdr,"base64").result().switch().name,"txSuccess");
+    const m=xdr.TransactionMeta.fromXDR(a.resultMetaXdr,"base64").value();
+    assert.deepEqual(m.diagnosticEvents().map(d=>d.toXDR("base64")),a.diagnosticEventsXdr);
+    const op=tx.operations[0];
+    const file=name.split("-")[1];
+    if (name==="fund-keeper") {
+      assert.equal(op.destination,r.keeper);
+      assert.equal(op.startingBalance,"10.0000000");
+    } else if(name.startsWith("upload-")) {
+      assert.equal(hash(op.func.wasm()).toString("hex"),r.wasm[file]);
+    } else {
+      const create=op.func.createContractV2();
+      const policy=file==="kyroos_policy";
+      assert.equal(create.executable().wasmHash().toString("hex"),r.wasm[file]);
+      assert.equal(scValToNative(m.sorobanMeta().returnValue()),policy?pins.d2.policy:pins.d2.protector);
+      assert.deepEqual(create.constructorArgs().map(v=>scValToNative(v)),policy?
+        [pins.kyroos.dualOracleGuard,pins.d2.admin,[pins.blendV2.pool],[pins.kyroos.swapAdapter]]:
+        [pins.d2.policy,pins.kyroos.dualOracleGuard]);
+    }
+  }
+});

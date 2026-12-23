@@ -1,0 +1,13 @@
+action,amount,minimum,action_cap,daily_cap,used,paused,cooldown,prices,spendable,reason
+supply,1020,2500,300,600,0,0,0,valid,300,Ready
+supply,20400,2750,300,600,0,0,0,valid,250,Healthy
+supply,102,3000,300,600,600,1,1,stale,0,Paused
+borrow,105,3000,300,600,0,0,0,valid,105,Ready
+borrow,210,3000,300,600,550,0,1,stale,50,Cooldown
+borrow,315,2900,300,600,600,0,0,valid,0,DailyCap
+repay,105,2895,300,600,0,0,0,valid,0,Minimum
+repay,210,2500,300,600,0,0,0,stale,290,PriceUnavailable
+repay,315,2400,300,600,450,0,0,valid,150,Ready
+withdraw,102,2900,300,600,0,0,0,divergent,100,Divergent
+withdraw,1020,3100,300,600,600,0,0,valid,0,Minimum
+withdraw,2040,2000,300,600,350,0,0,valid,250,Ready

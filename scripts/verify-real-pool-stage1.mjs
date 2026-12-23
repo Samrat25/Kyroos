@@ -1,3 +1,4 @@
+import { pathToFileURL } from "node:url";
 import { createHash, generateKeyPairSync, randomBytes, sign as cryptoSign } from "node:crypto";
 import { readFileSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
@@ -40,11 +41,11 @@ function keypairFromMergedEnv(env, varName) {
   return secret ? Keypair.fromSecret(secret) : null;
 }
 
-function makeVirtualWebAuthnPasskey() {
-  const { publicKey, privateKey } = generateKeyPairSync("ec", { namedCurve: "prime256v1" });
+export function makeVirtualWebAuthnPasskey(saved) {
+  const { publicKey, privateKey } = saved ?? generateKeyPairSync("ec", { namedCurve: "prime256v1" });
   const spki = publicKey.export({ format: "der", type: "spki" });
   const pubKey65 = new Uint8Array(spki.subarray(spki.length - 65));
-  const rawCredId = randomBytes(32);
+  const rawCredId = saved?.rawCredId ?? randomBytes(32);
   const credentialId = toBase64Url(rawCredId);
   const rpIdHash = createHash("sha256").update("localhost").digest();
   const authenticatorData = Buffer.concat([rpIdHash, Buffer.from([0x05, 0, 0, 0, 1])]);
@@ -75,7 +76,7 @@ function makeVirtualWebAuthnPasskey() {
   };
 }
 
-async function callWithVirtualPasskey(server, sponsor, cfg, saId, passkey, contractId, method, args) {
+export async function callWithVirtualPasskey(server, sponsor, cfg, saId, passkey, contractId, method, args, submit) {
   const acc = await server.getAccount(sponsor.publicKey());
   const built = new TransactionBuilder(acc, {
     fee: String(Number(BASE_FEE) * 200),
@@ -168,6 +169,7 @@ async function callWithVirtualPasskey(server, sponsor, cfg, saId, passkey, contr
     fee: String(BigInt(preparedRaw.fee) + 200_000n),
     sorobanData: paddedSd,
   }).build();
+  if (submit) return submit(prepared,sponsor);
   prepared.sign(sponsor);
   return submitAndPoll(server, prepared);
 }
@@ -222,7 +224,7 @@ async function fetchSnapshotWithRetry(saId) {
   }
 }
 
-async function sendTokenTransfer(server, cfg, signer, tokenId, fromPub, toAddr, amount7) {
+export async function sendTokenTransfer(server, cfg, signer, tokenId, fromPub, toAddr, amount7, submit) {
   const tx = new TransactionBuilder(await server.getAccount(signer.publicKey()), {
     fee: String(Number(BASE_FEE) * 150),
     networkPassphrase: cfg.networkPassphrase,
@@ -238,11 +240,12 @@ async function sendTokenTransfer(server, cfg, signer, tokenId, fromPub, toAddr, 
     .setTimeout(60)
     .build();
   const prep = await server.prepareTransaction(tx);
+  if (submit) return submit(prep,signer);
   prep.sign(signer);
   return submitAndPoll(server, prep);
 }
 
-async function cleanupSmartAccount({ server, cfg, sponsor, dustHelper, saId, passkey }) {
+export async function cleanupSmartAccount({ server, cfg, sponsor, dustHelper, saId, passkey, submitFor }) {
   const cleanupTxs = {};
   const saVal = Address.fromString(saId).toScVal();
 
@@ -271,6 +274,7 @@ async function cleanupSmartAccount({ server, cfg, sponsor, dustHelper, saId, pas
         dustHelper.publicKey(),
         saId,
         shortfall,
+        submitFor?.("cleanup-interest"),
       );
       cleanupTxs.usdcInterestDustTopup = { hash: topup.hash, url: expertTx(topup.hash) };
     }
@@ -279,7 +283,7 @@ async function cleanupSmartAccount({ server, cfg, sponsor, dustHelper, saId, pas
       saVal,
       saVal,
       encodeBlendRequests([{ address: cfg.tokens.blendUsdc, amount7: needed, requestType: 5 }]),
-    ]);
+    ],submitFor?.("cleanup-repay"));
     cleanupTxs.repayDebt = { hash: repayRes.hash, url: expertTx(repayRes.hash) };
     snap = await fetchSnapshotWithRetry(saId);
   }
@@ -302,6 +306,7 @@ async function cleanupSmartAccount({ server, cfg, sponsor, dustHelper, saId, pas
           { address: cfg.tokens.xlmSac, amount7: snap.collateralXlm7 + 500_000n, requestType: 3 },
         ]),
       ],
+      submitFor?.("cleanup-withdraw"),
     );
     cleanupTxs.withdrawCollateral = { hash: withdrawRes.hash, url: expertTx(withdrawRes.hash) };
   }
@@ -318,6 +323,7 @@ async function cleanupSmartAccount({ server, cfg, sponsor, dustHelper, saId, pas
       cfg.tokens.blendUsdc,
       "transfer",
       [saVal, Address.fromString(dustHelper.publicKey()).toScVal(), nativeToScVal(postBals.usdc7, { type: "i128" })],
+      submitFor?.("cleanup-usdc"),
     );
     cleanupTxs.returnResidualUsdc = { hash: retUsdc.hash, url: expertTx(retUsdc.hash) };
   }
@@ -332,6 +338,7 @@ async function cleanupSmartAccount({ server, cfg, sponsor, dustHelper, saId, pas
       cfg.tokens.xlmSac,
       "transfer",
       [saVal, Address.fromString(sponsor.publicKey()).toScVal(), nativeToScVal(sweepAmt, { type: "i128" })],
+      submitFor?.("cleanup-xlm"),
     );
     cleanupTxs.sweepXlm = { hash: sweepRes.hash, url: expertTx(sweepRes.hash), amountXlm: formatFixed7(sweepAmt, 4) };
   }
@@ -627,7 +634,7 @@ async function main() {
   if (runErr) throw runErr;
 }
 
-main().catch((e) => {
+if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) main().catch((e) => {
   console.error("[verify-real-pool-stage1] FAILED:", String(e.message).split("\n")[0].replace(/S[A-Z2-7]{55}/g,"[redacted]"));
   process.exit(1);
 });
