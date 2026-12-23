@@ -54,7 +54,7 @@ export function SetupGuide({locale, connected, account, snapshot, busy, navigate
                 <div><dt>{c.saved}</dt><dd>{formatFixed7(actual.walletUsdcBalance7, 2)} USDC</dd></div>
               </dl>}
               {pricesBlocked && <button onClick={() => navigate("oracle")} className="ky-price-warning">{c.prices} <ArrowRight size={16}/></button>}
-              {step === 3 && <p className="ky-warning">{c.risk}</p>}
+              {step === 3 && <p className="ky-warning">{actual?.policyState?.reserveOnly ? c.riskReserveOnly : c.risk}</p>}
             </div>
           )}
           <div className="ky-buttons">

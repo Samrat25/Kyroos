@@ -293,7 +293,7 @@ export function VaultPanel({
       {stable ? <>
         <p className="dash-note">Clutch uses available USDC first. Adding money alone does not switch on protection. Open Clutch to set and sign your rule.</p>
         <p className="dash-note">{t.yieldNotEnabledLine}</p>
-        <p className="dash-warning">{c.risk}</p>
+        <p className="dash-warning">{realSnapshot?.policyState?.reserveOnly ? c.riskReserveOnly : c.risk}</p>
       </> : <p className="dash-note">XLM {t.xlmReserveUnusedLabel}. Idle XLM is separate from the collateral you supply on Blend.</p>}
       <NextStep view="vault"/>
       <More title="Who can move funds?">{t.vaultOwnerStatement} Withdrawals need an owner signature, available funds and no repayment in progress.</More>

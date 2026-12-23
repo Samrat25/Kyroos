@@ -424,7 +424,7 @@ export function BlendPositionPanel({
       <div className="ticket-info">
         {snapshot && <Row label={t.healthFactorSub}>{health}</Row>}
         {snapshot && <Row label={c.saved}>{formatFixed7(snapshot.walletUsdcBalance7,2)} USDC</Row>}
-        {!session ? <button className="dash-forward" onClick={()=>go("setup")}>{c.setup} <ExternalLink size={15}/></button> : <p className="dash-note">{c.risk}</p>}
+        {!session ? <button className="dash-forward" onClick={()=>go("setup")}>{c.setup} <ExternalLink size={15}/></button> : <p className="dash-note">{effectiveReserveOnly ? c.riskReserveOnly : c.risk}</p>}
         <NextStep view="lend"/>
       </div>
     </section>

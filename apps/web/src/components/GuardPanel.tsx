@@ -392,7 +392,7 @@ export function GuardPanel({
             <p className="dash-note">{words.ledger}</p>
             <Row label={t.triggerLabel+" → "+t.targetLabel}>{triggerHf} → {targetHf}</Row>
             <Row label="Reserve rule">{draft.reserveOnly ? `On · keep ${exactAmount(draft.minUsdcBalance)} USDC (no XLM sales)` : "Off · swaps allowed up to cost cap"}</Row>
-            <p className="dash-warning">{c.risk} A cost cap cannot disable collateral sales.</p>
+            <p className="dash-warning">{draft.reserveOnly ? c.riskReserveOnly : `${c.risk} A cost cap cannot disable collateral sales.`}</p>
             {session && !activeSa && <p className="dash-warning">You’ll first be asked to create a smart account. A rule will not protect loans in your wallet.</p>}
             <Review label={policy ? "Rule changes" : "Protection rule"} issue={capError} run={handleArmOnce}/>
           </>}
