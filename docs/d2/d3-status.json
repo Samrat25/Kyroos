@@ -1,0 +1,36 @@
+{
+  "account": "CC7H463XPOLE4JXD3QRUVRD5BFHITDVAI2AGBWPWIDJNN3HV4MUGNZPT",
+  "ruleId": 1,
+  "policy": "CAUUH2JSDWWYBEFMGRGYINKUJKGKK4P4RHAXCCYSPX2WQ7E5K4YYEXDO",
+  "protector": "CCU22PH2N5E7WTCNP2PEFLUDJQDF3YRXAWMFTFXKRLHC6MN6GMBSITRA",
+  "state": {
+    "params": {
+      "blend_pool": "CCEBVDYM32YNYCVNRXQKDFFPISJJCV557CDZEIRBEE4NCV4KHPQ44HGF",
+      "collateral_asset": "CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC",
+      "cooldown_ledgers": 12,
+      "daily_cap": "200000000",
+      "debt_asset": "CAQCFVLOBK5GIULPNZRGATJJMIZL5BSP7X5YJVMGCPTUEPFM4AVSRCJU",
+      "max_cost_bps": "200",
+      "max_repay_per_action": "100000000",
+      "min_usdc_balance": "50000000",
+      "protector": "CCU22PH2N5E7WTCNP2PEFLUDJQDF3YRXAWMFTFXKRLHC6MN6GMBSITRA",
+      "reserve_only": true,
+      "swap_adapter": "CCX252QHM5OJKGXQXMQAQRSJZN4C2HEOLJJ3CVAANYDRT4CNUY4QKR27",
+      "target_hf_7": "13000000",
+      "trigger_hf_7": "11500000"
+    },
+    "runtime": {
+      "daily_repaid": "0",
+      "enabled": true,
+      "last_action_ledger": 0,
+      "paused": false,
+      "window_start_ledger": 6397304
+    }
+  },
+  "result": {
+    "spendable7": "0",
+    "reason": "PriceUnavailable"
+  },
+  "ledger": 6397304,
+  "observed": "2026-12-23T07:16:18.000Z"
+}

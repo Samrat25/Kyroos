@@ -296,6 +296,16 @@ fn status_shared_post_action_cases() {
         }
         e.set_auths(&[]);
         let actual = KyroosProtectorClient::new(e, &f.protector).rule_status(&f.smart_account);
+        assert_eq!(col * 102 / 100, fields[11].parse::<i128>().unwrap());
+        assert_eq!(debt * 105 / 100, fields[12].parse::<i128>().unwrap());
+        assert_eq!(wallet, fields[13].parse::<i128>().unwrap());
+        std::println!(
+            "D3 {} {} spendable7={} reason={:?}",
+            fields[0],
+            fields[1],
+            actual.spendable_7,
+            actual.reason
+        );
         assert_eq!(actual.spendable_7, number(9), "{line}");
         assert_eq!(std::format!("{:?}", actual.reason), fields[10], "{line}");
         assert_eq!(balance(&f), wallet);

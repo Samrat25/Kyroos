@@ -97,6 +97,13 @@ export function getTestnetConfig(): TestnetConfig {
   };
 }
 
+/** The new signed-reserve release, pinned separately from existing accounts. */
+export function getReserveConfig(): TestnetConfig {
+  const cfg=getTestnetConfig();
+  const d=networks.testnet.d2;
+  return {...cfg,kyroos:{...cfg.kyroos,kyroosPolicy:d.policy,kyroosProtector:d.protector,keeperPublicKey:d.keeper}};
+}
+
 export interface ReserveSettings {
   minUsdcBalance: bigint;
   reserveOnly: boolean;
@@ -311,6 +318,11 @@ export interface LivePolicyView extends ReserveSettings {
 export type OracleStatusKind = "OK" | "HALT_DIVERGENCE" | "HALT_STALE" | "UNAVAILABLE";
 
 export interface LiveTestnetSnapshot {
+  collateralShares7?: bigint;
+  debtShares7?: bigint;
+  otherAssets?: boolean;
+  legacyRule?: boolean;
+  ruleReadFailed?: boolean;
   ledgerSequence: number;
   poolStatus: number;
   oracleStatus: OracleStatusKind;
@@ -641,16 +653,16 @@ async function fetchDiagnosticOraclePair(
 export async function fetchLiveTestnetSnapshot(
   accountAddress: string | null = null,
   rpcUrlOverride?: string,
-  options?: { simulationMode?: false },
+  options?: { simulationMode?: false; reserveRules?: boolean },
 ): Promise<LiveTestnetSnapshot> {
   if (options?.simulationMode !== undefined && options.simulationMode !== false) throw new Error("Market-only SDK");
-  const read = await createTestnetRoundReader(rpcUrlOverride);
+  const read = await createTestnetRoundReader(rpcUrlOverride,options?.reserveRules);
   return read(accountAddress);
 }
 
 /** A single pinned RPC and market read. Discard after the current keeper round. */
 export async function createTestnetRoundReader(
-  rpcUrlOverride?: string,
+  rpcUrlOverride?: string, reserveRules = false,
 ): Promise<(address: string | null) => Promise<LiveTestnetSnapshot>> {
   const cfg = getTestnetConfig();
   const rpcUrl = rpcUrlOverride ?? cfg.sorobanRpc;
@@ -662,8 +674,8 @@ export async function createTestnetRoundReader(
   const debtTokenId = cfg.tokens.blendUsdc;
   const primaryOracleId = cfg.oracles.reflectorExternalCexDex;
   const secondaryOracleId = cfg.kyroos.redstoneSep40Adapter;
-  const policyId = cfg.kyroos.kyroosPolicy;
-  const protectorId = cfg.kyroos.kyroosProtector;
+  const release = reserveRules ? getReserveConfig().kyroos : cfg.kyroos;
+  const protectorId = release.kyroosProtector;
 
   const [
     guardCfgRaw,
@@ -775,20 +787,25 @@ export async function createTestnetRoundReader(
     let collateralXlm7 = 0n;
     let debtUsdc7 = 0n;
     let hf7: bigint | null = null;
+    let collateralShares7=0n, debtShares7=0n;
+    let otherAssets=false, legacyRule=false, ruleReadFailed=false;
     let protectorRuleId: number | null = null;
     let policyState: LivePolicyView | null = null;
     const accountKind = accountAddress ? (accountAddress.startsWith("C") ? "smart-account" : "classic") : null;
 
     if (accountAddress) {
       const addrVal = Address.fromString(accountAddress).toScVal();
-      const [xlmBalRaw, usdcBalRaw, posRaw, ruleRaw] = await Promise.all([
+      const [xlmBalRaw, usdcBalRaw, posRaw, primaryRule, oldRule] = await Promise.all([
         simulateRead(server, cfg.tokens.xlmSac, "balance", [addrVal]),
         debtTokenId === cfg.tokens.blendUsdc
           ? readBlendUsdcBalance(server, accountAddress)
           : simulateRead(server, debtTokenId, "balance", [addrVal]),
         simulateRead(server, poolId, "get_positions", [addrVal]),
         accountAddress.startsWith("C")
-          ? simulateRead(server, protectorId, "get_protector_rule", [addrVal]).catch(() => null)
+          ? simulateRead(server, protectorId, "get_protector_rule", [addrVal]).catch(() => {ruleReadFailed=true;return null;})
+          : Promise.resolve(null),
+        reserveRules && accountAddress.startsWith("C")
+          ? simulateRead(server,cfg.kyroos.kyroosProtector,"get_protector_rule",[addrVal]).catch(()=>{ruleReadFailed=true;return null;})
           : Promise.resolve(null),
       ]);
 
@@ -827,6 +844,13 @@ export async function createTestnetRoundReader(
         hf7 = 999_000_000n;
       }
 
+      collateralShares7=bTokens;
+      debtShares7=dTokens;
+      otherAssets=Object.entries(posObj.collateral!).some(([key,v])=>key!==String(xlmReserve.index) && BigInt(v)>0n) ||
+        Object.entries(posObj.liabilities!).some(([key,v])=>key!==String(usdcReserve.index) && BigInt(v)>0n);
+      legacyRule=reserveRules && typeof oldRule==="number" && primaryRule==null;
+      const ruleRaw=legacyRule ? oldRule : primaryRule;
+      const policyId=legacyRule ? cfg.kyroos.kyroosPolicy : release.kyroosPolicy;
       if (typeof ruleRaw === "number") {
         protectorRuleId = ruleRaw;
         const psRaw = (await simulateRead(server, policyId, "get_policy_state", [
@@ -838,6 +862,8 @@ export async function createTestnetRoundReader(
           const p = psRaw.params;
           const r = psRaw.runtime;
           const settings = decodeReserveSettings(p);
+          if(reserveRules && !legacyRule && (!settings || p.protector!==protectorId || p.blend_pool!==poolId ||
+              p.debt_asset!==debtTokenId || p.collateral_asset!==cfg.tokens.xlmSac)) throw new Error("Unexpected rule bindings");
           policyState = {
             ...(settings ?? { minUsdcBalance: 0n, reserveOnly: false }),
             windowStartLedger: Number(r.window_start_ledger),
@@ -884,7 +910,8 @@ export async function createTestnetRoundReader(
       collateralXlm7,
       debtUsdc7,
       hf7: !expired && oracleStatus === "OK" ? hf7 : null,
-      protectorRuleId,
+      protectorRuleId, collateralShares7, debtShares7, otherAssets, legacyRule,
+      ruleReadFailed:ruleReadFailed || (protectorRuleId!==null && !policyState),
       policyState,
       fetchedAt,
     };
@@ -1809,11 +1836,12 @@ export interface ClientProtectSimulationResult {
  * using `SIM_NULL_ACCOUNT` so static deployments (GitHub Pages / Cloudflare Pages) work even offline from localhost Keeper.
  */
 export async function simulateProtectPermissionlessClient(params: {
+  reserveRules?: boolean;
   smartAccount: string;
   contextRuleId?: number;
   rpcUrl?: string;
 }): Promise<ClientProtectSimulationResult> {
-  const cfg = getTestnetConfig();
+  const cfg = params.reserveRules ? getReserveConfig() : getTestnetConfig();
   const rpcUrl = params.rpcUrl ?? cfg.sorobanRpc;
   const server = new rpc.Server(rpcUrl);
 
@@ -1970,6 +1998,7 @@ export async function fetchOnChainKyroosEvents(
             contractIds: [
               cfg.kyroos.kyroosProtector,
               cfg.kyroos.kyroosPolicy,
+              getReserveConfig().kyroos.kyroosProtector, getReserveConfig().kyroos.kyroosPolicy,
             ],
           },
         ],
