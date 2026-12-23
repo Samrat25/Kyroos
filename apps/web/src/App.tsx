@@ -5,9 +5,13 @@ import {
   fetchLiveTestnetSnapshot,
   fetchOnChainKyroosEvents,
   fetchOracleTickHistory,
+  readPoolComparison,
+  readRuleStatus,
   type LiveTestnetSnapshot,
   type OnChainKyroosEvent,
   type OracleHistorySnapshot,
+  type PricePair,
+  type RuleStatus,
 } from "@kyroos/sdk";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Desk } from "./components/Desk";
@@ -67,6 +71,8 @@ export function App({locale, setLocale, theme, toggleTheme, view, launchApp}: Wo
   const [eventError,setEventError]=useState(false);
   const [watching,setWatching]=useState(false);
   const [raw, setRealSnapshot] = useState<LiveTestnetSnapshot | null>(null);
+  const [ruleStatus, setRuleStatus] = useState<RuleStatus | null>(null);
+  const [poolComparison, setPoolComparison] = useState<PricePair | null>(null);
   const [oracleHistory, setOracleHistory] = useState<OracleHistorySnapshot | null>(null);
   const [oracleLoading, setOracleLoading] = useState(true);
   const [recentEvents, setRecentEvents] = useState<OnChainKyroosEvent[]>([]);
@@ -103,14 +109,18 @@ export function App({locale, setLocale, theme, toggleTheme, view, launchApp}: Wo
   const refreshLive = useCallback(async () => {
     const request = ++requests.current.sent;
     try {
-      const [realSnap, hist, evs] = await Promise.all([
-        fetchLiveTestnetSnapshot(activePositionAddr).catch(() => null),
+      const [realSnap, hist, evs, liveStatus, poolCmp] = await Promise.all([
+        fetchLiveTestnetSnapshot(activePositionAddr, undefined, { reserveRules: true }).catch(() => null),
         fetchOracleTickHistory().catch(() => null),
         activeSa ? fetchOnChainKyroosEvents(activeSa,undefined,15_000,"blend").catch(()=>null) : [],
+        activeSa ? readRuleStatus(activeSa).catch(() => null) : Promise.resolve(null),
+        readPoolComparison().catch(() => null),
       ]);
       if (request <= requests.current.applied) return;
       requests.current.applied = request;
       setRealSnapshot(realSnap);
+      setRuleStatus(realSnap?.protectorRuleId !== null && realSnap?.protectorRuleId !== undefined ? liveStatus : null);
+      setPoolComparison(poolCmp);
       setOracleHistory(hist);
       setOracleLoading(false);
       setEventError(evs===null);
@@ -119,6 +129,8 @@ export function App({locale, setLocale, theme, toggleTheme, view, launchApp}: Wo
       if (request <= requests.current.applied) return;
       requests.current.applied = request;
       setRealSnapshot(null);
+      setRuleStatus(null);
+      setPoolComparison(null);
       setOracleHistory(null);
       setRecentEvents([]);
       setOracleLoading(false);
@@ -295,6 +307,7 @@ export function App({locale, setLocale, theme, toggleTheme, view, launchApp}: Wo
                 t={t}
                 session={session}
                 realSnapshot={realSnapshot}
+                ruleStatus={ruleStatus}
                 recentEvents={recentEvents}
                 keeperOnline={keeperOnline}
                 keeperMode={keeperMode}
@@ -318,6 +331,8 @@ export function App({locale, setLocale, theme, toggleTheme, view, launchApp}: Wo
                 t={t}
                 session={session}
                 realSnapshot={realSnapshot}
+                ruleStatus={ruleStatus}
+                poolComparison={poolComparison}
                 onSessionUpdated={setSession}
                 onProgress={setBusyMsg}
                 onRequestPreview={setTxPreview}

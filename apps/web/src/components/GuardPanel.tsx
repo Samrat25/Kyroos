@@ -15,11 +15,13 @@ import {
 import {
   encodeKyroosAccountParams,
   formatFixed7,
+  getReserveConfig,
   getTestnetConfig,
   validatePolicyDraft,
   simulateProtectPermissionlessClient,
   type LiveTestnetSnapshot,
   type OnChainKyroosEvent,
+  type RuleStatus,
 } from "@kyroos/sdk";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
@@ -49,6 +51,7 @@ interface Props {
   t: TranslationDict;
   session: ActiveSession;
   realSnapshot: LiveTestnetSnapshot | null;
+  ruleStatus?: RuleStatus | null;
   recentEvents: OnChainKyroosEvent[];
   keeperOnline: boolean;
   keeperMode: string;
@@ -65,6 +68,7 @@ export function GuardPanel({
   t,
   session,
   realSnapshot,
+  ruleStatus = null,
   recentEvents,
   keeperOnline,
   keeperMode,
@@ -76,6 +80,7 @@ export function GuardPanel({
   onRefreshLive, advanced,
 }: Props) {
   const cfg = getTestnetConfig();
+  const reserveCfg = getReserveConfig();
   const activeSa = getActiveSmartAccountAddress(session);
   const activeAddr = getActivePositionAddress(session);
   const {c, state, go, words} = useDesk();
@@ -97,12 +102,20 @@ export function GuardPanel({
   const dailyCapUsd = edits.daily ?? (policy ? exactAmount(policy.dailyCap) : "");
   const maxPerAction = edits.max ?? (policy ? exactAmount(policy.maxRepayPerAction) : "");
   const cooldownLedgers = edits.wait ?? (policy ? String(policy.cooldownLedgers) : "12");
+  const reserveOnly = edits.reserveOnly !== undefined ? edits.reserveOnly === "true" : (policy ? policy.reserveOnly : true);
+  const minUsdcInput = edits.minUsdc ?? (policy ? exactAmount(policy.minUsdcBalance) : "0");
 
-  const targetProtector = cfg.kyroos.kyroosProtector;
-  const targetPolicy = cfg.kyroos.kyroosPolicy;
+  const useLegacy = !!current?.legacyRule;
+  const targetProtector = useLegacy ? cfg.kyroos.kyroosProtector : reserveCfg.kyroos.kyroosProtector;
+  const targetPolicy = useLegacy ? cfg.kyroos.kyroosPolicy : reserveCfg.kyroos.kyroosPolicy;
   const targetPool = cfg.blendV2.pool;
   const targetAdapter = cfg.kyroos.swapAdapter;
   const targetDebt = cfg.tokens.blendUsdc;
+
+  const parsedMinUsdc = reserveOnly ? parseFixed7(minUsdcInput || "0") : 0n;
+  const minUsdcInvalid =
+    (reserveOnly && minUsdcInput.trim() !== "" && minUsdcInput.trim() !== "0" && parsedMinUsdc === 0n) ||
+    (!reserveOnly && minUsdcInput.trim() !== "" && parseFixed7(minUsdcInput) > 0n);
 
   const draft = useMemo(
     () => ({
@@ -113,11 +126,17 @@ export function GuardPanel({
       maxRepayPerAction7: parseFixed7(maxPerAction),
       dailyCap7: parseFixed7(dailyCapUsd),
       cooldownLedgers: /^\d{1,9}$/.test(cooldownLedgers) ? Number(cooldownLedgers) : 0,
+      minUsdcBalance: parsedMinUsdc,
+      reserveOnly,
     }),
-    [activeSa, targetProtector, triggerHf, targetHf, maxCostBps, dailyCapUsd, maxPerAction, cooldownLedgers],
+    [activeSa, targetProtector, triggerHf, targetHf, maxCostBps, dailyCapUsd, maxPerAction, cooldownLedgers, parsedMinUsdc, reserveOnly],
   );
 
-  const errors = useMemo(() => validatePolicyDraft(draft), [draft]);
+  const errors = useMemo(() => {
+    const base = validatePolicyDraft(draft);
+    if (minUsdcInvalid) base.push("Set minimum USDC to 0 when reserve-only is off, or use up to 7 decimals.");
+    return base;
+  }, [draft, minUsdcInvalid]);
 
   const timingError = errors.find(e=>e.startsWith("Trigger HF") || e.startsWith("Target HF"));
   const capError = state.waiting ? c.read : !maxPerAction || !dailyCapUsd ? "Enter both USDC limits before reviewing the rule." : errors[0];
@@ -136,6 +155,8 @@ export function GuardPanel({
       maxRepayPerAction: draft.maxRepayPerAction7,
       dailyCap: draft.dailyCap7,
       cooldownLedgers: draft.cooldownLedgers,
+      minUsdcBalance: draft.minUsdcBalance,
+      reserveOnly: draft.reserveOnly,
     });
 
     onRequestPreview({
@@ -145,7 +166,7 @@ export function GuardPanel({
       summaryLines: [
         ...(!activeSa ? ["This first creates a smart account. Existing wallet loans remain outside the rule."] : []),
         `Trigger HF ${triggerHf} → target HF ${targetHf}. Wait ${cooldownLedgers} ledgers between actions.`,
-        `Use USDC first. Stage 2 may sell XLM collateral within the ${maxCostBps} bps cost limit.`,
+        `Use USDC first. ${draft.reserveOnly ? `Reserve-only ON (never sell XLM, keep at least ${exactAmount(draft.minUsdcBalance)} USDC).` : `Stage 2 may sell XLM collateral within the ${maxCostBps} bps cost limit.`}`,
         `Repayment limits: ${maxPerAction.trim()} USDC per action, ${dailyCapUsd.trim()} USDC per day`,
         `The protector ${targetProtector.slice(0, 6)}… receives limited permission to repay debt.`,
         `${t.feeStatusLabel} · ${t.keeperCostCapNote}`,
@@ -177,6 +198,8 @@ export function GuardPanel({
           max_repay_per_action: draft.maxRepayPerAction7.toString(),
           daily_cap: draft.dailyCap7.toString(),
           cooldown_ledgers: draft.cooldownLedgers,
+          min_usdc_balance: draft.minUsdcBalance.toString(),
+          reserve_only: draft.reserveOnly,
         },
         null,
         2,
@@ -270,7 +293,10 @@ export function GuardPanel({
     setProbeBusy(true);
     setProbeMsg("Running protect() simulation...");
     try {
-      const res = await simulateProtectPermissionlessClient({ smartAccount: activeSa });
+      const res = await simulateProtectPermissionlessClient({
+        smartAccount: activeSa,
+        reserveRules: !useLegacy,
+      });
       if (res.simulated) {
         setProbeMsg(
           res.refused
@@ -340,9 +366,32 @@ export function GuardPanel({
               <label className="dash-field">{words.wait}
                 <input id="cooldown" inputMode="numeric" value={cooldownLedgers} onChange={e=>edit("wait")(e.target.value)}/>
               </label>
+              <label className="dash-field">Minimum USDC balance to keep
+                <input
+                  id="min-usdc-balance"
+                  inputMode="decimal"
+                  placeholder="0.00"
+                  disabled={!reserveOnly}
+                  value={reserveOnly ? minUsdcInput : "0"}
+                  onChange={e=>edit("minUsdc")(e.target.value)}
+                />
+              </label>
+              <label className="dash-field">
+                <span>Reserve-only (never sell XLM)</span>
+                <input
+                  id="reserve-only-toggle"
+                  type="checkbox"
+                  checked={reserveOnly}
+                  onChange={e => {
+                    const next = e.target.checked;
+                    setEdits(prev => ({ ...prev, reserveOnly: String(next), ...(next ? {} : { minUsdc: "0" }) }));
+                  }}
+                />
+              </label>
             </div>
             <p className="dash-note">{words.ledger}</p>
             <Row label={t.triggerLabel+" → "+t.targetLabel}>{triggerHf} → {targetHf}</Row>
+            <Row label="Reserve rule">{draft.reserveOnly ? `On · keep ${exactAmount(draft.minUsdcBalance)} USDC (no XLM sales)` : "Off · swaps allowed up to cost cap"}</Row>
             <p className="dash-warning">{c.risk} A cost cap cannot disable collateral sales.</p>
             {session && !activeSa && <p className="dash-warning">You’ll first be asked to create a smart account. A rule will not protect loans in your wallet.</p>}
             <Review label={policy ? "Rule changes" : "Protection rule"} issue={capError} run={handleArmOnce}/>
@@ -356,8 +405,16 @@ export function GuardPanel({
               <Row label="Trigger → target">{exactAmount(policy.triggerHf7)} → {exactAmount(policy.targetHf7)}</Row>
               <Row label="Per repayment">{exactAmount(policy.maxRepayPerAction)} USDC</Row>
               <Row label="Per day">{exactAmount(policy.dailyCap)} USDC</Row>
+              <Row label="Minimum USDC kept">{exactAmount(policy.minUsdcBalance)} USDC</Row>
+              <Row label="Reserve-only (no XLM sale)">{policy.reserveOnly ? "Enabled" : "Off"}</Row>
               <Row label="Cost cap">{String(policy.maxCostBps)} bps</Row>
               <Row label="Wait">{policy.cooldownLedgers} ledgers</Row>
+              {ruleStatus && (
+                <>
+                  <Row label="Rule spendable now">{formatFixed7(ruleStatus.spendable7, 2)} USDC</Row>
+                  <Row label="Live stop reason">{ruleStatus.reason}</Row>
+                </>
+              )}
             </div>
             <div className="dash-actions">
               <button className="dash-link" onClick={handleTogglePause}>{policy.paused ? <Play size={15}/> : <Pause size={15}/>}{policy.paused ? "Resume" : "Pause"}</button>

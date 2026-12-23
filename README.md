@@ -53,7 +53,7 @@ Kyroos uses only the deployed Reflector and RedStone guard. Missing, old or dive
 │   └── sdk/                       # @kyroos/sdk (BigInt math + v0.8.0 WebAuthn signer)
 ├── apps/
 │   ├── keeper/                    # 5-second open permissionless keeper (SQLite WAL + REST/SSE)
-│   └── web/                       # Static React/Vite SPA & Crash Simulator
+│   └── web/                       # Static React/Vite SPA (market-only Testnet UI)
 └── lab/                           # Deterministic Scenarios A-H runner
 ```
 
@@ -87,3 +87,21 @@ pnpm preflight
 ```
 
 Preflight also checks local web and dry-run keeper services. A saved receipt locator cannot replace a successful RPC lookup. Testnet history can expire.
+
+## D3 `rule_status` & `previewAction` sample (read-only)
+
+After building `@kyroos/sdk` (`pnpm --filter @kyroos/sdk build`), run:
+
+```sh
+node packages/sdk/examples/rule-status-preview.mjs CC7H463XPOLE4JXD3QRUVRD5BFHITDVAI2AGBWPWIDJNN3HV4MUGNZPT
+```
+
+Sample live Testnet result recorded at ledger `6397304` ([d3-status.json](docs/d2/d3-status.json)):
+
+```json
+{
+  "account": "CC7H463XPOLE4JXD3QRUVRD5BFHITDVAI2AGBWPWIDJNN3HV4MUGNZPT",
+  "ruleId": 1,
+  "result": { "spendable7": "0", "reason": "PriceUnavailable" }
+}
+```

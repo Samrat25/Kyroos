@@ -91,7 +91,13 @@ test("Default views use Real Blend Pool + blendUsdc while simulation/kUSDC live 
   assert.ok(vault.includes("t.xlmReserveUnusedLabel"));
   assert.ok(vault.includes("t.yieldNotEnabledLine"));
   assert.ok(guard.includes("t.feeStatusLabel"));
-  assert.ok(guard.includes("simulateProtectPermissionlessClient({ smartAccount: activeSa })"));
+  assert.ok(guard.includes("simulateProtectPermissionlessClient({"));
+  assert.ok(guard.includes("reserveRules: !useLegacy"));
+  assert.ok(guard.includes("min-usdc-balance"));
+  assert.ok(guard.includes("reserve-only-toggle"));
+  assert.ok(panel.includes("previewAction("));
+  assert.ok(panel.includes("preview-min-usdc"));
+  assert.ok(panel.includes("preview-reserve-only"));
   assert.equal(guard.includes("triggerKeeperProtectCheck"), false);
   assert.equal(guard.includes("VITE_KEEPER_API_TOKEN"), false);
   assert.equal(guard.includes("stage2Enabled"), false);

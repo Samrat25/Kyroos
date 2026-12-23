@@ -11,9 +11,14 @@ import {
   encodeBlendRequests,
   formatFixed7,
   getTestnetConfig,
-  type OracleHistorySnapshot,
+  previewAction,
+  previewLoan,
   type BlendRequestInput,
   type LiveTestnetSnapshot,
+  type OracleHistorySnapshot,
+  type PreviewRule,
+  type PricePair,
+  type RuleStatus,
 } from "@kyroos/sdk";
 import type { TranslationDict } from "@/i18n";
 import {
@@ -65,6 +70,8 @@ interface Props {
   t: TranslationDict;
   session: ActiveSession;
   realSnapshot: LiveTestnetSnapshot | null;
+  ruleStatus?: RuleStatus | null;
+  poolComparison?: PricePair | null;
   onSessionUpdated: (session: ActiveSession) => void;
   onProgress: (msg: string | null) => void;
   onRequestPreview: (spec: TxPreviewSpec) => void;
@@ -76,6 +83,8 @@ export function BlendPositionPanel({
   t,
   session,
   realSnapshot,
+  ruleStatus = null,
+  poolComparison = null,
   onSessionUpdated,
   onProgress: _onProgress,
   onRequestPreview,
@@ -95,6 +104,8 @@ export function BlendPositionPanel({
   const [repayAmt, setRepayAmt] = useState("");
   const [withdrawXlm, setWithdrawXlm] = useState("");
   const [minBorrowHfInput, setMinBorrowHfInput] = useState<string>(() => resolveDefaultMinBorrowHf());
+  const [previewReserveOnly, setPreviewReserveOnly] = useState<boolean | null>(null);
+  const [previewMinUsdc, setPreviewMinUsdc] = useState<string | null>(null);
   const [lastTx, setLastTx] = useState<{ action: LendTab; label: string; hash: string } | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
@@ -153,6 +164,42 @@ export function BlendPositionPanel({
   } as const;
   const [amount, setAmount, symbol, field, explanation] = inputs[tab];
   const entered = parseFixed7(amount);
+
+  const effectiveReserveOnly = previewReserveOnly ?? snapshot?.policyState?.reserveOnly ?? true;
+  const effectiveMinUsdc7 = effectiveReserveOnly
+    ? previewMinUsdc !== null
+      ? parseFixed7(previewMinUsdc)
+      : (snapshot?.policyState?.minUsdcBalance ?? 0n)
+    : 0n;
+
+  const actionPreview = useMemo(() => {
+    if (!snapshot || snapshot.collateralShares7 == null || snapshot.debtShares7 == null || snapshot.otherAssets) {
+      return null;
+    }
+    try {
+      const loan = previewLoan(snapshot, poolComparison);
+      const basePolicy = snapshot.policyState;
+      const rule: PreviewRule | null = basePolicy
+        ? {
+            minUsdcBalance: effectiveMinUsdc7,
+            reserveOnly: effectiveReserveOnly,
+            maxRepayPerAction: basePolicy.maxRepayPerAction,
+            dailyCap: basePolicy.dailyCap,
+            dailyRepaid: basePolicy.dailyRepaid,
+            windowStartLedger: basePolicy.windowStartLedger,
+            lastActionLedger: basePolicy.lastActionLedger,
+            cooldownLedgers: basePolicy.cooldownLedgers,
+            triggerHf7: basePolicy.triggerHf7,
+            enabled: basePolicy.enabled,
+            paused: basePolicy.paused,
+          }
+        : null;
+      return previewAction(loan, rule, tab, entered);
+    } catch {
+      return null;
+    }
+  }, [snapshot, poolComparison, effectiveMinUsdc7, effectiveReserveOnly, tab, entered]);
+
   const checkHealth = tab === "borrow" || (tab === "withdraw" && !!snapshot?.debtUsdc7);
   const issue = amount && !entered ? "Use a positive amount with up to seven decimal places."
     : !session ? null
@@ -315,6 +362,63 @@ export function BlendPositionPanel({
         </label>
       </More>}
       {snapshot && !!entered && <Row label="Health after this action">{noDebtAfter ? "No debt" : projectedHf7 !== null ? formatFixed7(projectedHf7,2) : t.unavailable}</Row>}
+      {snapshot && actionPreview && (
+        <div className="rounded-lg border border-border bg-muted/20 p-3 text-xs space-y-1">
+          <div className="font-semibold text-foreground">Preview after this {tab} (read-only)</div>
+          <Row label="Debt after action">{formatFixed7(actionPreview.debtUsdc7, 2)} USDC</Row>
+          <Row label="USDC left in Smart Account">{formatFixed7(actionPreview.walletUsdcBalance7, 2)} USDC</Row>
+          <Row label="Rule can still spend">
+            {actionPreview.spendable7 !== null ? `${formatFixed7(actionPreview.spendable7, 2)} USDC` : "Sign a rule in Protection"}
+          </Row>
+          <Row label="Health (Kyroos Guard)">
+            {actionPreview.debtUsdc7 === 0n
+              ? "No debt"
+              : actionPreview.guardHf7 !== null
+                ? formatFixed7(actionPreview.guardHf7, 2)
+                : t.unavailable}
+          </Row>
+          <Row label="Health (Blend pool — display only)">
+            {actionPreview.debtUsdc7 === 0n
+              ? "No debt"
+              : actionPreview.poolHf7 !== null
+                ? formatFixed7(actionPreview.poolHf7, 2)
+                : t.unavailable}
+          </Row>
+          <Row label="Rule stop reason">{actionPreview.reason ?? "No rule signed"}</Row>
+        </div>
+      )}
+      <More title="Rule preview settings (min USDC &amp; reserve-only)">
+        <div className="dash-pair">
+          <label className="dash-field">
+            <span>Reserve-only (no XLM sales)</span>
+            <input
+              id="preview-reserve-only"
+              type="checkbox"
+              checked={effectiveReserveOnly}
+              onChange={(e) => {
+                const next = e.target.checked;
+                setPreviewReserveOnly(next);
+                if (!next) setPreviewMinUsdc("0");
+              }}
+            />
+          </label>
+          <label className="dash-field">Minimum USDC balance
+            <input
+              id="preview-min-usdc"
+              inputMode="decimal"
+              placeholder="0.00"
+              disabled={!effectiveReserveOnly}
+              value={
+                effectiveReserveOnly
+                  ? (previewMinUsdc ?? (snapshot?.policyState ? formatFixed7(snapshot.policyState.minUsdcBalance, 2) : "0"))
+                  : "0"
+              }
+              onChange={(e) => setPreviewMinUsdc(e.target.value)}
+            />
+          </label>
+        </div>
+        <p className="dash-note">Changing these values updates the preview above only. Sign changes in Protection.</p>
+      </More>
       {errorMsg && <p className="dash-warning">{errorMsg}</p>}
       <Review label={words[tab]+" "+symbol} issue={issue} run={submitBlendAction}/>
       <div className="ticket-info">
@@ -338,6 +442,12 @@ export function BlendPositionPanel({
         <Row label={c.debt}><span data-truth="debt">{formatFixed7(snapshot.debtUsdc7,7)}</span> USDC</Row>
         <Row label={t.healthFactorSub}>{health}</Row>
         <Row label={c.saved}>{formatFixed7(snapshot.walletUsdcBalance7,2)} USDC</Row>
+        {ruleStatus && (
+          <>
+            <Row label="Rule spendable now">{formatFixed7(ruleStatus.spendable7, 2)} USDC</Row>
+            <Row label="Live stop reason">{ruleStatus.reason}</Row>
+          </>
+        )}
       </div> : <ol className="dash-list">
         {c.guide.slice(1).map(([title,description])=><li key={title}><strong>{title}</strong><p>{description}</p></li>)}
       </ol>}
