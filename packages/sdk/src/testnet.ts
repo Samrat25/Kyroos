@@ -548,8 +548,33 @@ function parseReserve(assetId: string, raw: Record<string, unknown>): LiveBlendR
   };
 }
 
+export const DEFAULT_FETCH_TIMEOUT_MS = 10_000;
+
+/**
+ * Shared fetch wrapper with an AbortController timeout so hung RPC, Horizon,
+ * Friendbot, or cold-starting keeper requests fail cleanly instead of stalling forever.
+ */
+export async function fetchWithTimeout(
+  url: string,
+  init: RequestInit = {},
+  timeoutMs = DEFAULT_FETCH_TIMEOUT_MS,
+): Promise<Response> {
+  if (init.signal) {
+    return fetch(url, init);
+  }
+  const controller = new AbortController();
+  const timer = setTimeout(() => {
+    controller.abort(new Error(`Request timed out after ${timeoutMs}ms: ${url}`));
+  }, timeoutMs);
+  try {
+    return await fetch(url, { ...init, signal: controller.signal });
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 async function fetchLatestLedgerSeq(rpcUrl: string): Promise<number> {
-  const res = await fetch(rpcUrl, {
+  const res = await fetchWithTimeout(rpcUrl, {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "getLatestLedger", params: {} }),
@@ -1135,7 +1160,7 @@ export async function fetchOracleTickHistory(rpcUrlOverride?: string): Promise<O
 export async function fundViaFriendbot(address: string): Promise<string> {
   const cfg = getTestnetConfig();
   if (address.startsWith("G")) {
-    const resp = await fetch(`${cfg.friendbot}/?addr=${encodeURIComponent(address)}`);
+    const resp = await fetchWithTimeout(`${cfg.friendbot}/?addr=${encodeURIComponent(address)}`, {}, 15_000);
     if (!resp.ok) {
       throw new Error(`Friendbot failed: ${resp.status} ${await resp.text()}`);
     }
@@ -1170,14 +1195,35 @@ export async function fundViaFriendbot(address: string): Promise<string> {
 export async function submitAndPoll(
   server: rpc.Server,
   signedTx: Transaction,
+  opts?: { maxAttempts?: number; intervalMs?: number; maxConsecutiveErrors?: number },
 ): Promise<{ hash: string; ledger?: number; returnValue?: unknown }> {
   const sent = await server.sendTransaction(signedTx);
   if (sent.status === "ERROR") {
     throw new Error(`Transaction rejected: ${JSON.stringify(sent.errorResult ?? sent)}`);
   }
-  for (let i = 0; i < 40; i++) {
-    await new Promise((r) => setTimeout(r, 1500));
-    const status = await server.getTransaction(sent.hash);
+  const maxAttempts = opts?.maxAttempts ?? 40;
+  const intervalMs = opts?.intervalMs ?? 1500;
+  const maxConsecutiveErrors = opts?.maxConsecutiveErrors ?? 6;
+  let consecutiveErrors = 0;
+  let lastError: unknown = null;
+  for (let i = 0; i < maxAttempts; i++) {
+    if (intervalMs > 0) {
+      await new Promise((r) => setTimeout(r, intervalMs));
+    }
+    let status: rpc.Api.GetTransactionResponse;
+    try {
+      status = await server.getTransaction(sent.hash);
+      consecutiveErrors = 0;
+      lastError = null;
+    } catch (err) {
+      consecutiveErrors += 1;
+      lastError = err;
+      if (consecutiveErrors >= maxConsecutiveErrors) {
+        const msg = err instanceof Error ? err.message : String(err);
+        throw new Error(`Transaction status polling failed (${sent.hash}): ${msg}`);
+      }
+      continue;
+    }
     if (status.status === rpc.Api.GetTransactionStatus.SUCCESS) {
       return {
         hash: sent.hash,
@@ -1188,6 +1234,10 @@ export async function submitAndPoll(
     if (status.status === rpc.Api.GetTransactionStatus.FAILED) {
       throw new Error(`Transaction failed on-chain: ${sent.hash}`);
     }
+  }
+  if (lastError) {
+    const msg = lastError instanceof Error ? lastError.message : String(lastError);
+    throw new Error(`Transaction polling timed out after RPC errors (${sent.hash}): ${msg}`);
   }
   throw new Error(`Transaction polling timed out: ${sent.hash}`);
 }
@@ -1983,7 +2033,7 @@ export async function fetchOnChainKyroosEvents(
   const latest = await fetchLatestLedgerSeq(rpcUrl);
   const startLedger = Math.max(1, latest - lookbackLedgers);
 
-  const res = await fetch(rpcUrl, {
+  const res = await fetchWithTimeout(rpcUrl, {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify({

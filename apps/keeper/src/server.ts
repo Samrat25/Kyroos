@@ -65,6 +65,17 @@ function safeBearerMatch(authHeader: string | undefined, expectedToken: string):
   return timingSafeEqual(actual, expected);
 }
 
+export const MAX_JSON_BODY_BYTES = 65_536;
+export const JSON_BODY_TIMEOUT_MS = 10_000;
+
+class HttpBodyError extends Error {
+  readonly statusCode: number;
+  constructor(message: string, statusCode: number) {
+    super(message);
+    this.statusCode = statusCode;
+  }
+}
+
 export class KeeperFeedServer {
   private readonly db: KeeperDb;
   private readonly getStatus: () => KeeperStatusSnapshot;
@@ -208,8 +219,30 @@ export class KeeperFeedServer {
 
   private async readJsonBody(req: IncomingMessage): Promise<Record<string, unknown>> {
     const chunks: Buffer[] = [];
-    for await (const chunk of req) {
-      chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+    let totalBytes = 0;
+    let timedOut = false;
+    const timer = setTimeout(() => {
+      timedOut = true;
+      req.destroy(new HttpBodyError(`Request body timed out after ${JSON_BODY_TIMEOUT_MS}ms`, 408));
+    }, JSON_BODY_TIMEOUT_MS);
+    try {
+      for await (const chunk of req) {
+        const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+        totalBytes += buf.length;
+        if (totalBytes > MAX_JSON_BODY_BYTES) {
+          req.resume();
+          throw new HttpBodyError(`Request body exceeds ${MAX_JSON_BODY_BYTES} byte limit`, 413);
+        }
+        chunks.push(buf);
+      }
+    } catch (err) {
+      if (err instanceof HttpBodyError) throw err;
+      if (timedOut) {
+        throw new HttpBodyError(`Request body timed out after ${JSON_BODY_TIMEOUT_MS}ms`, 408);
+      }
+      throw err;
+    } finally {
+      clearTimeout(timer);
     }
     const raw = Buffer.concat(chunks).toString("utf8").trim();
     return raw ? (JSON.parse(raw) as Record<string, unknown>) : {};
@@ -273,6 +306,7 @@ export class KeeperFeedServer {
           res.end(JSON.stringify(result));
         } catch (err) {
           const msg = err instanceof Error ? err.message : String(err);
+          const status = err instanceof HttpBodyError ? err.statusCode : 400;
           structuredLog("error", reqId, "http.accounts", msg);
           this.db.recordError({
             reqId,
@@ -281,7 +315,7 @@ export class KeeperFeedServer {
             ledger: this.getStatus().latestLedger,
             createdAt: Date.now(),
           });
-          res.writeHead(400, { "content-type": "application/json" });
+          res.writeHead(status, { "content-type": "application/json" });
           res.end(JSON.stringify({ error: msg, reqId }));
         }
       })();
@@ -304,6 +338,7 @@ export class KeeperFeedServer {
           res.end(json);
         } catch (err) {
           const msg = err instanceof Error ? err.message : String(err);
+          const status = err instanceof HttpBodyError ? err.statusCode : 400;
           structuredLog("error", reqId, "http.protect", msg);
           this.db.recordError({
             reqId,
@@ -312,7 +347,7 @@ export class KeeperFeedServer {
             ledger: this.getStatus().latestLedger,
             createdAt: Date.now(),
           });
-          res.writeHead(400, { "content-type": "application/json" });
+          res.writeHead(status, { "content-type": "application/json" });
           res.end(JSON.stringify({ error: msg, reqId }));
         }
       })();

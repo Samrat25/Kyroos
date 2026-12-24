@@ -43,6 +43,48 @@ export function assertMarketOnly(env: NodeJS.ProcessEnv): void {
   }
 }
 
+export const STALE_ROUND_WATCHDOG_MS = 90_000;
+
+/**
+ * Prevents a hung RPC call from leaving `pollInFlight` stuck forever.
+ * When a round exceeds `maxRoundMs`, `begin()` cancels the stale generation
+ * so a fresh round can start and late completions from the old round are ignored.
+ */
+export class RoundWatchdog {
+  private readonly maxRoundMs: number;
+  private inFlight = false;
+  private startedAt = 0;
+  private generation = 0;
+
+  constructor(maxRoundMs = STALE_ROUND_WATCHDOG_MS) {
+    this.maxRoundMs = maxRoundMs;
+  }
+
+  begin(now = Date.now()): { token: number; staleRecovered: boolean; staleMs: number } | null {
+    if (this.inFlight) {
+      const elapsed = now - this.startedAt;
+      if (elapsed < this.maxRoundMs) return null;
+      this.generation += 1;
+      this.startedAt = now;
+      return { token: this.generation, staleRecovered: true, staleMs: elapsed };
+    }
+    this.generation += 1;
+    this.inFlight = true;
+    this.startedAt = now;
+    return { token: this.generation, staleRecovered: false, staleMs: 0 };
+  }
+
+  isCurrent(token: number): boolean {
+    return this.inFlight && this.generation === token;
+  }
+
+  finish(token: number): boolean {
+    if (this.generation !== token) return false;
+    this.inFlight = false;
+    return true;
+  }
+}
+
 async function main() {
   assertMarketOnly(process.env);
   if ((process.env.STELLAR_NETWORK ?? "testnet") !== "testnet" ||
@@ -199,15 +241,27 @@ async function main() {
   let lastDiscoveryLedger = Number(db.getMeta(discoveryKey + ":ledger") ?? "0") || 0;
   let lastDiscoveryCursor = db.getMeta(discoveryKey + ":cursor");
   let ttlCheckCounter = 0;
-  let pollInFlight = false;
+  const roundWatchdog = new RoundWatchdog(STALE_ROUND_WATCHDOG_MS);
 
   const pollOnce = async () => {
-    if (pollInFlight) return;
-    pollInFlight = true;
     const t0 = Date.now();
+    const lease = roundWatchdog.begin(t0);
+    if (!lease) return;
     const roundReqId = `round-${randomBytes(4).toString("hex")}`;
+    if (lease.staleRecovered) {
+      const msg = `Previous keeper round stalled for ${lease.staleMs}ms (> ${STALE_ROUND_WATCHDOG_MS}ms); releasing lock`;
+      structuredLog("warn", roundReqId, "keeper.watchdog", msg, { ledger: status.latestLedger });
+      db.recordError({
+        reqId: roundReqId,
+        scope: "keeper.watchdog",
+        message: msg,
+        ledger: status.latestLedger,
+        createdAt: t0,
+      });
+    }
     try {
       const { provider, latestLedger } = await rpcPool.pinForRound();
+      if (!roundWatchdog.isCurrent(lease.token)) return;
       status.latestLedger = latestLedger;
       status.rpcEndpoint = provider.url;
 
@@ -483,6 +537,7 @@ async function main() {
         }
       }
 
+      if (!roundWatchdog.isCurrent(lease.token)) return;
       if (latestLedger !== lastLoggedLedger) {
         lastLoggedLedger = latestLedger;
         const evt = {
@@ -507,8 +562,9 @@ async function main() {
         createdAt: Date.now(),
       });
     } finally {
-      pollInFlight = false;
-      status.lastRoundMs = Date.now() - t0;
+      if (roundWatchdog.finish(lease.token)) {
+        status.lastRoundMs = Date.now() - t0;
+      }
     }
   };
 

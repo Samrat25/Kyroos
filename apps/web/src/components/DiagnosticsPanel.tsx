@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { Activity, AlertTriangle, CheckCircle2, ExternalLink, RefreshCw, ShieldAlert } from "lucide-react";
-import { getTestnetConfig, type LiveTestnetSnapshot, type OracleHistorySnapshot } from "@kyroos/sdk";
+import { fetchWithTimeout, getTestnetConfig, type LiveTestnetSnapshot, type OracleHistorySnapshot } from "@kyroos/sdk";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -61,7 +61,7 @@ export function DiagnosticsPanel({ t, realSnapshot, oracleHistory, keeperOnline,
   const loadDiagnostics = useCallback(async () => {
     setBusy(true);
     try {
-      const resp = await fetch(`${KEEPER_URL}/api/diagnostics`);
+      const resp = await fetchWithTimeout(`${KEEPER_URL}/api/diagnostics`);
       if (!resp.ok) {
         setFetchErr(`Keeper diagnostics returned HTTP ${resp.status}`);
         setDiag(null);

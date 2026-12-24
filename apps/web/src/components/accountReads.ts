@@ -1,12 +1,12 @@
 import { Address, Asset, rpc, xdr } from "@stellar/stellar-sdk";
-import { getTestnetConfig } from "@kyroos/sdk";
+import { fetchWithTimeout, getTestnetConfig } from "@kyroos/sdk";
 import { parseFixed7 } from "./amount.ts";
 
 const cfg=getTestnetConfig();
 type Balance={asset_type:string;asset_code?:string;asset_issuer?:string;balance:string;selling_liabilities:string};
 export interface Funding {xlm:bigint; usdc:bigint|null; trust:boolean; minimum:bigint; headroom:bigint}
 export async function funding(owner:string):Promise<Funding> {
-  const [acc,ledgers]=await Promise.all([fetch(cfg.horizon+"/accounts/"+owner),fetch(cfg.horizon+"/ledgers?order=desc&limit=1")]);
+  const [acc,ledgers]=await Promise.all([fetchWithTimeout(cfg.horizon+"/accounts/"+owner),fetchWithTimeout(cfg.horizon+"/ledgers?order=desc&limit=1")]);
   if(!acc.ok || !ledgers.ok)throw Error("Horizon unavailable");
   const a=await acc.json(), l=await ledgers.json();
   const native=a.balances.find((b:Balance)=>b.asset_type==="native");
@@ -35,7 +35,7 @@ export async function lifetime(sa:string, rule:number|null) {
 }
 export type Cycle={ledger:number;smartAccount:string;wouldHaveDone:string;reason:string;createdAt:number};
 export async function loadCycles(base:string,account:string) {
-  const response=await fetch(base+"/api/shadow-logs?pool=testnet");
+  const response=await fetchWithTimeout(base+"/api/shadow-logs?pool=testnet");
   if(!response.ok)throw Error("Decision log unavailable");
   const {testnetShadowLogs}=await response.json() as {testnetShadowLogs:Cycle[]};
   return testnetShadowLogs.filter(row=>row.smartAccount===account).slice(0,30);

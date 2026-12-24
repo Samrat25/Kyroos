@@ -1,5 +1,5 @@
 import { TxToast } from "./TxToast";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { CheckCircle2, ChevronDown, ChevronUp, ExternalLink, FileCheck2, ShieldAlert } from "lucide-react";
 import { formatFixed7 } from "@kyroos/sdk";
 import { Alert, AlertDescription } from "@/components/ui/alert";
@@ -42,21 +42,32 @@ interface Props {
   onAfterStep?: () => void;
 }
 
+const SLOW_TX_CANCEL_MS = 20_000;
+
 export function TxPreviewModal({ preview, onClose, onAfterStep }: Props) {
   const [showRaw, setShowRaw] = useState(false);
   const [simFee, setSimFee] = useState<{ feeXlm7: bigint; needsRestore?: boolean } | null>(null);
   const [stepIdx, setStepIdx] = useState(0);
   const [busy, setBusy] = useState(false);
+  const [slowWait, setSlowWait] = useState(false);
   const [stepStatus, setStepStatus] = useState<string | null>(null);
   const [stepError, setStepError] = useState<string | null>(null);
   const [completedHashes, setCompletedHashes] = useState<Record<number, string>>({});
+  const attemptRef = useRef(0);
+  const noticeRef = useRef<string | number | null>(null);
 
   useEffect(() => {
     let active = true;
+    attemptRef.current += 1;
+    if (noticeRef.current !== null) {
+      TxToast.dismiss(noticeRef.current);
+      noticeRef.current = null;
+    }
     setSimFee(null);
     setShowRaw(false);
     setStepIdx(0);
     setBusy(false);
+    setSlowWait(false);
     setStepStatus(null);
     setStepError(null);
     setCompletedHashes({});
@@ -75,19 +86,46 @@ export function TxPreviewModal({ preview, onClose, onAfterStep }: Props) {
     };
   }, [preview]);
 
+  useEffect(() => {
+    if (!busy) {
+      setSlowWait(false);
+      return;
+    }
+    const timer = setTimeout(() => setSlowWait(true), SLOW_TX_CANCEL_MS);
+    return () => clearTimeout(timer);
+  }, [busy]);
+
+  const canDismiss = !busy || slowWait;
+  const dismissModal = () => {
+    if (!canDismiss) return;
+    attemptRef.current += 1;
+    if (noticeRef.current !== null) {
+      TxToast.dismiss(noticeRef.current);
+      noticeRef.current = null;
+    }
+    setBusy(false);
+    setSlowWait(false);
+    setStepStatus(null);
+    onClose();
+  };
+
   const steps = preview?.steps;
   const isStepper = Boolean(steps && steps.length > 0);
   const activeStep = isStepper ? steps![stepIdx] : undefined;
 
   const handleRun = async () => {
     if (!preview || busy) return;
+    const myAttempt = ++attemptRef.current;
     setBusy(true);
+    setSlowWait(false);
     const notice = TxToast.pending();
+    noticeRef.current = notice;
     setStepError(null);
     setStepStatus("Check your wallet or passkey request, then wait for Testnet confirmation.");
     try {
       if (isStepper && activeStep) {
         const res = await activeStep.execute();
+        if (attemptRef.current !== myAttempt) return;
         if (res.hash) {
           setCompletedHashes((prev) => ({ ...prev, [stepIdx]: res.hash! }));
         }
@@ -101,17 +139,25 @@ export function TxPreviewModal({ preview, onClose, onAfterStep }: Props) {
         }
       } else if (preview.onConfirm) {
         await preview.onConfirm();
+        if (attemptRef.current !== myAttempt) return;
         onAfterStep?.();
         setStepStatus(null);
         onClose();
       }
     } catch (err) {
+      if (attemptRef.current !== myAttempt) return;
       TxToast.failed(formatWalletError(err));
       setStepError(formatWalletError(err));
       setStepStatus(null);
     } finally {
-      TxToast.dismiss(notice);
-      setBusy(false);
+      if (noticeRef.current === notice) {
+        TxToast.dismiss(notice);
+        noticeRef.current = null;
+      }
+      if (attemptRef.current === myAttempt) {
+        setBusy(false);
+        setSlowWait(false);
+      }
     }
   };
 
@@ -119,10 +165,7 @@ export function TxPreviewModal({ preview, onClose, onAfterStep }: Props) {
     <Dialog
       open={Boolean(preview)}
       onOpenChange={(open) => {
-        if (!open && !busy) {
-          setBusy(false);
-          onClose();
-        }
+        if (!open) dismissModal();
       }}
     >
       <DialogContent className="dash-dialog max-h-[90dvh] overflow-y-auto sm:max-w-xl">
@@ -234,8 +277,12 @@ export function TxPreviewModal({ preview, onClose, onAfterStep }: Props) {
             </div>
 
             {stepStatus && (
-              <Alert className="border-sky-500/40 bg-sky-500/10 py-2 text-foreground">
-                <AlertDescription className="text-xs text-sky-300">{stepStatus}</AlertDescription>
+              <Alert className={slowWait ? "border-amber-500/40 bg-amber-500/10 py-2 text-foreground" : "border-sky-500/40 bg-sky-500/10 py-2 text-foreground"}>
+                <AlertDescription className={slowWait ? "text-xs text-amber-300" : "text-xs text-sky-300"}>
+                  {slowWait
+                    ? "Wallet or Testnet RPC is taking longer than expected. If you closed the popup, you can cancel below and retry. If you already signed, check Stellar Expert before resubmitting."
+                    : stepStatus}
+                </AlertDescription>
               </Alert>
             )}
 
@@ -269,13 +316,10 @@ export function TxPreviewModal({ preview, onClose, onAfterStep }: Props) {
               <Button
                 variant="outline"
                 className="border-border bg-background text-foreground hover:bg-muted"
-                disabled={busy}
-                onClick={() => {
-                  setBusy(false);
-                  onClose();
-                }}
+                disabled={!canDismiss}
+                onClick={dismissModal}
               >
-                Cancel
+                {slowWait ? "Cancel & Close" : "Cancel"}
               </Button>
               <Button
                 className="bg-foreground text-background hover:bg-foreground/90"

@@ -6,6 +6,7 @@ import {
   fetchLiveTestnetSnapshot,
   fetchOnChainKyroosEvents,
   fetchOracleTickHistory,
+  fetchWithTimeout,
   readPoolComparison,
   readRuleStatus,
   type LiveTestnetSnapshot,
@@ -110,8 +111,11 @@ export function App({locale, setLocale, theme, toggleTheme, view, launchApp}: Wo
 
   // A slow poll must not restore an older account or a superseded guard result.
   const requests = useRef({ sent: 0, applied: 0 });
-  const refreshLive = useCallback(async () => {
+  const refreshInFlight = useRef(0);
+  const refreshLive = useCallback(async (opts?: { skipIfInFlight?: boolean }) => {
+    if (opts?.skipIfInFlight && refreshInFlight.current > 0) return;
     const request = ++requests.current.sent;
+    refreshInFlight.current += 1;
     try {
       const [realSnap, hist, evs, liveStatus, poolCmp] = await Promise.all([
         fetchLiveTestnetSnapshot(activePositionAddr, undefined, { reserveRules: true }).catch(() => null),
@@ -138,10 +142,12 @@ export function App({locale, setLocale, theme, toggleTheme, view, launchApp}: Wo
       setOracleHistory(null);
       setRecentEvents([]);
       setOracleLoading(false);
+    } finally {
+      refreshInFlight.current = Math.max(0, refreshInFlight.current - 1);
     }
 
     try {
-      const r = await fetch(`${KEEPER_URL}/api/status`);
+      const r = await fetchWithTimeout(`${KEEPER_URL}/api/status`);
       if (r.ok) {
         const data = (await r.json()) as { running?:boolean; latestLedger?:number; watchedAccounts?:{smartAccount:string}[]; lastRoundMs?: number; mode?: string; executionEnabled?: boolean; simulationMode?: boolean };
         if (request < requests.current.applied) return;
@@ -163,7 +169,7 @@ export function App({locale, setLocale, theme, toggleTheme, view, launchApp}: Wo
     setOracleLoading(true);
     setRecentEvents([]);
     void refreshLive();
-    const poll = setInterval(() => void refreshLive(), 5000);
+    const poll = setInterval(() => void refreshLive({ skipIfInFlight: true }), 5000);
     return () => {
       requests.current.applied = requests.current.sent;
       clearInterval(poll);

@@ -531,3 +531,71 @@ test("reserve-only stop precedes swap decisions and never reserves a submission"
     assert.equal(result.shouldAct, false);
   }
 });
+
+test("RoundWatchdog blocks overlaps, recovers stalled rounds, and ignores stale finish()", async () => {
+  const { RoundWatchdog } = await import("../dist/index.js");
+  const wd = new RoundWatchdog(1000);
+  const first = wd.begin(100);
+  assert.deepEqual(first, { token: 1, staleRecovered: false, staleMs: 0 });
+  assert.equal(wd.isCurrent(1), true);
+
+  // Within window, overlapping round is skipped
+  assert.equal(wd.begin(500), null);
+
+  // Past window, lock is released for a new generation
+  const second = wd.begin(1200);
+  assert.deepEqual(second, { token: 2, staleRecovered: true, staleMs: 1100 });
+  assert.equal(wd.isCurrent(1), false);
+  assert.equal(wd.isCurrent(2), true);
+
+  // Late finish() from stale round 1 must NOT release round 2
+  assert.equal(wd.finish(1), false);
+  assert.equal(wd.isCurrent(2), true);
+
+  assert.equal(wd.finish(2), true);
+  assert.equal(wd.isCurrent(2), false);
+});
+
+test("discoverInstalledSmartAccounts attaches an AbortSignal timeout to getEvents fetch", async () => {
+  let receivedSignal: AbortSignal | null | undefined;
+  const result = await discoverInstalledSmartAccounts("https://rpc.example", 100, {
+    timeoutMs: 250,
+    fetchImpl: (async (_url: unknown, init?: RequestInit) => {
+      receivedSignal = init?.signal;
+      return new Response(
+        JSON.stringify({ result: { latestLedger: 105, events: [] } }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      );
+    }) as typeof fetch,
+  });
+  assert.ok(receivedSignal instanceof AbortSignal);
+  assert.equal(result.latestLedger, 105);
+});
+
+test("KeeperFeedServer rejects oversized POST JSON bodies with HTTP 413", async () => {
+  const db = new KeeperDb(":memory:");
+  const server = new KeeperFeedServer(
+    db,
+    () => ({ running: true, latestLedger: 100, rpcEndpoint: "http://rpc", lastRoundMs: 0, uptimeSecs: 1 }),
+    { registerAccount: async () => ({ registered: true }) },
+    { apiToken: "test-token" },
+  );
+  const port = await server.listen(0, "127.0.0.1");
+  try {
+    const oversized = JSON.stringify({ smartAccount: "C" + "A".repeat(70_000) });
+    const res = await fetch(`http://127.0.0.1:${port}/api/accounts`, {
+      method: "POST",
+      headers: {
+        authorization: "Bearer test-token",
+        "content-type": "application/json",
+      },
+      body: oversized,
+    });
+    assert.equal(res.status, 413);
+    const body = (await res.json()) as { error?: string };
+    assert.match(body.error ?? "", /exceeds/i);
+  } finally {
+    await server.close();
+    db.close();
+  }
+});

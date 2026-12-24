@@ -19,6 +19,7 @@ import {
   estimateContractCallFeeXlm7,
   executeSmartAccountContractCall,
   fetchTokenBalances7,
+  fetchWithTimeout,
   formatFixed7,
   fundViaFriendbot,
   getTestnetConfig,
@@ -229,6 +230,7 @@ export async function deployLinkedSmartAccountWithWallet(session: ExternalWallet
   ensureWalletKit();
   const cfg = getTestnetConfig();
 
+  const MAX_DEPLOY_SALT_ATTEMPTS = 20;
   // Pick next undeployed deterministic salt index if default index is taken
   let nonceIndex = 0;
   let prepDeploy = await buildDelegatedSmartAccountDeployXdr({
@@ -245,6 +247,9 @@ export async function deployLinkedSmartAccountWithWallet(session: ExternalWallet
       return { session: linked, contractId: prepDeploy.predictedContractId, txHash: "already-deployed", feePaidXlm7: 0n };
     }
     nonceIndex += 1;
+    if (nonceIndex >= MAX_DEPLOY_SALT_ATTEMPTS) {
+      throw new Error(`Could not find an unused vault salt index within ${MAX_DEPLOY_SALT_ATTEMPTS} attempts`);
+    }
     prepDeploy = await buildDelegatedSmartAccountDeployXdr({
       ownerAddress: session.address,
       nonceIndex,
@@ -509,7 +514,7 @@ export async function fetchHorizonNativeBalance7(address: string): Promise<bigin
   if (!address.startsWith("G")) return 0n;
   const cfg = getTestnetConfig();
   try {
-    const res = await fetch(`${cfg.horizon}/accounts/${address}`);
+    const res = await fetchWithTimeout(`${cfg.horizon}/accounts/${address}`);
     if (!res.ok) return 0n;
     const data = (await res.json()) as { balances?: Array<{ asset_type?: string; balance?: string }> };
     const nat = data.balances?.find((b) => b.asset_type === "native")?.balance ?? "0";
@@ -533,7 +538,7 @@ export async function disconnectWallet(): Promise<void> {
 export async function registerAccountWithKeeper(smartAccount: string, label = "Kyroos SA"): Promise<string | null> {
   if (!smartAccount.startsWith("C")) return "A smart account is required.";
   try {
-    const response = await fetch(`${KEEPER_URL}/api/accounts`, {
+    const response = await fetchWithTimeout(`${KEEPER_URL}/api/accounts`, {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ smartAccount, label }),
@@ -559,7 +564,7 @@ export async function triggerKeeperProtectCheck(smartAccount: string, dryRun = f
   source: "keeper" | "static-rpc";
 }> {
   try {
-    const res = await fetch(`${KEEPER_URL}/api/protect`, {
+    const res = await fetchWithTimeout(`${KEEPER_URL}/api/protect`, {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ smartAccount, dryRun }),

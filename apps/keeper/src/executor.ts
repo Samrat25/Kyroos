@@ -14,6 +14,7 @@ import {
   xdr,
 } from "@stellar/stellar-sdk";
 import {
+  DEFAULT_FETCH_TIMEOUT_MS,
   SIM_NULL_ACCOUNT,
   encodeAuthPayloadV08,
   encodeProtectParams,
@@ -297,6 +298,7 @@ export async function discoverInstalledSmartAccounts(
     policyIds?: string[];
     pageLimit?: number;
     maxPages?: number;
+    timeoutMs?: number;
     fetchImpl?: typeof fetch;
   },
 ): Promise<DiscoveryBatchResult> {
@@ -307,6 +309,7 @@ export async function discoverInstalledSmartAccounts(
   const policyIds = opts?.policyIds ?? [cfg.kyroos.kyroosPolicy];
   const limit = opts?.pageLimit ?? 100;
   const maxPages = opts?.maxPages ?? 20;
+  const timeoutMs = opts?.timeoutMs ?? DEFAULT_FETCH_TIMEOUT_MS;
   const fetchFn = opts?.fetchImpl ?? fetch;
 
   const installedMap = new Map<string, number>();
@@ -321,16 +324,26 @@ export async function discoverInstalledSmartAccounts(
       ? { filters: [{ type: "contract", contractIds: policyIds }], pagination }
       : { startLedger, filters: [{ type: "contract", contractIds: policyIds }], pagination };
 
-    const res = await fetchFn(rpcUrl, {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({
-        jsonrpc: "2.0",
-        id: page + 1,
-        method: "getEvents",
-        params,
-      }),
-    });
+    const controller = new AbortController();
+    const timer = setTimeout(() => {
+      controller.abort(new Error(`getEvents timed out after ${timeoutMs}ms`));
+    }, timeoutMs);
+    let res: Response;
+    try {
+      res = await fetchFn(rpcUrl, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          id: page + 1,
+          method: "getEvents",
+          params,
+        }),
+        signal: controller.signal,
+      });
+    } finally {
+      clearTimeout(timer);
+    }
     if (!res.ok) throw new Error("Policy event lookup failed");
     const payload = (await res.json()) as {
       result?: {

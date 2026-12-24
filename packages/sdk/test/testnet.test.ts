@@ -322,3 +322,70 @@ test("signed minimum rejects incomplete or malformed policy reads and invalid dr
   assert.deepEqual(validatePolicyDraft(draft), []);
   assert.ok(validatePolicyDraft({ ...draft, reserveOnly: false }).length);
 });
+
+test("fetchWithTimeout aborts stalled requests and passes fast responses through", async () => {
+  const { fetchWithTimeout } = await import("../dist/index.js");
+  const realFetch = globalThis.fetch;
+  try {
+    globalThis.fetch = (async (_url: unknown, init?: RequestInit) => {
+      return new Promise<Response>((_resolve, reject) => {
+        init?.signal?.addEventListener("abort", () => {
+          reject(init.signal?.reason ?? new Error("aborted"));
+        });
+      });
+    }) as typeof fetch;
+    await assert.rejects(() => fetchWithTimeout("https://example.invalid/slow", {}, 30), /timed out/i);
+
+    globalThis.fetch = (async () => new Response("ok", { status: 200 })) as typeof fetch;
+    const res = await fetchWithTimeout("https://example.invalid/fast", {}, 500);
+    assert.equal(await res.text(), "ok");
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+});
+
+test("submitAndPoll retries transient getTransaction errors and fails after consecutive cap", async () => {
+  const { submitAndPoll } = await import("../dist/index.js");
+  let calls = 0;
+  const mockServer = {
+    async sendTransaction() {
+      return { status: "PENDING", hash: "abc123" };
+    },
+    async getTransaction() {
+      calls += 1;
+      if (calls <= 2) throw new Error("502 Bad Gateway");
+      return { status: rpc.Api.GetTransactionStatus.SUCCESS, ledger: 42 };
+    },
+  } as unknown as rpc.Server;
+
+  const ok = await submitAndPoll(mockServer, {} as never, {
+    maxAttempts: 5,
+    intervalMs: 0,
+    maxConsecutiveErrors: 3,
+  });
+  assert.equal(ok.hash, "abc123");
+  assert.equal(ok.ledger, 42);
+  assert.equal(calls, 3);
+
+  let failCalls = 0;
+  const failingServer = {
+    async sendTransaction() {
+      return { status: "PENDING", hash: "def456" };
+    },
+    async getTransaction() {
+      failCalls += 1;
+      throw new Error("RPC down");
+    },
+  } as unknown as rpc.Server;
+
+  await assert.rejects(
+    () =>
+      submitAndPoll(failingServer, {} as never, {
+        maxAttempts: 10,
+        intervalMs: 0,
+        maxConsecutiveErrors: 3,
+      }),
+    /def456.*RPC down/,
+  );
+  assert.equal(failCalls, 3);
+});

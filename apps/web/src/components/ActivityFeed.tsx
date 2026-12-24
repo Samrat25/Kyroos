@@ -3,6 +3,7 @@ import { Download, ExternalLink } from "lucide-react";
 import {
   buildScheduleVdaCsv,
   fetchOnChainKyroosEvents,
+  fetchWithTimeout,
   type OnChainKyroosEvent,
 } from "@kyroos/sdk";
 import { Badge } from "@/components/ui/badge";
@@ -97,8 +98,8 @@ export function ActivityFeed({
         .catch(() => {});
 
       Promise.all([
-        fetch(`${KEEPER_URL}/api/events`).then((r) => r.json()),
-        fetch(`${KEEPER_URL}/api/status`).then((r) => r.json()),
+        fetchWithTimeout(`${KEEPER_URL}/api/events`).then((r) => r.json()),
+        fetchWithTimeout(`${KEEPER_URL}/api/status`).then((r) => r.json()),
       ])
         .then(([evData, stData]: [{ events?: KeeperEvt[] }, { recentActions?: RecentAction[] }]) => {
           if (evData.events) setKeeperEvents(evData.events);
