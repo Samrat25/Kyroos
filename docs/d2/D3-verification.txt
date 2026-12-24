@@ -1,0 +1,57 @@
+Kyroos | Local verification at 03edf08
+24 December 2026 | Stellar Testnet only
+
+cargo fmt --check | PASS
+cargo clippy --workspace --all-targets -- -D warnings | PASS
+cargo test --workspace | 80 passed
+stellar contract build | kyroos-policy and kyroos-protector passed
+pnpm typecheck, pnpm build | PASS
+pnpm test | 84 passed, market boundary passed
+pnpm lab:run-all | 8/8 isolated scenarios
+
+D1 | 17 named Rust tests
+d1_01_only_uses_surplus
+d1_02_stops_exactly_at_minimum
+d1_03_equal_rejected
+d1_04_below_rejected
+d1_05_shortfall_is_partial
+d1_06_no_collateral_withdrawal
+d1_07_no_swap_even_when_target_unmet
+d1_08_action_cap
+d1_09_daily_remaining_and_reset
+d1_10_keeper_cannot_edit_rule
+d1_11_owner_can_change_minimum_and_mode
+d1_12_rejects_invalid_settings
+d1_13_paused_rule_rejects
+d1_14_stale_or_divergent_prices_halt
+d1_15_policy_alone_guards_every_transfer
+d1_16_cooldown_after_partial_payment
+d1_17_refreshes_all_rule_bindings
+
+D3 | SDK and native contract log extracts
+✔ D3 matrix contains three rows per action and all stop reasons (1.8658ms)
+✔ D3 supply 1020 Ready (0.5913ms)
+✔ D3 supply 20400 Healthy (0.1175ms)
+✔ D3 supply 102 Paused (0.1059ms)
+✔ D3 borrow 105 Ready (0.1811ms)
+✔ D3 borrow 210 Cooldown (0.1142ms)
+✔ D3 borrow 315 DailyCap (0.1116ms)
+✔ D3 repay 105 Minimum (0.101ms)
+✔ D3 repay 210 PriceUnavailable (0.121ms)
+✔ D3 repay 315 Ready (0.1745ms)
+✔ D3 withdraw 102 Divergent (0.1221ms)
+✔ D3 withdraw 1020 Minimum (0.1059ms)
+✔ D3 withdraw 2040 Ready (0.0912ms)
+D3 supply 1020 spendable7=3000000000 reason=Ready
+D3 supply 20400 spendable7=2500000000 reason=Healthy
+D3 supply 102 spendable7=0 reason=Paused
+D3 borrow 105 spendable7=1050000000 reason=Ready
+D3 borrow 210 spendable7=500000000 reason=Cooldown
+D3 borrow 315 spendable7=0 reason=DailyCap
+D3 repay 105 spendable7=0 reason=Minimum
+D3 repay 210 spendable7=2900000000 reason=PriceUnavailable
+D3 repay 315 spendable7=1500000000 reason=Ready
+D3 withdraw 102 spendable7=1000000000 reason=Divergent
+D3 withdraw 1020 spendable7=0 reason=Minimum
+D3 withdraw 2040 spendable7=2500000000 reason=Ready
+status_shared_post_action_cases ... ok

@@ -1,0 +1,138 @@
+{
+  "ledger": 6413911,
+  "time": "2026-12-24T06:20:14.000Z",
+  "pool": "CCEBVDYM32YNYCVNRXQKDFFPISJJCV557CDZEIRBEE4NCV4KHPQ44HGF",
+  "poolStatus": 0,
+  "poolInternalOracle": "CAZOKR2Y5E2OSWSIBRVZMJ47RUTQPIGVWSAQ2UISGAVC46XKPGDG5PKI",
+  "guardId": "CDJ5RBBR4UDRBCD3ZNP56S3W2JMBTEPBFFMIT473OYRU4M4DMCGA5NL3",
+  "guard": {
+    "max_age_secs": "21600",
+    "max_dev_bps": "300",
+    "min_ticks": 6,
+    "reflector": "CCYOZJCOPG34LLQQ7N24YXBM7LL62R7ONMZ3G6WZAAYPB5OYKOMJRN63",
+    "secondary": "CAATMMHWJK25OXJ4DB7MY5Q77DBEMTZS5A3KMLH7Q5YJTZMKTOHG7QGT"
+  },
+  "XLM": {
+    "validated": {
+      "halt": "#1102"
+    },
+    "redstone": [
+      {
+        "price": "11495880000000",
+        "timestamp": "1798067730"
+      },
+      {
+        "price": "11437962000000",
+        "timestamp": "1798074140"
+      },
+      {
+        "price": "11457154000000",
+        "timestamp": "1798075400"
+      },
+      {
+        "price": "11447704000000",
+        "timestamp": "1798075700"
+      },
+      {
+        "price": "11513798000000",
+        "timestamp": "1798089950"
+      },
+      {
+        "price": "11576556000000",
+        "timestamp": "1798093070"
+      }
+    ],
+    "reflector": [
+      {
+        "price": "11565153125925",
+        "timestamp": "1798092900"
+      },
+      {
+        "price": "11554907907750",
+        "timestamp": "1798092600"
+      },
+      {
+        "price": "11537531975140",
+        "timestamp": "1798092300"
+      },
+      {
+        "price": "11545527214904",
+        "timestamp": "1798092000"
+      },
+      {
+        "price": "11551910935990",
+        "timestamp": "1798091700"
+      },
+      {
+        "price": "11525992329310",
+        "timestamp": "1798091400"
+      },
+      {
+        "price": "11512166192953",
+        "timestamp": "1798091100"
+      }
+    ]
+  },
+  "USDC": {
+    "validated": {
+      "halt": "#1102"
+    },
+    "redstone": [
+      {
+        "price": "99982112000000",
+        "timestamp": "1798036210"
+      },
+      {
+        "price": "99983888000000",
+        "timestamp": "1798036510"
+      },
+      {
+        "price": "99982887000000",
+        "timestamp": "1798050800"
+      },
+      {
+        "price": "99984889000000",
+        "timestamp": "1798051100"
+      },
+      {
+        "price": "99979897000000",
+        "timestamp": "1798075400"
+      },
+      {
+        "price": "99979947000000",
+        "timestamp": "1798075700"
+      }
+    ],
+    "reflector": [
+      {
+        "price": "99980672783603",
+        "timestamp": "1798092900"
+      },
+      {
+        "price": "99980254644107",
+        "timestamp": "1798092600"
+      },
+      {
+        "price": "99982677610916",
+        "timestamp": "1798092300"
+      },
+      {
+        "price": "99980067122659",
+        "timestamp": "1798092000"
+      },
+      {
+        "price": "99980167212944",
+        "timestamp": "1798091700"
+      },
+      {
+        "price": "99980561037471",
+        "timestamp": "1798091400"
+      },
+      {
+        "price": "99981850941027",
+        "timestamp": "1798091100"
+      }
+    ]
+  },
+  "ready": false
+}
