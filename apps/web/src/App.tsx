@@ -1,4 +1,5 @@
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
+import { StrKey } from "@stellar/stellar-sdk";
 import { ExternalLink, Fingerprint, Wallet } from "lucide-react";
 import { toast } from "sonner";
 import {
@@ -87,7 +88,10 @@ export function App({locale, setLocale, theme, toggleTheme, view, launchApp}: Wo
   const [confirmPasskey, setConfirmPasskey] = useState(false);
   const copy = journeyCopy[locale];
   const t = TRANSLATIONS[locale]!;
-  const activePositionAddr = getActivePositionAddress(session);
+  // An explicit public Testnet contract can be inspected without creating a wallet session.
+  const query = new URLSearchParams(window.location.search).get("inspect");
+  const inspect = !session && view === "lend" && query && StrKey.isValidContract(query) ? query : null;
+  const activePositionAddr = inspect ?? getActivePositionAddress(session);
   const activeSa = getActiveSmartAccountAddress(session);
 
   const ageLimit=raw?.oracleMaxAgeSecs??null;
@@ -113,7 +117,7 @@ export function App({locale, setLocale, theme, toggleTheme, view, launchApp}: Wo
         fetchLiveTestnetSnapshot(activePositionAddr, undefined, { reserveRules: true }).catch(() => null),
         fetchOracleTickHistory().catch(() => null),
         activeSa ? fetchOnChainKyroosEvents(activeSa,undefined,15_000,"blend").catch(()=>null) : [],
-        activeSa ? readRuleStatus(activeSa).catch(() => null) : Promise.resolve(null),
+        (inspect ?? activeSa) ? readRuleStatus((inspect ?? activeSa)!).catch(() => null) : Promise.resolve(null),
         readPoolComparison().catch(() => null),
       ]);
       if (request <= requests.current.applied) return;
@@ -153,7 +157,7 @@ export function App({locale, setLocale, theme, toggleTheme, view, launchApp}: Wo
     } catch {
       setKeeperOnline(false);
     }
-  }, [activePositionAddr, activeSa,advanced]);
+  }, [activePositionAddr, activeSa, inspect, advanced]);
 
   useEffect(() => {
     setOracleLoading(true);
@@ -325,6 +329,8 @@ export function App({locale, setLocale, theme, toggleTheme, view, launchApp}: Wo
 
             {view === "lend" && (
               <BlendPositionPanel
+                key={activePositionAddr ?? "disconnected"}
+                inspect={inspect}
                 history={oracleHistory && now-oracleHistory.fetchedAt<=30000?oracleHistory:null}
                 loading={oracleLoading}
                 activity={<ActionTimeline data={data}/>}

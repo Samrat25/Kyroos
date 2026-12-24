@@ -69,6 +69,7 @@ interface Props {
   activity?: React.ReactNode;
   t: TranslationDict;
   session: ActiveSession;
+  inspect?: string | null;
   realSnapshot: LiveTestnetSnapshot | null;
   ruleStatus?: RuleStatus | null;
   poolComparison?: PricePair | null;
@@ -82,6 +83,7 @@ export function BlendPositionPanel({
   history=null, loading=false, activity,
   t,
   session,
+  inspect = null,
   realSnapshot,
   ruleStatus = null,
   poolComparison = null,
@@ -96,7 +98,8 @@ export function BlendPositionPanel({
 
   const {words, c, go, locale} = useDesk();
   const [detail,setDetail]=useState<"position"|"activity">("position");
-  const snapshot = activeSa && realSnapshot?.accountAddress === activeSa ? realSnapshot : null;
+  const position = session ? activeSa : inspect;
+  const snapshot = position && realSnapshot?.accountAddress === position ? realSnapshot : null;
   const [selected, setTab] = useState<LendTab | null>(null);
   const tab = selected ?? defaultLendTab(snapshot?.collateralXlm7, snapshot?.debtUsdc7);
   const [supplyXlm, setSupplyXlm] = useState("");
@@ -222,7 +225,7 @@ export function BlendPositionPanel({
     : null;
 
   const submitBlendAction = () => {
-    if (!session || !targetAddr || issue || !entered) return;
+    if (inspect || !session || !targetAddr || issue || !entered) return;
     setErrorMsg(null);
     if (actionBlocked) {
       setErrorMsg("Action blocked. A validated health factor is unavailable.");
@@ -336,6 +339,10 @@ export function BlendPositionPanel({
   return <div className="market-workspace">
     <MarketChart history={history} market={realSnapshot} loading={loading}/>
     <section className="dash-card loan-ticket">
+      {inspect && <div role="status" className="dash-note" style={{overflowWrap:"anywhere"}}>
+        <strong>Read-only · Stellar Testnet</strong><br/>{inspect}
+        {!snapshot && <p>Waiting for live position data.</p>}
+      </div>}
       {lastTx && <div role="status" className="dash-stack">
         <a className="dash-link" target="_blank" rel="noreferrer" href={stellarExpertTxUrl(lastTx.hash)}>✓ {lastTx.label}<ExternalLink size={14}/></a>
         {lastTx.action === "borrow" && <button className="dash-forward" onClick={()=>go("vault")}>
@@ -377,7 +384,7 @@ export function BlendPositionPanel({
                 ? formatFixed7(actionPreview.guardHf7, 2)
                 : t.unavailable}
           </Row>
-          <Row label="Health (Blend pool — display only)">
+          <Row label="Health (Blend test oracle, display only)">
             {actionPreview.debtUsdc7 === 0n
               ? "No debt"
               : actionPreview.poolHf7 !== null
@@ -420,13 +427,14 @@ export function BlendPositionPanel({
         <p className="dash-note">Changing these values updates the preview above only. Sign changes in Protection.</p>
       </More>
       {errorMsg && <p className="dash-warning">{errorMsg}</p>}
-      <Review label={words[tab]+" "+symbol} issue={issue} run={submitBlendAction}/>
-      <div className="ticket-info">
+      {inspect ? <p className="dash-note">Preview only. Signing is disabled for this address.</p>
+        : <Review label={words[tab]+" "+symbol} issue={issue} run={submitBlendAction}/>}
+      {!inspect && <div className="ticket-info">
         {snapshot && <Row label={t.healthFactorSub}>{health}</Row>}
         {snapshot && <Row label={c.saved}>{formatFixed7(snapshot.walletUsdcBalance7,2)} USDC</Row>}
         {!session ? <button className="dash-forward" onClick={()=>go("setup")}>{c.setup} <ExternalLink size={15}/></button> : <p className="dash-note">{effectiveReserveOnly ? c.riskReserveOnly : c.risk}</p>}
         <NextStep view="lend"/>
-      </div>
+      </div>}
     </section>
     <aside className="position-ledger">
       <div className="position-tabs">
